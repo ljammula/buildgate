@@ -64,6 +64,10 @@ type vmIdleWatcher struct {
 	profiles        func() ([]profileInfo, error)
 
 	idleSince time.Time
+	// lastBlocker is the reason the previous tick found, so a change of
+	// reason is logged once rather than every minute.
+	lastBlocker  string
+	blockerKnown bool
 	// quiet is set while the VM is stopped and nothing waits on it: the
 	// worker's other periodic scans stay off until a wake clears it.
 	quiet atomic.Bool
@@ -165,14 +169,22 @@ func (w *vmIdleWatcher) containerBlocker(ctx context.Context) string {
 	return ""
 }
 
+// wakePendingBlocker names a wake-pending marker that something still waits
+// on. A marker of a finished request is left over from a wake no worker
+// retried (its data dir's worker never ran again): a finished request's
+// workflow has ended, so nothing would take that wake, and it neither keeps
+// the VM up nor starts it. A request that cannot be read counts as waiting.
 func wakePendingBlocker(dirs []string) string {
 	for _, dir := range dirs {
 		marks, err := request.ListWakePending(dir)
 		if err != nil {
 			return "wake markers of " + dir + " unreadable"
 		}
-		if len(marks) > 0 {
-			return "a wake is pending for request " + sanitize.Line(marks[0].ID)
+		for _, m := range marks {
+			if r, err := request.Load(dir, m.ID); err == nil && r.State.Finished() {
+				continue
+			}
+			return "a wake is pending for request " + sanitize.Line(m.ID)
 		}
 	}
 	return ""
@@ -284,6 +296,17 @@ func (w *vmIdleWatcher) wakeAtStart(ctx context.Context) {
 	}
 }
 
+// logBlocker logs why the VM is not idle, or that it now is, whenever that
+// changes: a stop that never comes says why in the worker's log.
+func (w *vmIdleWatcher) logBlocker(why string) {
+	w.lastBlocker, w.blockerKnown = why, true
+	if why == "" {
+		log.Printf("factoryd worker: the machine is idle; the VM stops after %s of it (vm_idle_stop_after)", w.after)
+		return
+	}
+	log.Printf("factoryd worker: the VM idle stop waits: %s", why)
+}
+
 // maybeStop stops the VM once the machine has been idle for the whole
 // vm_idle_stop_after.
 func (w *vmIdleWatcher) maybeStop(ctx context.Context) {
@@ -291,6 +314,9 @@ func (w *vmIdleWatcher) maybeStop(ctx context.Context) {
 		return
 	}
 	why, dirs := w.blocker(ctx)
+	if !w.blockerKnown || why != w.lastBlocker {
+		w.logBlocker(why)
+	}
 	if why != "" {
 		w.idleSince = time.Time{}
 		return

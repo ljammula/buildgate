@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log"
 	"os"
 	"strings"
 	"testing"
@@ -458,5 +459,52 @@ func TestVMIdleWorkerOnAnotherVersionBlocksTheStop(t *testing.T) {
 				t.Errorf("a worker of this binary's version blocks: %q", got)
 			}
 		})
+	}
+}
+
+// A data dir whose worker never ran again keeps the wake markers of requests
+// that finished since: they keep nothing waiting, so they neither block the
+// stop nor start a stopped VM, while an unfinished request's marker does both.
+func TestVMIdleWakeMarkerOfAFinishedRequestIsIgnored(t *testing.T) {
+	rig := newIdleRig(t, time.Hour)
+	ctx := context.Background()
+	saveRequestInState(t, rig.dir, "done-1", request.StateCancelled)
+	markWake(t, rig.dir, "done-1")
+	if why := rig.blocker(t); why != "" {
+		t.Fatalf("blocker = %q, want idle with only a finished request's marker", why)
+	}
+	if err := hostcontrol.StopVMWhenIdle(rig.dp, ctx, io.Discard, []string{rig.dir}, func() time.Time { return rig.now }, func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	ensured := 0
+	fakeTemporalOf(rig.dp).ensureFn = func(context.Context, io.Writer) string { ensured++; return "localhost:7233" }
+	if rig.w.tick(ctx) || ensured != 0 {
+		t.Fatalf("a finished request's marker woke the VM (ensured=%d)", ensured)
+	}
+	saveRequestInState(t, rig.dir, "open-1", request.StateHalted)
+	markWake(t, rig.dir, "open-1")
+	if !rig.w.tick(ctx) || ensured != 1 {
+		t.Fatalf("a halted request's marker did not wake the VM (ensured=%d)", ensured)
+	}
+}
+
+func TestVMIdleLogsTheBlockerOncePerChange(t *testing.T) {
+	rig := newIdleRig(t, time.Hour)
+	var buf strings.Builder
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	ctx := context.Background()
+	rig.open(openWorkflow("run-1", "RunWorkflow"))
+	rig.w.maybeStop(ctx)
+	rig.open(openWorkflow("run-1", "RunWorkflow"))
+	rig.w.maybeStop(ctx)
+	rig.open()
+	rig.w.maybeStop(ctx)
+	got := buf.String()
+	if n := strings.Count(got, "the VM idle stop waits: workflow run-1 (RunWorkflow) is open"); n != 1 {
+		t.Errorf("blocker logged %d times, want once:\n%s", n, got)
+	}
+	if !strings.Contains(got, "the machine is idle; the VM stops after 1h0m0s of it") {
+		t.Errorf("no idle line once the blocker went away:\n%s", got)
 	}
 }
