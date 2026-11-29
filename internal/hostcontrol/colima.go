@@ -124,15 +124,50 @@ func OtherContainers(dp Deps, ctx context.Context) ([]string, error) {
 	return others, nil
 }
 
-// stopColima runs `colima stop` for profile.
+// stopColima runs `colima stop` for profile. colima stop also sets the docker
+// CLI's current context to "default" (it has no --activate=false, which
+// start has), so every docker command that pins no context, the operator's
+// own included, would reach a socket nothing listens on. The current context
+// read before the stop is set back after it when the stop changed it.
 func stopColima(dp Deps, ctx context.Context, profile string) error {
-	ctx, cancel := context.WithTimeout(ctx, colimaStopTimeout)
+	before := configuredDockerContext(dp, ctx)
+	stopCtx, cancel := context.WithTimeout(ctx, colimaStopTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, dp.ColimaBinary(), ColimaArgs("stop", profile)...).CombinedOutput()
+	out, err := exec.CommandContext(stopCtx, dp.ColimaBinary(), ColimaArgs("stop", profile)...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%v: %s", err, sanitize.Line(LastLine(string(out))))
 	}
+	if before != "" && configuredDockerContext(dp, ctx) != before {
+		if _, useErr := runDockerConfigCommand(dp, ctx, "context", "use", before); useErr != nil {
+			return fmt.Errorf("colima stop reset the docker context, and setting it back to %s failed: %v", before, useErr)
+		}
+	}
 	return nil
+}
+
+// configuredDockerContext is the docker CLI's current context as its config
+// records it (DOCKER_CONTEXT and DOCKER_HOST unset), "" when it cannot be read.
+func configuredDockerContext(dp Deps, ctx context.Context) string {
+	out, err := runDockerConfigCommand(dp, ctx, "context", "show")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// runDockerConfigCommand runs a docker command that reads the CLI's own
+// config, not a context or host this process's environment names, and
+// returns its standard output.
+func runDockerConfigCommand(dp Deps, ctx context.Context, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, dp.DockerBinary(), args...)
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "DOCKER_CONTEXT=") && !strings.HasPrefix(kv, "DOCKER_HOST=") {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
+	return cmd.Output()
 }
 
 // StopColimaAfterStopAll applies the stop -all rule once Temporal was

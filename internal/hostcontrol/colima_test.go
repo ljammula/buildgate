@@ -194,3 +194,23 @@ func TestStopAllStopsOnlyThePinnedVM(t *testing.T) {
 		t.Errorf("pinned: colima calls = %q", got)
 	}
 }
+
+// colima stop sets the docker CLI's current context to "default"; the stop
+// sets back the one the operator had, so their unpinned docker commands keep
+// reaching a daemon.
+func TestColimaStopKeepsTheOperatorsDockerContext(t *testing.T) {
+	t.Setenv(AutostartEnvVar, "1")
+	t.Setenv("DOCKER_CONTEXT", "colima-buildgate")
+	dp := newFakeDeps(t)
+	f := newColimaFake(dp, t, "colima", false)
+	if err := stopColima(dp, context.Background(), "buildgate"); err != nil {
+		t.Fatal(err)
+	}
+	if got := configuredDockerContext(dp, context.Background()); got != "colima" {
+		t.Errorf("current context after the stop = %q, want the operator's colima", got)
+	}
+	log, _ := os.ReadFile(f.DockerLog)
+	if !strings.Contains(string(log), "context use colima") {
+		t.Errorf("docker calls = %q, want the context set back", log)
+	}
+}
