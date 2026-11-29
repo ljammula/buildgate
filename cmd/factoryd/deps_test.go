@@ -4,6 +4,7 @@ import (
 	"buildgate/internal/dockerbackend"
 	"buildgate/internal/forge"
 	"buildgate/internal/hostcontrol"
+	"buildgate/internal/issuestart"
 	"buildgate/internal/meter"
 	"buildgate/internal/notify"
 	"buildgate/internal/requestdriver"
@@ -113,6 +114,7 @@ type fakeForge struct {
 	gitToplevelFn                 func(dir string) (string, error)
 	githubLoginFn                 func(ctx context.Context) string
 	insideGitWorkTreeFn           func(dir string) bool
+	labeledIssuesFn               func(ctx context.Context, workspaceDir string, label string) ([]issuestart.Facts, error)
 	listReviewCommentsFn          func(ctx context.Context, prURL string) ([]requestdriver.ReviewComment, error)
 	markPullRequestReadyFn        func(ctx context.Context, prURL string) error
 	pullRequestOpenerFn           func() forge.PullRequestOpener
@@ -236,6 +238,9 @@ func (f *fakeForge) readJobLog(ctx context.Context, prURL string, jobID int64) (
 }
 func (f *fakeForge) hostGitVersion(ctx context.Context) (string, error) {
 	return f.hostGitVersionFn(ctx)
+}
+func (f *fakeForge) labeledIssues(ctx context.Context, workspaceDir string, label string) ([]issuestart.Facts, error) {
+	return f.labeledIssuesFn(ctx, workspaceDir, label)
 }
 func (f *fakeForge) userLogin() (string, error) { return f.userLoginFn() }
 
@@ -477,8 +482,12 @@ func newTestDeps(t testing.TB) *deps {
 		fetchIssueFn:  realForge.fetchIssue,
 		gitToplevelFn: realForge.gitToplevel,
 		// No test runs gh against the developer's own login.
-		githubLoginFn:                 func(context.Context) string { return "" },
-		insideGitWorkTreeFn:           realForge.insideGitWorkTree,
+		githubLoginFn:       func(context.Context) string { return "" },
+		insideGitWorkTreeFn: realForge.insideGitWorkTree,
+		// No test reads issues from GitHub.
+		labeledIssuesFn: func(context.Context, string, string) ([]issuestart.Facts, error) {
+			return nil, errors.New("test deps: labeledIssues is not set by this test")
+		},
 		listReviewCommentsFn:          realForge.listReviewComments,
 		markPullRequestReadyFn:        realForge.markPullRequestReady,
 		pullRequestOpenerFn:           realForge.pullRequestOpener,

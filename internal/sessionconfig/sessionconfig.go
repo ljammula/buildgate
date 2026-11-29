@@ -236,6 +236,13 @@ type Config struct {
 	// prunes nothing, and only `factoryd prune` does.
 	PruneAfter *string `yaml:"prune_after,omitempty"`
 
+	// IssueLabel, when set, has `factoryd worker` start a request from an
+	// open issue carrying this label in a workspaces: repository, when
+	// trusted people labelled, wrote and edited it (internal/issuestart). No
+	// whitespace or comma, at most MaxIssueLabelLength characters. Absent or
+	// empty: the worker starts nothing from an issue.
+	IssueLabel *string `yaml:"issue_label,omitempty"`
+
 	// VMIdleStopAfter, when set, has `factoryd worker` stop buildgate's Docker
 	// VM (the Colima profile docker_context pins), with the Temporal and
 	// OpenShell stacks in it, once nothing has needed it for this long: every
@@ -573,6 +580,9 @@ type Settings struct {
 	// PruneAfter mirrors Config.PruneAfter; 0 is off.
 	PruneAfter time.Duration
 
+	// IssueLabel mirrors Config.IssueLabel; empty is off.
+	IssueLabel string
+
 	// VMIdleStopAfter mirrors Config.VMIdleStopAfter; 0 is off.
 	VMIdleStopAfter time.Duration
 
@@ -808,7 +818,7 @@ func (c *Config) applyLimits(s *Settings) error {
 }
 
 // applyHousekeeping applies the keys that schedule the worker's own upkeep:
-// prune_after and vm_idle_stop_after.
+// prune_after, issue_label and vm_idle_stop_after.
 func (c *Config) applyHousekeeping(s *Settings) error {
 	if c.PruneAfter != nil {
 		d, err := ParseAge(*c.PruneAfter)
@@ -816,6 +826,12 @@ func (c *Config) applyHousekeeping(s *Settings) error {
 			return fmt.Errorf("prune_after: %w", err)
 		}
 		s.PruneAfter = d
+	}
+	if c.IssueLabel != nil {
+		if err := ValidateIssueLabel(*c.IssueLabel); err != nil {
+			return fmt.Errorf("issue_label: %w", err)
+		}
+		s.IssueLabel = *c.IssueLabel
 	}
 	if c.VMIdleStopAfter != nil {
 		d, err := ParseVMIdleStopAfter(*c.VMIdleStopAfter)

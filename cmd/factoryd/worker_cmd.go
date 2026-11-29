@@ -146,6 +146,13 @@ func workerMain(dp *deps, args []string) error {
 	pruneTicker := time.NewTicker(autoPruneCheck)
 	defer pruneTicker.Stop()
 	go autoPruneLoop(ctx, dp, dataDir, cfg.Settings.PruneAfter, pruneTicker.C)
+	// With issue_label set, open issues carrying it are read on the PR poll
+	// interval and may start requests (worker_issues.go).
+	if cfg.Settings.IssueLabel != "" {
+		issueTicker := time.NewTicker(stackedWaitRecheck(cfg))
+		defer issueTicker.Stop()
+		go issueStartLoop(ctx, dp, dataDir, cfg.Settings, cfg.PrTrustedAuthors, issueTicker.C)
+	}
 	// The runs of a -repository owner whose submitter died are finished or
 	// halted here, at start and on a tick (repository_reclaim.go).
 	reclaimTicker := time.NewTicker(workerAdoptInterval)

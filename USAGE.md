@@ -1072,6 +1072,16 @@ turns that off: it then only warns when no `worker` is running.
 workspace must already be a real git repo root and appear in session
 config's `workspaces:` list or be the workspace of an existing request.
 
+**From a GitHub issue label**: set `issue_label: buildgate` in the session
+config, list the repository in `workspaces:` (its `origin` must be on GitHub)
+and the people you trust in `pr_trusted_authors`. Each `pr_poll_interval` the
+worker lists the repository's open issues with that label and starts a request
+from one, as `submit -issue` does, only when the label was last added by a
+trusted login, a trusted login wrote the issue, and only trusted logins edited
+its title or body. The request is drafted and waits at `spec_review` like any
+other. An issue starts at most one request per data dir; removing the label or
+editing the issue later changes nothing. The worker writes nothing to GitHub.
+
 **Per-request harness choice**: `submit -harness role=name` (repeatable,
 e.g. `-harness execution=pifork`) or POST /requests' `"harnesses":
 {"execution": "pifork"}` body field picks the coding-agent harness for the
