@@ -153,7 +153,8 @@ missing and creates buildgate's own colima VM, profile `buildgate`, for you.
    -target-repo ~/code/your-repo` also checks the repository.
 6. `factoryd quickstart ~/code/your-repo "Add X to Y"`: the repository needs a
    committed `AGENTS.md` ([above](#install)); a repository without one is
-   onboarded by pull request first. It stops at `spec_review` and
+   onboarded by pull request first: quickstart waits for you to merge it, then
+   continues. It stops at `spec_review` and
    prints the `factoryd approve` command.
 7. To keep the worker and console running as launchd services:
    `factoryd service install`.

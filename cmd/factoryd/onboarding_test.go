@@ -603,7 +603,14 @@ func TestQuickstartOnboardStopsAfterThePullRequest(t *testing.T) {
 	p := newQuickstartPrompter(strings.NewReader(""))
 	head := f.git("rev-parse", "HEAD")
 	// Without an approval quickstart stops with an error that says what to do.
-	err := quickstartOnboard(f.dp, opts, p, strings.NewReader(""), f.out, settings, "", f.dataDir, "", f.repo, "go test ./...")
+	fakeForgeOf(f.dp).readReviewStateFn = func(context.Context, string, forge.AuthorPolicy) (forge.ReviewState, error) {
+		t.Error("a non-interactive quickstart waited on the pull request")
+		return forge.ReviewState{}, errors.New("not expected")
+	}
+	continued, err := quickstartOnboard(f.dp, opts, p, strings.NewReader(""), f.out, settings, "", f.dataDir, "", f.repo, "go test ./...")
+	if continued {
+		t.Error("quickstartOnboard continued without a merge")
+	}
 	if err == nil || !strings.Contains(err.Error(), "not approved") {
 		t.Fatalf("err = %v, want the not-approved stop", err)
 	}

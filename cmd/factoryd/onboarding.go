@@ -649,9 +649,11 @@ func onboardingMissingFiles(dp *deps, repoRoot string) ([]string, error) {
 
 // quickstartOnboard is quickstart's onboarding of a repository that lacks
 // AGENTS.md or .factory.yml at HEAD, run once its own setup is done: the flow
-// of onboarding, then a stop. The operator merges the pull request and runs
-// quickstart again; it never goes on to the request on the unmerged files.
-func quickstartOnboard(dp *deps, opts *quickstartOptions, p *quickstartPrompter, stdin io.Reader, w io.Writer, settings sessionconfig.Settings, configPath, dataDir, temporalAddress, repoRoot, verifyCommand string) error {
+// of onboarding. Interactively it then waits for the pull request to be merged
+// and reports true: the caller goes on to the request on the updated checkout.
+// Otherwise it prints the stop and reports false (the operator merges the pull
+// request and runs quickstart again); it never goes on on the unmerged files.
+func quickstartOnboard(dp *deps, opts *quickstartOptions, p *quickstartPrompter, stdin io.Reader, w io.Writer, settings sessionconfig.Settings, configPath, dataDir, temporalAddress, repoRoot, verifyCommand string) (bool, error) {
 	egress := opts.EgressCABundle
 	defaultEgressCABundle(&egress)
 	command := "factoryd doctor -target-repo " + strconv.Quote(repoRoot) + " -fix"
@@ -673,10 +675,17 @@ func quickstartOnboard(dp *deps, opts *quickstartOptions, p *quickstartPrompter,
 	out, err := flow.run(context.Background())
 	switch {
 	case err != nil:
-		return err
+		return false, err
 	case out.PRURL != "":
+		if interactive {
+			ok, reason := quickstartAwaitMerge(context.Background(), dp, w, repoRoot, out.PRURL, opts.mergeWaitInterval)
+			if ok {
+				return true, nil
+			}
+			fmt.Fprintf(w, "Not continuing: %s.\n", reason)
+		}
 		fmt.Fprintln(w, "Merge the onboarding pull request, then run quickstart again.")
-		return nil
+		return false, nil
 	}
-	return errors.New("the onboarding files were not approved, so nothing was committed; approve them with the command above, merge the pull request it opens, then run quickstart again")
+	return false, errors.New("the onboarding files were not approved, so nothing was committed; approve them with the command above, merge the pull request it opens, then run quickstart again")
 }
