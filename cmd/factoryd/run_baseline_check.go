@@ -81,7 +81,7 @@ func (tr *ticketRun) prepareBaselineCheck() error {
 	*tr.fullSuiteCadence = 1
 	tr.atExit(func() {
 		finishBaselineCheck(checkDir, func() error {
-			return recordPassedBaseline(tr.dp, dataDir, tr.repositoryRoot, tr.verifyCmd, *tr.fullSuiteCommand, time.Now())
+			return recordPassedBaseline(tr.dp, dataDir, tr.repositoryRoot, tr.projectConfigCommitSHA, tr.verifyCmd, *tr.fullSuiteCommand, time.Now())
 		})
 	})
 	return nil

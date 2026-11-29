@@ -221,7 +221,7 @@ func TestQuickstartBaselineCheck(t *testing.T) {
 		t.Fatalf("earlier request, no record: err=%v calls=%d, want the check run", err, len(calls))
 	}
 	// A passed check on this HEAD skips it.
-	if err := recordPassedBaseline(dp, dataDir, repo, "make test", "make test", time.Now()); err != nil {
+	if err := recordPassedBaseline(dp, dataDir, repo, "", "make test", "make test", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if err := quickstartBaselineCheck(dp, io.Discard, "/cfg.yml", dataDir, repo, "", "make test"); err != nil || len(calls) != 2 {
@@ -274,7 +274,7 @@ func TestFinishBaselineCheckRecordsAPass(t *testing.T) {
 	dp := newTestDeps(t)
 	repo := commitFiles(t, map[string]string{".factory.yml": "verify_command: x\n"})
 	opData := t.TempDir()
-	record := func() error { return recordPassedBaseline(dp, opData, repo, "x", "y", time.Now()) }
+	record := func() error { return recordPassedBaseline(dp, opData, repo, "", "x", "y", time.Now()) }
 	mk := func(name string, state run.State, marker bool) string {
 		checkDir := filepath.Join(opData, "baseline-checks", name)
 		r := &run.Run{ID: "baseline-check-1", State: state}
@@ -318,4 +318,37 @@ func gitOutput(t *testing.T, repo string, args ...string) string {
 		t.Fatalf("git %v: %v", args, err)
 	}
 	return string(out)
+}
+
+// The record names the commit the check read .factory.yml from, not the
+// HEAD a later commit moved to while the check ran.
+func TestRecordPassedBaselineNamesTheCheckedCommit(t *testing.T) {
+	dp := newTestDeps(t)
+	repo := commitFiles(t, map[string]string{".factory.yml": "verify_command: a\n"})
+	git := func(args ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...).Output()
+		if err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	checked, checkedBlob := git("rev-parse", "HEAD"), git("rev-parse", "HEAD:.factory.yml")
+	if err := os.WriteFile(filepath.Join(repo, ".factory.yml"), []byte("verify_command: b\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("commit", "-q", "-am", "later")
+	opData := t.TempDir()
+	if err := recordPassedBaseline(dp, opData, repo, checked, "a", "a", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := readBaselineRecord(opData, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Commit != checked || rec.FactoryYMLBlob != checkedBlob {
+		t.Fatalf("record = %s %s, want the checked commit %s and its blob %s", rec.Commit, rec.FactoryYMLBlob, checked, checkedBlob)
+	}
+	if baselineRecordCurrent(dp, opData, repo) {
+		t.Fatal("a record of the older .factory.yml is current for the later HEAD")
+	}
 }

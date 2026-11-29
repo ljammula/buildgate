@@ -68,13 +68,16 @@ func writeBaselineRecord(dataDir, root string, rec *baselineRecord) error {
 	return writeFileAtomic(path, append(body, '\n'), 0o600)
 }
 
-// baselineRecordNow reads HEAD's commit and the blob ids of .factory.yml and
-// AGENTS.md at it ("" when absent) through the host boundary.
-func baselineRecordNow(ctx context.Context, dp *deps, root string) (*baselineRecord, error) {
+// baselineRecordAt reads the blob ids of .factory.yml and AGENTS.md at commit
+// ("" when absent) through the host boundary; an empty commit means HEAD's.
+func baselineRecordAt(ctx context.Context, dp *deps, root, commit string) (*baselineRecord, error) {
 	root = release.RepositoryRoot(root)
-	commit, err := dp.host.headCommit(ctx, root)
-	if err != nil {
-		return nil, err
+	if commit == "" {
+		head, err := dp.host.headCommit(ctx, root)
+		if err != nil {
+			return nil, err
+		}
+		commit = head
 	}
 	rec := &baselineRecord{Repository: root, Commit: commit}
 	for path, dst := range map[string]*string{".factory.yml": &rec.FactoryYMLBlob, "AGENTS.md": &rec.AgentsBlob} {
@@ -97,9 +100,11 @@ func gitBlobID(content []byte) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// recordPassedBaseline records that the baseline check passed at root's HEAD.
-func recordPassedBaseline(dp *deps, dataDir, root, verifyCommand, fullSuiteCommand string, now time.Time) error {
-	rec, err := baselineRecordNow(context.Background(), dp, root)
+// recordPassedBaseline records that the baseline check passed at commit, the
+// one the check read .factory.yml from (HEAD when empty: no committed
+// .factory.yml was read), not whatever HEAD is when it ends.
+func recordPassedBaseline(dp *deps, dataDir, root, commit, verifyCommand, fullSuiteCommand string, now time.Time) error {
+	rec, err := baselineRecordAt(context.Background(), dp, root, commit)
 	if err != nil {
 		return err
 	}
@@ -115,6 +120,6 @@ func baselineRecordCurrent(dp *deps, dataDir, root string) bool {
 	if err != nil {
 		return false
 	}
-	now, err := baselineRecordNow(context.Background(), dp, root)
+	now, err := baselineRecordAt(context.Background(), dp, root, "")
 	return err == nil && rec.FactoryYMLBlob == now.FactoryYMLBlob && rec.AgentsBlob == now.AgentsBlob
 }
