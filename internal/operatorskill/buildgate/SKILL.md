@@ -313,7 +313,7 @@ fix; when the root `AGENTS.md` row fails (or the repo has no `.factory.yml`), of
 `factoryd doctor -target-repo <repo-path> -fix`: the operator runs it, reads the
 diff it prints and approves it (a `y`, or `-approve-onboarding <sha256>` with the
 hash it printed; `-yes` does not approve), and it opens an onboarding pull request.
-The operator merges that pull request, then runs `quickstart` or `submit` again.
+The operator merges that pull request; an interactive `quickstart` waits for the merge and continues, otherwise the operator runs `quickstart` or `submit` again.
 You never approve it or merge it. `-target-repo` also checks what `submit` would refuse (no verify
 command, no `AGENTS.md` committed at the repo root) and validates that repo's
 `docker-compose.yml` service dependencies exactly as a run would (a service

@@ -145,6 +145,7 @@ type fakeForge struct {
 	hostGitVersionFn              func(ctx context.Context) (string, error)
 	readJobLogFn                  func(ctx context.Context, prURL string, jobID int64) (string, error)
 	userLoginFn                   func() (string, error)
+	fastForwardCheckoutFn         func(ctx context.Context, repoDir string, base string) error
 }
 
 func (f *fakeForge) branchTip(ctx context.Context, workspaceDir string, branch string) (string, error) {
@@ -243,6 +244,10 @@ func (f *fakeForge) labeledIssues(ctx context.Context, workspaceDir string, labe
 	return f.labeledIssuesFn(ctx, workspaceDir, label)
 }
 func (f *fakeForge) userLogin() (string, error) { return f.userLoginFn() }
+
+func (f *fakeForge) fastForwardCheckout(ctx context.Context, repoDir string, base string) error {
+	return f.fastForwardCheckoutFn(ctx, repoDir, base)
+}
 
 func fakeForgeOf(dp *deps) *fakeForge { return dp.forge.(*fakeForge) }
 
@@ -547,6 +552,10 @@ func newTestDeps(t testing.TB) *deps {
 			return "", errors.New("test forge: no job log is read")
 		},
 		userLoginFn: realForge.userLogin,
+		// No test moves a checkout's branch unless it says so.
+		fastForwardCheckoutFn: func(context.Context, string, string) error {
+			return errors.New("test deps: fastForwardCheckout is not set by this test")
+		},
 	}
 	realHost := realHost{dp: dp}
 	dp.host = &fakeHost{

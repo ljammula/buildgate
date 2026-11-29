@@ -223,7 +223,10 @@ func quickstartNoticeCwdDataDirRecords(w io.Writer, resolvedDataDir, configPath 
 // already establishes for a caller that wants to drive this logic directly
 // (tests, here) rather than through flag parsing.
 type quickstartOptions struct {
-	NonInteractive        bool
+	NonInteractive bool
+	// mergeWaitInterval is how often the wait for the onboarding merge reads
+	// the pull request; 0 is onboardingWaitInterval. Tests set it.
+	mergeWaitInterval     time.Duration
 	Goal                  string
 	Issue                 string
 	RequestFile           string
@@ -603,9 +606,10 @@ func runQuickstart(dp *deps, opts *quickstartOptions, repoPathArg string, stdin 
 	// -request-file each already carry their own request text, so neither
 	// needs (or gets) this prompt.
 	// A repository that lacks AGENTS.md or .factory.yml at HEAD gets them in a
-	// pull request, and quickstart stops there: the operator merges it first.
-	if len(missing) > 0 {
-		return quickstartOnboard(dp, opts, p, stdin, w, settings, configPath, dataDir, temporalAddress, repoRoot, verifyCommand)
+	// pull request; interactively quickstart waits for its merge and goes on in
+	// this invocation, otherwise it stops for the operator to run it again.
+	if done, err := quickstartOnboardIfMissing(dp, opts, p, stdin, w, settings, configPath, dataDir, temporalAddress, repoRoot, verifyCommand, missing); done {
+		return err
 	}
 	// Before the goal is asked: a red check would discard what was typed.
 	if err := quickstartBaselineCheck(dp, w, configPath, dataDir, repoRoot, temporalAddress, verifyCommand); err != nil {
@@ -623,6 +627,17 @@ func runQuickstart(dp *deps, opts *quickstartOptions, repoPathArg string, stdin 
 	}
 
 	return quickstartSubmitAndWatch(dp, w, settings, repoRoot, dataDir, configPath, goal, opts.Issue, opts.RequestFile, verifyCommand, verifyExplicit, opts.PollInterval, opts.PollTimeout, link, !opts.NoOpen)
+}
+
+// quickstartOnboardIfMissing onboards the repository when missing is not empty.
+// done is whether quickstart ends here, with err: the onboarding stopped or
+// failed. Not done means the files are on HEAD and quickstart goes on.
+func quickstartOnboardIfMissing(dp *deps, opts *quickstartOptions, p *quickstartPrompter, stdin io.Reader, w io.Writer, settings sessionconfig.Settings, configPath, dataDir, temporalAddress, repoRoot, verifyCommand string, missing []string) (done bool, err error) {
+	if len(missing) == 0 {
+		return false, nil
+	}
+	continued, err := quickstartOnboard(dp, opts, p, stdin, w, settings, configPath, dataDir, temporalAddress, repoRoot, verifyCommand)
+	return err != nil || !continued, err
 }
 
 // quickstartBaselineCheck runs the baseline check (factoryd -baseline-check)

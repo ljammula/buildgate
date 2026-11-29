@@ -169,6 +169,10 @@ type forgeBoundary interface {
 	// repository, which a CI round gives its build the tail of.
 	readJobLog(ctx context.Context, prURL string, jobID int64) (string, error)
 	userLogin() (string, error)
+	// fastForwardCheckout fast-forwards the checkout in repoDir to origin's
+	// base branch after the onboarding pull request merged, refusing (with the
+	// reason as the error) when the tree is dirty or another branch is out.
+	fastForwardCheckout(ctx context.Context, repoDir string, base string) error
 }
 
 // realForge is the real forgeBoundary; its methods are beside the code that uses them.
