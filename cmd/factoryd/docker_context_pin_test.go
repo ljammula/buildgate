@@ -244,10 +244,14 @@ func TestNewConfigDockerContext(t *testing.T) {
 		t.Errorf("linux: %q", got)
 	}
 	// Another Docker that answers on the current context (Docker Desktop,
-	// OrbStack) keeps it; one that does not answer gets buildgate's VM.
+	// OrbStack) does not change the pin: sandboxes do not run on it.
 	withFakeDocker(t, dp, "orbstack", false)
-	if got := newConfigDockerContext(dp, "darwin"); got != "" {
-		t.Errorf("an answering OrbStack context: %q, want no pin", got)
+	if got := newConfigDockerContext(dp, "darwin"); got != hostcontrol.DockerVMContext {
+		t.Errorf("an answering OrbStack context: %q, want the VM", got)
+	}
+	withFakeDocker(t, dp, "desktop-linux", false)
+	if got := newConfigDockerContext(dp, "darwin"); got != hostcontrol.DockerVMContext {
+		t.Errorf("an answering Docker Desktop context: %q, want the VM", got)
 	}
 	withFakeDocker(t, dp, "desktop-linux", true)
 	if got := newConfigDockerContext(dp, "darwin"); got != hostcontrol.DockerVMContext {

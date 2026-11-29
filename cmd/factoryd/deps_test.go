@@ -258,6 +258,7 @@ type fakeHost struct {
 	env                  map[string]string
 	hostResourcesFn      func() (uint64, int, error)
 	vmStatFn             func() ([]byte, error)
+	macOSVersionFn       func() (string, error)
 	notifyWebhooksFn     func(files webhookFiles) notify.Webhooks
 	goCommandFn          func(ctx context.Context, dir string, env []string, args ...string) ([]byte, error)
 	headCommitFn         func(ctx context.Context, repoDir string) (string, error)
@@ -309,6 +310,7 @@ func (f *fakeHost) unsetenv(key string) error {
 	delete(f.env, key)
 	return nil
 }
+func (f *fakeHost) macOSVersion() (string, error)       { return f.macOSVersionFn() }
 func (f *fakeHost) hostResources() (uint64, int, error) { return f.hostResourcesFn() }
 func (f *fakeHost) vmStat() ([]byte, error)             { return f.vmStatFn() }
 func (f *fakeHost) chdir(dir string) error              { return f.chdirFn(dir) }
@@ -563,6 +565,7 @@ func newTestDeps(t testing.TB) *deps {
 		// No test reads this machine's memory or runs vm_stat.
 		hostResourcesFn: func() (uint64, int, error) { return 0, 0, errors.New("test host: no host memory is read") },
 		vmStatFn:        func() ([]byte, error) { return nil, errors.New("test host: no vm_stat") },
+		macOSVersionFn:  func() (string, error) { return "26.1", nil },
 		// A passing check, decided in the test process: no run is started.
 		baselineCheckFn: func([]string) error { return nil },
 		goCommandFn: func(context.Context, string, []string, ...string) ([]byte, error) {

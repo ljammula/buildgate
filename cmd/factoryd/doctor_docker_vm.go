@@ -83,6 +83,9 @@ func doctorCheckVMMounts(dp *deps, profile string, repos []string) []doctorCheck
 func doctorCheckDockerVM(dp *deps, profile string, fix bool, repos []string, w io.Writer) doctorCheck {
 	name := "Docker VM colima-" + profile
 	ctx := context.Background()
+	if err := hostcontrol.CheckMacOSVersion(dp); err != nil {
+		return doctorCheck{Name: name, Err: err, Fix: "use a Mac on macOS 13 or later, or another machine"}
+	}
 	if fix {
 		state, err := hostcontrol.EnsureDockerVM(dp, ctx, w, profile, dockerVMMounts(repos...))
 		if err != nil {

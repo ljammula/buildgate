@@ -60,6 +60,7 @@ type fakeDeps struct {
 	workerServiceStateFn func(ctx context.Context, plistPath string) string
 	env                  map[string]string
 	hostResourcesFn      func() (uint64, int, error)
+	macOSVersionFn       func() (string, error)
 	vmStatFn             func() ([]byte, error)
 	processAliveFn       func(pid int) bool
 	listeningFn          func(addr string) bool
@@ -70,6 +71,7 @@ func (f *fakeDeps) Listening(addr string) bool { return f.listeningFn(addr) }
 
 func (f *fakeDeps) ColimaBinary() string                { return f.colimaBinaryFn() }
 func (f *fakeDeps) HostResources() (uint64, int, error) { return f.hostResourcesFn() }
+func (f *fakeDeps) MacOSVersion() (string, error)       { return f.macOSVersionFn() }
 func (f *fakeDeps) VMStat() ([]byte, error)             { return f.vmStatFn() }
 func (f *fakeDeps) LookupEnv(key string) (string, bool) {
 	v, ok := f.env[key]
@@ -130,6 +132,7 @@ func (f *fakeDeps) WorkerServiceState(ctx context.Context, plistPath string) str
 //	SpawnServe          starts a process: refused
 //	WorkerServiceState  asks launchd: no service
 //	ServeStartToken     writes beside the session config: refused
+//	MacOSVersion        a current macOS (26.1), no sw_vers run
 //	HostResources, VMStat  read this machine's memory: refused
 //	LookupEnv           this process's environment: the fake's env map, empty
 //
@@ -169,6 +172,7 @@ func newFakeDeps(t testing.TB) *fakeDeps {
 	f.workerServiceStateFn = func(context.Context, string) string { return "" }
 	f.env = map[string]string{}
 	f.hostResourcesFn = func() (uint64, int, error) { return 0, 0, errors.New("tests read no host memory") }
+	f.macOSVersionFn = func() (string, error) { return "26.1", nil }
 	f.vmStatFn = func() ([]byte, error) { return nil, errors.New("tests run no vm_stat") }
 	f.serveStartTokenFn = func(string) (string, string, error) {
 		return "", "", errors.New("tests write no serve start token")

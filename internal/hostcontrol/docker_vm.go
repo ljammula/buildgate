@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -68,6 +69,39 @@ func parseSysctlResources(out []byte) (uint64, int, error) {
 		return 0, 0, fmt.Errorf("parse hw.ncpu %q", fields[1])
 	}
 	return memory, cpus, nil
+}
+
+// MinMacOSMajor is the oldest macOS whose Colima has --vm-type: buildgate's
+// Docker VM uses Apple's Virtualization framework (vz).
+const MinMacOSMajor = 13
+
+// RealMacOSVersion runs `sw_vers -productVersion` on a Mac; elsewhere it
+// returns "".
+func RealMacOSVersion(dp Deps) (string, error) {
+	if runtime.GOOS != "darwin" {
+		return "", nil
+	}
+	out, err := exec.Command("sw_vers", "-productVersion").Output()
+	if err != nil {
+		return "", fmt.Errorf("sw_vers -productVersion: %w", err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// CheckMacOSVersion refuses a Mac older than macOS 13, naming its version.
+// An empty version (not a Mac) or one it cannot read passes: the VM start
+// then reports its own failure.
+func CheckMacOSVersion(dp Deps) error {
+	version, err := dp.MacOSVersion()
+	if err != nil || version == "" {
+		return nil
+	}
+	major, _, _ := strings.Cut(version, ".")
+	n, err := strconv.Atoi(major)
+	if err != nil || n >= MinMacOSMajor {
+		return nil
+	}
+	return fmt.Errorf("buildgate needs macOS %d or later: its Docker VM uses Apple's Virtualization framework (this Mac runs macOS %s)", MinMacOSMajor, version)
 }
 
 // RealVMStat runs macOS's vm_stat.
@@ -423,6 +457,9 @@ func StartDockerVM(dp Deps, ctx context.Context, w io.Writer, profile string) (D
 // a missing one sized for this Mac (SizeVM) with mounts. Both pass the
 // headroom check first.
 func EnsureDockerVM(dp Deps, ctx context.Context, w io.Writer, profile string, mounts VMMounts) (DockerVMState, error) {
+	if err := CheckMacOSVersion(dp); err != nil {
+		return DockerVMState{}, err
+	}
 	state, err := StartDockerVM(dp, ctx, w, profile)
 	if !errors.As(err, new(MissingDockerVMError)) {
 		return state, err

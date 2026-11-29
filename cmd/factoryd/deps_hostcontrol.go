@@ -13,7 +13,8 @@ func (dp *deps) ColimaBinary() string { return dp.docker.colimaBinary() }
 func (dp *deps) HostResources() (uint64, int, error) {
 	return dp.host.hostResources()
 }
-func (dp *deps) VMStat() ([]byte, error) { return dp.host.vmStat() }
+func (dp *deps) MacOSVersion() (string, error) { return dp.host.macOSVersion() }
+func (dp *deps) VMStat() ([]byte, error)       { return dp.host.vmStat() }
 func (dp *deps) LookupEnv(key string) (string, bool) {
 	return dp.host.lookupEnv(key)
 }
@@ -78,6 +79,9 @@ func (impl realDocker) colimaBinary() string  { return hostcontrol.RealColimaBin
 func (impl realHost) launchctlBinary() string { return hostcontrol.RealLaunchctlBinary(impl.dp) }
 func (impl realHost) hostResources() (uint64, int, error) {
 	return hostcontrol.RealHostResources(impl.dp)
+}
+func (impl realHost) macOSVersion() (string, error) {
+	return hostcontrol.RealMacOSVersion(impl.dp)
 }
 func (impl realHost) vmStat() ([]byte, error) { return hostcontrol.RealVMStat(impl.dp) }
 func (impl realHost) serveHealthzOK(addr string) bool {

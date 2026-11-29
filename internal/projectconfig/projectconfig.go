@@ -103,7 +103,10 @@ type Config struct {
 	// Setup and Autofix are lists of shell commands, one per entry, from
 	// the committed .factory.yml. They are validated and carried to the
 	// run. Setup runs at the start of every repository-command step (build,
-	// verify, gates), after Sandbox.Install; Autofix is carried only.
+	// verify, gates), after Sandbox.Install; Autofix runs in the worker's
+	// build loop (build_app.py run_autofix) after the agent's turn each
+	// round and before the round's checks; a failing command is recorded,
+	// not a failure of the round.
 	Setup   []string `yaml:"setup"`
 	Autofix []string `yaml:"autofix"`
 	// Sandbox is the optional install recipe. It binds only after the

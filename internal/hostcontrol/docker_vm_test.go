@@ -362,3 +362,29 @@ func TestSharesResolvesSymlinksAndAnEmptyHomeSharesNothing(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckMacOSVersion(t *testing.T) {
+	for _, tc := range []struct {
+		version string
+		refused bool
+	}{{"13.0", false}, {"12.7.6", true}, {"26.1", false}, {"", false}, {"11.7", true}} {
+		dp := newFakeDeps(t)
+		dp.macOSVersionFn = func() (string, error) { return tc.version, nil }
+		err := CheckMacOSVersion(dp)
+		if tc.refused != (err != nil) {
+			t.Errorf("macOS %q: err = %v, refused want %v", tc.version, err, tc.refused)
+		}
+		if err != nil && !strings.Contains(err.Error(), "buildgate needs macOS 13 or later") {
+			t.Errorf("macOS %q: refusal = %v", tc.version, err)
+		}
+	}
+}
+
+func TestEnsureDockerVMRefusesMacOSBefore13(t *testing.T) {
+	dp := newFakeDeps(t)
+	dp.macOSVersionFn = func() (string, error) { return "12.7.6", nil }
+	_, err := EnsureDockerVM(dp, context.Background(), io.Discard, "buildgate", VMMounts{})
+	if err == nil || !strings.Contains(err.Error(), "this Mac runs macOS 12.7.6") {
+		t.Fatalf("EnsureDockerVM on macOS 12 = %v", err)
+	}
+}

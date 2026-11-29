@@ -283,6 +283,48 @@ func (e *uninstallEnv) scratchVolumePurgeSteps() []uninstallStep {
 	}}
 }
 
+// temporalVolumes are the volumes of buildgate's Temporal compose project
+// that exist on the Docker the purge reaches: exactly the names the project
+// gives them, nothing else.
+func (e *uninstallEnv) temporalVolumes() []string {
+	owned := map[string]bool{
+		uninstallComposeProject + "_temporal-data":          true,
+		uninstallComposeProject + "_temporal-postgres-data": true,
+	}
+	listed, err := e.dockOut("volume", "ls", "-q", "--filter", "name="+uninstallComposeProject+"_temporal-")
+	if err != nil {
+		return nil
+	}
+	var volumes []string
+	for _, name := range strings.Fields(listed) {
+		if owned[name] {
+			volumes = append(volumes, name)
+		}
+	}
+	return volumes
+}
+
+// temporalVolumePurgeSteps removes the Temporal project's volumes (workflow
+// history) that `compose down -v` leaves: it runs only when the project's
+// containers are gone, whether or not any profile's config loads. The list is
+// read again when the step runs, after the compose step may have removed them.
+func (e *uninstallEnv) temporalVolumePurgeSteps() []uninstallStep {
+	volumes := e.temporalVolumes()
+	if len(volumes) == 0 {
+		return nil
+	}
+	return []uninstallStep{{
+		desc: "DELETE the Temporal volume(s) (workflow history): " + strings.Join(volumes, ", "),
+		run: func() error {
+			left := e.temporalVolumes()
+			if len(left) == 0 {
+				return nil
+			}
+			return e.runDock(append([]string{"volume", "rm"}, left...)...)
+		},
+	}}
+}
+
 func (e *uninstallEnv) purgeTargets() []string {
 	var found []string
 	for _, p := range []string{filepath.Join(e.xdgConfg, "factoryd"), filepath.Join(e.home, "buildgate")} {
@@ -367,6 +409,7 @@ func (e *uninstallEnv) plan() []uninstallStep {
 		})
 	}
 	if e.purge && dockerUp {
+		steps = append(steps, e.temporalVolumePurgeSteps()...)
 		steps = append(steps, e.gatewayStatePurgeSteps()...)
 		steps = append(steps, e.scratchVolumePurgeSteps()...)
 	}

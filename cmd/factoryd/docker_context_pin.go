@@ -142,8 +142,9 @@ func applyDockerContextPin(dp *deps, want, configPath string) error {
 
 // newConfigDockerContext is the docker_context a config written on this
 // machine starts with: colima-buildgate (the VM `factoryd doctor -fix`
-// creates) on a Mac with colima on PATH, no DOCKER_HOST, and a current
-// docker context that is colima's or does not answer; else none.
+// creates) on a Mac with colima on PATH and no DOCKER_HOST, whatever the
+// current docker context is (Docker Desktop and OrbStack stay as they are:
+// the pin is per process, and sandboxes do not run on them); else none.
 func newConfigDockerContext(dp *deps, goos string) string {
 	if goos != "darwin" {
 		return ""
@@ -154,13 +155,6 @@ func newConfigDockerContext(dp *deps, goos string) string {
 		return ""
 	}
 	if _, err := exec.LookPath(dp.docker.colimaBinary()); err != nil {
-		return ""
-	}
-	// A Mac whose current context is another Docker that answers (Docker
-	// Desktop, OrbStack) keeps it: the pin is for colima's Docker, or a Mac
-	// with none running yet.
-	ctx := context.Background()
-	if current, err := hostcontrol.CurrentDockerContext(dp, ctx); err == nil && !hostcontrol.IsColimaContext(current) && hostcontrol.DockerAnswers(dp, ctx) {
 		return ""
 	}
 	return hostcontrol.DockerVMContext

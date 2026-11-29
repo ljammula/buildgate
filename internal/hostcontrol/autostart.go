@@ -55,6 +55,9 @@ type Deps interface {
 	// HostResources is this machine's physical memory in bytes and its CPU
 	// count (sysctl on a Mac).
 	HostResources() (memory uint64, cpus int, err error)
+	// MacOSVersion is `sw_vers -productVersion` on a Mac, "" elsewhere
+	// (CheckMacOSVersion).
+	MacOSVersion() (string, error)
 	// VMStat is macOS's vm_stat output (ParseVMStat).
 	VMStat() ([]byte, error)
 	// LookupEnv reads this process's environment: DOCKER_CONTEXT, which

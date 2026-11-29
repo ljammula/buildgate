@@ -77,12 +77,16 @@ class InstallPrereqsTest(unittest.TestCase):
         # otherwise: the tests of the install path then see only its calls.
         self.system("Darwin")
         self.install("terminal-notifier")
+        self.macos("14.5")
         # Logs any call: nothing here may run sudo or start dockerd.
         for name in ("sudo", "dockerd", "systemctl"):
             self.install(name, f'#!/bin/sh\necho "{name} $*" >> "$HOME/privileged.log"\n')
 
     def system(self, name):
         self.install("uname", f"#!/bin/sh\necho {name}\n")
+
+    def macos(self, version):
+        self.install("sw_vers", f'#!/bin/sh\n[ "$1" = -productVersion ] && echo {version}\n')
 
     def without_terminal_notifier(self):
         (self.bin / "terminal-notifier").unlink()
@@ -136,6 +140,27 @@ class InstallPrereqsTest(unittest.TestCase):
         self.assertEqual(self.brew_calls(), [])
         self.assertEqual(self.colima_calls(), [])
         self.assertEqual(result.stdout, "")
+
+    def test_macos_before_13_is_refused_before_anything_is_installed(self):
+        self.macos("12.7.6")
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "buildgate needs macOS 13 or later: its Docker VM uses Apple's Virtualization framework (this Mac runs macOS 12.7.6)",
+            result.stderr,
+        )
+        self.assertEqual(self.brew_calls(), [])
+        self.assertEqual(self.colima_calls(), [])
+
+    def test_macos_13_and_later_pass(self):
+        for version in ("13.0", "26.1"):
+            with self.subTest(version=version):
+                self.macos(version)
+                self.have(*EVERYTHING, brew=False, buildx=False)
+                (self.home / ".docker" / "cli-plugins").mkdir(parents=True, exist_ok=True)
+                (self.home / ".docker" / "cli-plugins" / "docker-buildx").write_text("")
+                result = self.run_script()
+                self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_a_mac_without_terminal_notifier_gets_it(self):
         self.have(*EVERYTHING)

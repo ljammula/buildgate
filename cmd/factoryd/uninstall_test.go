@@ -48,7 +48,7 @@ func newUninstallFixture(dp *deps, t *testing.T) *uninstallFixture {
 echo "$@" >> `+f.dockerLog+`
 case "$1 $2" in
   "compose -p") [ "$4" = ps ] && echo abc123 ;;
-  "volume ls") echo bg-scratch-bg-1; echo xbg-scratch-bg-2; echo other-volume ;;
+  "volume ls") echo bg-scratch-bg-1; echo xbg-scratch-bg-2; echo other-volume; echo buildgate_temporal-data; echo buildgate_temporal-postgres-data; echo buildgate_temporal-other; echo mine_temporal-data ;;
 esac
 exit 0
 `)
@@ -148,6 +148,32 @@ func TestUninstallPurgeDeletesConfigDataAndVolumes(t *testing.T) {
 	}
 	if !strings.Contains(f.dockerCalls(), "compose -p buildgate down -v") {
 		t.Errorf("-purge must remove the Temporal volumes:\n%s", f.dockerCalls())
+	}
+}
+
+// A purge removes the Temporal project's volumes by their fixed names even
+// when no compose project is left to `down -v`, and no other volume.
+func TestUninstallPurgeRemovesTemporalVolumesWithoutTheComposeProject(t *testing.T) {
+	dp := newTestDeps(t)
+	f := newUninstallFixture(dp, t)
+	f.env.purge = true
+	if err := os.WriteFile(f.env.docker, []byte("#!/bin/sh\necho \"$@\" >> "+f.dockerLog+"\ncase \"$1 $2\" in\n  \"volume ls\") echo buildgate_temporal-data; echo buildgate_temporal-postgres-data; echo buildgate_temporal-other; echo mine_temporal-data ;;\nesac\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := uninstallRun(f.env, true, false, false, strings.NewReader("")); err != nil {
+		t.Fatalf("uninstallRun: %v\n%s", err, f.out.String())
+	}
+	calls := f.dockerCalls()
+	if strings.Contains(calls, "compose -p buildgate down") {
+		t.Fatalf("the compose project should be absent:\n%s", calls)
+	}
+	if !strings.Contains(calls, "volume rm buildgate_temporal-data buildgate_temporal-postgres-data\n") {
+		t.Errorf("want exactly buildgate's Temporal volumes removed:\n%s", calls)
+	}
+	for _, line := range strings.Split(calls, "\n") {
+		if strings.HasPrefix(line, "volume rm") && (strings.Contains(line, "other") || strings.Contains(line, "mine")) {
+			t.Errorf("removed a volume buildgate does not own: %s", line)
+		}
 	}
 }
 
