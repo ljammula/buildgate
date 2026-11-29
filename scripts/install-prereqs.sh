@@ -16,9 +16,11 @@
 #   docker compose        -                  Docker's apt repository    Linux, and `docker compose version` fails
 #   a Docker daemon       colima             colima (QEMU, /dev/kvm)    colima is not on PATH
 #   terminal-notifier     terminal-notifier  -                          macOS, and the command is not on PATH
+#   qemu (the VM)         qemu               -                          macOS 12, and qemu-img is not on PATH
 #
-# A Mac older than macOS 13 is refused before anything is installed: the
-# Docker VM uses Apple's Virtualization framework (colima --vm-type vz).
+# A Mac older than macOS 12 is refused before anything is installed. From
+# macOS 13 the Docker VM uses Apple's Virtualization framework (colima
+# --vm-type vz); on macOS 12 it runs under QEMU, and qemu is installed.
 #
 # On Linux the Docker daemon runs in colima's VM, as on a Mac: sandboxes do
 # not run on Docker Engine on the host (factoryd refuses that backend), so
@@ -123,16 +125,20 @@ os="$(uname -s 2>/dev/null || true)"
 if [ "$os" = Linux ]; then
 	linux_prereqs
 else
-	# buildgate's Docker VM uses Apple's Virtualization framework, which
-	# colima's --vm-type needs macOS 13 for: refuse before installing anything.
+	# buildgate's Docker VM runs on Colima: under Apple's Virtualization
+	# framework from macOS 13, under QEMU on macOS 12 (which needs qemu).
+	# Older is refused before anything is installed.
 	if have sw_vers; then
 		macos="$(sw_vers -productVersion)"
 		case "${macos%%.*}" in
 		'' | *[!0-9]*) ;;
 		*)
-			if [ "${macos%%.*}" -lt 13 ]; then
-				echo "buildgate needs macOS 13 or later: its Docker VM uses Apple's Virtualization framework (this Mac runs macOS $macos)" >&2
+			if [ "${macos%%.*}" -lt 12 ]; then
+				echo "buildgate needs macOS 12 or later: its Docker VM runs on Colima, which this Mac's macOS $macos cannot run" >&2
 				exit 1
+			fi
+			if [ "${macos%%.*}" -lt 13 ]; then
+				have qemu-img || want qemu
 			fi
 			;;
 		esac

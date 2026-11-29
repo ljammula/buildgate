@@ -71,9 +71,14 @@ func parseSysctlResources(out []byte) (uint64, int, error) {
 	return memory, cpus, nil
 }
 
-// MinMacOSMajor is the oldest macOS whose Colima has --vm-type: buildgate's
-// Docker VM uses Apple's Virtualization framework (vz).
-const MinMacOSMajor = 13
+// MinMacOSMajor is the oldest macOS buildgate's Docker VM runs on.
+// From VZMacOSMajor the VM uses Apple's Virtualization framework (vz) with
+// virtiofs mounts; below it (macOS 12, whose Colima has no --vm-type) it runs
+// under QEMU with sshfs mounts, slower.
+const (
+	MinMacOSMajor = 12
+	VZMacOSMajor  = 13
+)
 
 // RealMacOSVersion runs `sw_vers -productVersion` on a Mac; elsewhere it
 // returns "".
@@ -88,20 +93,40 @@ func RealMacOSVersion(dp Deps) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// CheckMacOSVersion refuses a Mac older than macOS 13, naming its version.
-// An empty version (not a Mac) or one it cannot read passes: the VM start
-// then reports its own failure.
-func CheckMacOSVersion(dp Deps) error {
+// macOSMajor is the major number of dp's macOS version, 0 when it is not a
+// Mac or the version cannot be read.
+func macOSMajor(dp Deps) (int, string) {
 	version, err := dp.MacOSVersion()
 	if err != nil || version == "" {
-		return nil
+		return 0, version
 	}
 	major, _, _ := strings.Cut(version, ".")
 	n, err := strconv.Atoi(major)
-	if err != nil || n >= MinMacOSMajor {
+	if err != nil {
+		return 0, version
+	}
+	return n, version
+}
+
+// CheckMacOSVersion refuses a Mac older than MinMacOSMajor, naming its
+// version. An empty version (not a Mac) or one it cannot read passes: the VM
+// start then reports its own failure.
+func CheckMacOSVersion(dp Deps) error {
+	n, version := macOSMajor(dp)
+	if n == 0 || n >= MinMacOSMajor {
 		return nil
 	}
-	return fmt.Errorf("buildgate needs macOS %d or later: its Docker VM uses Apple's Virtualization framework (this Mac runs macOS %s)", MinMacOSMajor, version)
+	return fmt.Errorf("buildgate needs macOS %d or later: its Docker VM runs on Colima, which this Mac's macOS %s cannot run", MinMacOSMajor, version)
+}
+
+// vmTypeArgs are the `colima start` flags that choose the VM type and mount
+// driver: vz and virtiofs from VZMacOSMajor (and when the version cannot be
+// read), QEMU (Colima's default there) and sshfs below it.
+func vmTypeArgs(dp Deps) []string {
+	if n, _ := macOSMajor(dp); n != 0 && n < VZMacOSMajor {
+		return []string{"--mount-type", "sshfs"}
+	}
+	return []string{"--vm-type", "vz", "--mount-type", "virtiofs"}
 }
 
 // RealVMStat runs macOS's vm_stat.
@@ -331,13 +356,13 @@ func vmMountArgs(mounts VMMounts) []string {
 }
 
 // dockerVMCreateArgs is the `colima start` argv that creates profile at size
-// with mounts. --activate=false leaves the docker CLI's current context as
+// with mounts and the vmType flags (vmTypeArgs). --activate=false leaves the docker CLI's current context as
 // it is: buildgate reaches the VM through its pinned DOCKER_CONTEXT, and
 // another project's shell keeps its own.
-func dockerVMCreateArgs(profile string, size VMSize, mounts VMMounts) []string {
-	args := append(ColimaArgs("start", profile), "--activate=false",
-		"--vm-type", "vz", "--mount-type", "virtiofs",
-		"--cpus", strconv.Itoa(size.CPUs), "--memory", strconv.Itoa(size.MemoryGiB), "--disk", strconv.Itoa(size.DiskGiB))
+func dockerVMCreateArgs(profile string, size VMSize, mounts VMMounts, vmType []string) []string {
+	args := append(ColimaArgs("start", profile), "--activate=false")
+	args = append(args, vmType...)
+	args = append(args, "--cpus", strconv.Itoa(size.CPUs), "--memory", strconv.Itoa(size.MemoryGiB), "--disk", strconv.Itoa(size.DiskGiB))
 	return append(args, vmMountArgs(mounts)...)
 }
 
@@ -485,7 +510,7 @@ func EnsureDockerVM(dp Deps, ctx context.Context, w io.Writer, profile string, m
 			return DockerVMState{}, err
 		}
 	}
-	if err := runColimaStart(dp, ctx, w, profile, dockerVMCreateArgs(profile, size, mounts), colimaCreateTimeout, "creating Colima VM"); err != nil {
+	if err := runColimaStart(dp, ctx, w, profile, dockerVMCreateArgs(profile, size, mounts, vmTypeArgs(dp)), colimaCreateTimeout, "creating Colima VM"); err != nil {
 		return DockerVMState{}, err
 	}
 	return DockerVMState{Profile: profile, Memory: vmMemory, Created: true}, nil
