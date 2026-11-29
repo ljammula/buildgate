@@ -1575,6 +1575,7 @@ func quickstartWriteNewConfig(dp *deps, opts *quickstartOptions, p *quickstartPr
 	if dockerContext := newConfigDockerContext(dp, runtime.GOOS); dockerContext != "" && cfg.DockerContext == nil {
 		cfg.DockerContext = &dockerContext
 	}
+	applyNewConfigLimits(dp, cfg, w, runtime.GOOS)
 	if err := quickstartWriteConfig(configPath, cfg); err != nil {
 		return "", nil, false, err
 	}

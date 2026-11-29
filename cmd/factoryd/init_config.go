@@ -52,10 +52,11 @@ func initConfigMain(dp *deps, args []string) error {
 }
 
 // initConfigText is sessionconfig.Example, with the docker_context a new
-// config on this machine gets (newConfigDockerContext) when there is one.
+// config on this machine gets (newConfigDockerContext) when there is one,
+// and the limits that fit its VM (newConfigLimits).
 func initConfigText(dp *deps, goos string) string {
 	if dockerContext := newConfigDockerContext(dp, goos); dockerContext != "" {
-		return sessionconfig.Example + "\n# The Colima VM buildgate owns; `factoryd doctor -fix` creates it.\ndocker_context: " + dockerContext + "\n"
+		return sessionconfig.Example + "\n# The Colima VM buildgate owns; `factoryd doctor -fix` creates it.\ndocker_context: " + dockerContext + "\n" + newConfigLimitsText(dp, goos)
 	}
 	return sessionconfig.Example
 }

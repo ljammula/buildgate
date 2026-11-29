@@ -501,8 +501,10 @@ started only when the Mac has the VM's memory plus 6 GiB available
 macOS does not swap; `factoryd doctor` shows both
 (`Docker VM colima-buildgate: <N> GiB, running`, `Mac memory available`) and
 warns when `max_parallel_jobs` × `sandbox_memory` plus 1.5 GiB for the stack
-exceeds the VM. For a VM of your own, `memory: 4` fits the default
-`max_parallel_jobs: 2`. Once builds have run, the VM holds its whole
+exceeds the VM. A config `quickstart` or `init-config` writes is sized to
+the VM buildgate creates: where the defaults (`max_parallel_jobs: 2`,
+`sandbox_memory: 4g`) do not fit, it states `max_parallel_jobs: 1` and a
+`sandbox_memory` that does (`2g` on a 4 GiB VM). Once builds have run, the VM holds its whole
 configured memory on the host (the VM process's `footprint`; `ps` RSS reads
 higher because it counts shared pages) and keeps it until it stops. A build's
 `sandbox_memory` is a ceiling: a Go build peaked at 1.26 GiB and a small
@@ -513,11 +515,18 @@ when the cache filled it; how many sandboxes waited for memory, and for how
 long, says whether the limit was short. No waits at a lower `sandbox_memory`
 means it is enough.
 
-| `max_parallel_jobs` | VM memory | What the Mac holds |
-|---|---|---|
-| 1 | 3 GiB | about 3 GB |
-| 2 | 4 GiB | about 4 GB |
-| 3 | 6 GiB | about 6 GB |
+| `max_parallel_jobs` × `sandbox_memory` | VM memory doctor does not warn on |
+|---|---|
+| 1 × `2g` | 4 GiB |
+| 1 × `4g` | 6 GiB |
+| 2 × `4g` (the defaults) | 10 GiB |
+| 3 × `4g` | 14 GiB |
+
+A large Go package's `go test -race` can need more than `4g`: in a
+Prometheus checkout `go test -race -p 1 ./promql/` was killed at `4g` and
+passed at `8g`. A
+baseline check killed that way prints `did not finish (sandbox_memory)`; raise it, with
+the VM, for such a repository.
 
 `factoryd stop -all` stops the colima VM `docker_context` pins when nothing else runs in it (with no pin, none); the
 next factoryd command starts it.

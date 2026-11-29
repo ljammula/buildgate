@@ -83,7 +83,7 @@ func TestDoctorCheckParallelMemory(t *testing.T) {
 		{"fits", 2, "4g", "", "17179869184", "", ""},
 		{"does not fit", 4, "4g", "", "8589934592", "limits add up to 17.5 GiB (4 × 4.0 GiB, 1.5 GiB for Temporal, the gateway, the meter and the registry proxy), Docker has 8.0 GiB -- limits, not measured use", "Docker Desktop: Settings > Resources"},
 		{"sidecars counted with compose services on", 4, "4g", "512m", "8589934592", "limits add up to 18.0 GiB (4 × 4.0 GiB, 1.5 GiB for Temporal, the gateway, the meter and the registry proxy, 1 × 0.5 GiB of compose sidecars)", "Compose sidecars are counted at compose_services_memory per run"},
-		{"one job counts the stack too", 1, "4g", "", "4294967296", "limits add up to 5.5 GiB (1 × 4.0 GiB", ""},
+		{"one job counts the stack too", 1, "4g", "", "4294967296", "limits add up to 5.5 GiB (1 × 4.0 GiB", "max_parallel_jobs: 1 and sandbox_memory: 2560m fit Docker's 4.0 GiB; or lower max_parallel_jobs"},
 		{"the stack fits beside one job", 1, "4g", "", "6442450944", "", ""},
 		{"unparseable", 4, "4g", "", "lots", "parse Docker MemTotal", ""},
 		{"empty memory", 4, "", "", "8589934592", "sandbox_memory is empty: every launch is refused with \"sandbox resource limits are required\"", ""},
@@ -141,6 +141,18 @@ func TestDoctorCheckParallelMemory(t *testing.T) {
 		checkSizingRow(t, c, "")
 		if !strings.Contains(c.Detail, "one after the other") {
 			t.Errorf("one job: detail = %q", c.Detail)
+		}
+	})
+	t.Run("no suggestion a challenger beside the review would still exceed", func(t *testing.T) {
+		s := sessionconfig.DefaultSettings()
+		s.MaxParallelJobs, s.SandboxMemory = 2, "4g"
+		s.Roles = &sessionconfig.Roles{Challenger: &sessionconfig.RoleConfig{Model: "m"}}
+		// 9.4 GiB: one job at 4g fits alone, but the review and the
+		// challenger together (2 × 4g + 1.5 GiB) do not.
+		docker, _ := sizingFake{memTotal: "10093173145"}.install(t)
+		c := doctorCheckParallelMemory(realMemDeps(t), context.Background(), docker, s, stats.MemoryPeaks{}, quickTimeouts)
+		if strings.Contains(c.Fix, "fit Docker's") {
+			t.Errorf("fix = %q, want no suggestion that still warns", c.Fix)
 		}
 	})
 	t.Run("a pinned Colima VM is named in the fix", func(t *testing.T) {
