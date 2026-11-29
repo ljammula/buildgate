@@ -122,6 +122,9 @@ func doctorCheckParallelMemory(dp *deps, ctx context.Context, dockerBinary strin
 	sidecars, sidecarsText := composeServicesNeed(settings)
 	if need := each*int64(sandboxes) + dockerInfraReserve + sidecars; need > total {
 		fix := parallelMemoryFix(settings)
+		if jobs, fit, ok := fittingLimits(total - sidecars); ok && suggestedLimitsFit(settings, jobs, fit, total, sidecars) {
+			fix = fmt.Sprintf("max_parallel_jobs: %d and sandbox_memory: %s fit Docker's %s; or %s", jobs, formatSandboxMemory(fit), formatGiB(total), fix)
+		}
 		if s := measuredSuggestion(measured, each); s != "" {
 			fix += "; " + s
 		}
@@ -134,6 +137,19 @@ func doctorCheckParallelMemory(dp *deps, ctx context.Context, dockerBinary strin
 		detail += "; " + s
 	}
 	return doctorCheck{Name: name, Detail: strings.TrimPrefix(detail, "; ")}
+}
+
+// suggestedLimitsFit reports whether jobs × each passes the row's own count
+// for settings with those limits: a challenger whose review it runs beside
+// doubles each job's sandboxes, so a suggestion that leaves the row warning
+// is not made.
+func suggestedLimitsFit(settings sessionconfig.Settings, jobs int, each, total, sidecars int64) bool {
+	settings.MaxParallelJobs, settings.SandboxMemory = jobs, formatSandboxMemory(each)
+	sandboxes := int64(jobs)
+	if reviewAndChallengerTogether(settings, total) {
+		sandboxes *= 2
+	}
+	return each*sandboxes+dockerInfraReserve+sidecars <= total
 }
 
 // measuredSuggestionMinLaunches is how many recorded sandboxes it takes

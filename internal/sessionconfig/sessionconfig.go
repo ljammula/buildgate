@@ -1069,10 +1069,11 @@ const DefaultBuildAppMaxAttempts = 4
 // reads in one sitting.
 const DefaultPRBudgetLines = 400
 
-// DefaultMaxParallelJobs is max_parallel_jobs' default: two builds fit a
-// 4 GiB Docker VM next to Temporal. A build's sandbox_memory is a ceiling; a
-// typical Go build uses about 1.3 GiB (peak 1.26 GiB measured 2026-10-04, a
-// small Python build 0.2 GiB).
+// DefaultMaxParallelJobs is max_parallel_jobs' default: two builds at the
+// default sandbox_memory fit a 10 GiB Docker VM next to the stack. A build's
+// sandbox_memory is a ceiling; a typical Go build uses about 1.3 GiB. A new
+// config on a smaller VM states one job instead (cmd/factoryd's
+// newConfigLimits).
 const DefaultMaxParallelJobs = 2
 
 // GatewayMaxRequestBytes is the largest meter max_request_bytes the OpenShell
