@@ -593,7 +593,7 @@ func runQuickstart(dp *deps, opts *quickstartOptions, repoPathArg string, stdin 
 	// -request-file each already carry their own request text, so neither
 	// needs (or gets) this prompt.
 	// Before the goal is asked: a red check would discard what was typed.
-	if err := quickstartBaselineCheck(dp, w, configPath, dataDir, repoRoot, temporalAddress, verifyCommand, verifyExplicit); err != nil {
+	if err := quickstartBaselineCheck(dp, w, configPath, dataDir, repoRoot, temporalAddress, verifyCommand); err != nil {
 		return err
 	}
 	goal := opts.Goal
@@ -614,20 +614,16 @@ func runQuickstart(dp *deps, opts *quickstartOptions, repoPathArg string, stdin 
 // before a repository's first request in dataDir, and stops quickstart when
 // it fails: a verify or full-suite command that is red in the sandbox would
 // halt the build only after its spec and plan had spent model calls. A
-// repository that already has a request has been through this once.
-func quickstartBaselineCheck(dp *deps, w io.Writer, configPath, dataDir, repoRoot, temporalAddress, verifyCommand string, verifyExplicit bool) error {
-	requests, err := request.List(dataDir)
-	if err != nil {
-		return fmt.Errorf("list existing requests: %w", err)
-	}
-	for _, r := range requests {
-		if r.Workspace == repoRoot {
-			return nil
-		}
+// passed check on record for this HEAD's .factory.yml and AGENTS.md
+// (baselineRecordCurrent) skips it; an earlier request does not. The verify
+// command quickstart resolved, detected or not, is the one the check runs.
+func quickstartBaselineCheck(dp *deps, w io.Writer, configPath, dataDir, repoRoot, temporalAddress, verifyCommand string) error {
+	if baselineRecordCurrent(dp, dataDir, repoRoot) {
+		return nil
 	}
 	fmt.Fprintln(w, "Checking that the repository's verify and full-suite commands pass in the sandbox (no model call)...")
 	var extra []string
-	if verifyExplicit {
+	if verifyCommand != "" {
 		extra = []string{"-verify-command", verifyCommand}
 	}
 	if err := doctorBaselineCheckRunner(dp, configPath, dataDir, temporalAddress, extra...)(repoRoot); err != nil {
@@ -2917,7 +2913,7 @@ func quickstartEnsureRepoReady(opts *quickstartOptions, p *quickstartPrompter, w
 	}
 	factoryYMLPath := filepath.Join(repoRoot, projectconfig.FileName)
 	if _, statErr := os.Lstat(factoryYMLPath); os.IsNotExist(statErr) {
-		if err := writeNewFiles(repoRoot, map[string]string{factoryYMLPath: factoryYMLWithSandbox(repoRoot, verifyCommand)}); err != nil {
+		if err := writeDraftedFactoryYML(repoRoot, verifyCommand); err != nil {
 			return "", false, err
 		}
 		fmt.Fprintln(w, factoryYMLQuickstartNote())

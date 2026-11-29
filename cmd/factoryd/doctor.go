@@ -339,7 +339,7 @@ func doctorMain(dp *deps, args []string) error {
 		// canonical ref.
 		in = doctorApplyBuiltImageRefs(in, checks)
 		checks = doctorDraftTargetRepoAgentsFileIfNeeded(dp, in, checks, os.Stdout)
-		doctorApplyFixes(checks, *workspace, *dataDir, dataDirExplicit, *yes, os.Stdin, os.Stdout, *configPath)
+		doctorApplyFixes(checks, doctorFixRepository(*workspace, *targetRepo), *dataDir, dataDirExplicit, *yes, os.Stdin, os.Stdout, *configPath)
 		// -target-repo's compose images under a registry the operator has
 		// not allowed: named, and added to the config only on a yes.
 		checks = doctorOfferComposeRegistries(checks, in, *configPath, *yes, os.Stdin, os.Stdout)
@@ -365,14 +365,8 @@ func doctorMain(dp *deps, args []string) error {
 			return err
 		}
 		checks = doctorReplaceCheck(checks, doctorCheckReleasePolicy(in.releaseMaxFilesChanged, in.releaseMaxChangedLines, in.releaseRollbackPlan))
+		checks = doctorRefreshFactoryYMLCheck(checks, in)
 		if in.workspace != "" {
-			// .factory.yml (fix (a), written by doctorApplyFixes above) --
-			// a round-2 review of Phase A found this was left
-			// out of the original re-evaluation, so the same run still
-			// reported "no .factory.yml" right after -fix had just written
-			// one. Cheap (a single os.Stat), so always re-evaluated
-			// whenever -workspace is set, not only when data_dir changed.
-			checks = doctorReplaceCheck(checks, doctorCheckFactoryYML(in.workspace))
 			// Mirrors doctorChecksFor's own gating for this check exactly
 			// (it lives inside the same `if in.workspace != ""` block) --
 			// data_dir is the one field doctorApplyFixes' item (c) fix

@@ -1,0 +1,120 @@
+package main
+
+import (
+	"context"
+	"crypto/sha1" //nolint:gosec // git's own blob object id, not a security hash
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"buildgate/internal/memory"
+	"buildgate/internal/release"
+)
+
+// baselineCheckPassedMarker is the file a passed -baseline-check leaves in
+// its own data dir (finishRunWorkflow), which finishBaselineCheck reads to
+// tell a passed check from one that ended without a verdict.
+const baselineCheckPassedMarker = "baseline-check-passed"
+
+// baselinePassedDir is where, inside the operator's data dir, the records of
+// passed baseline checks live: baseline-checks/passed/<repo key>.json.
+const baselinePassedDir = "passed"
+
+// baselineRecord is the durable record that a repository's verify and
+// full-suite commands passed in the sandbox at one commit. It is current
+// for a later HEAD only while that HEAD carries the same .factory.yml and
+// AGENTS.md blobs: the files that decide which commands run and how.
+type baselineRecord struct {
+	Repository       string `json:"repository"`
+	Commit           string `json:"commit"`
+	FactoryYMLBlob   string `json:"factory_yml_blob"`
+	AgentsBlob       string `json:"agents_blob"`
+	VerifyCommand    string `json:"verify_command"`
+	FullSuiteCommand string `json:"full_suite_command"`
+	CheckedAt        string `json:"checked_at"`
+}
+
+// baselineRecordPath is the record's file for the repository rooted at root.
+func baselineRecordPath(dataDir, root string) string {
+	root = release.RepositoryRoot(root)
+	return filepath.Join(dataDir, baselineChecksDir, baselinePassedDir, memory.StoreKey(filepath.Base(root), root)+".json")
+}
+
+func readBaselineRecord(dataDir, root string) (*baselineRecord, error) {
+	body, err := os.ReadFile(baselineRecordPath(dataDir, root))
+	if err != nil {
+		return nil, err
+	}
+	var rec baselineRecord
+	if err := json.Unmarshal(body, &rec); err != nil {
+		return nil, fmt.Errorf("read baseline record: %w", err)
+	}
+	return &rec, nil
+}
+
+// writeBaselineRecord writes rec atomically, mode 0600.
+func writeBaselineRecord(dataDir, root string, rec *baselineRecord) error {
+	path := baselineRecordPath(dataDir, root)
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return fmt.Errorf("create %s: %w", filepath.Dir(path), err)
+	}
+	body, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, append(body, '\n'), 0o600)
+}
+
+// baselineRecordNow reads HEAD's commit and the blob ids of .factory.yml and
+// AGENTS.md at it ("" when absent) through the host boundary.
+func baselineRecordNow(ctx context.Context, dp *deps, root string) (*baselineRecord, error) {
+	root = release.RepositoryRoot(root)
+	commit, err := dp.host.headCommit(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	rec := &baselineRecord{Repository: root, Commit: commit}
+	for path, dst := range map[string]*string{".factory.yml": &rec.FactoryYMLBlob, "AGENTS.md": &rec.AgentsBlob} {
+		body, found, err := dp.host.blobAtCommit(ctx, root, commit, path)
+		if err != nil {
+			return nil, fmt.Errorf("read %s at %s: %w", path, commit, err)
+		}
+		if found {
+			*dst = gitBlobID(body)
+		}
+	}
+	return rec, nil
+}
+
+// gitBlobID is the object id git gives a blob with this content.
+func gitBlobID(content []byte) string {
+	h := sha1.New() //nolint:gosec // see the import
+	fmt.Fprintf(h, "blob %d\x00", len(content))
+	h.Write(content)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// recordPassedBaseline records that the baseline check passed at root's HEAD.
+func recordPassedBaseline(dp *deps, dataDir, root, verifyCommand, fullSuiteCommand string, now time.Time) error {
+	rec, err := baselineRecordNow(context.Background(), dp, root)
+	if err != nil {
+		return err
+	}
+	rec.VerifyCommand, rec.FullSuiteCommand, rec.CheckedAt = verifyCommand, fullSuiteCommand, now.UTC().Format(time.RFC3339)
+	return writeBaselineRecord(dataDir, root, rec)
+}
+
+// baselineRecordCurrent reports whether a passed baseline check is on record
+// for root and HEAD still has its .factory.yml and AGENTS.md blobs. A missing
+// or unreadable record, or a git failure, is false: run the check.
+func baselineRecordCurrent(dp *deps, dataDir, root string) bool {
+	rec, err := readBaselineRecord(dataDir, root)
+	if err != nil {
+		return false
+	}
+	now, err := baselineRecordNow(context.Background(), dp, root)
+	return err == nil && rec.FactoryYMLBlob == now.FactoryYMLBlob && rec.AgentsBlob == now.AgentsBlob
+}

@@ -245,7 +245,7 @@ request sits in a queue nobody drains.
      verify_command: "<cmd>"
      ```
 
-     (`factoryd doctor -fix -workspace <repo-path>` writes a minimal one;
+     (`factoryd doctor -target-repo <repo-path> -fix` writes one;
      that `-fix` is the operator's command). Committing it is the
      operator's; an uncommitted `.factory.yml` is ignored.
 5. **Follow.** `factoryd watch <id>` returns as soon as the

@@ -127,11 +127,13 @@ func doctorApplyFixes(checks []doctorCheck, workspace, dataDir string, dataDirEx
 			verifyCommand, _ := detectVerifyCommand(workspace)
 			desc := fmt.Sprintf("write a minimal %s to %s", projectconfig.FileName, path)
 			if doctorFixConfirm(p, w, yes, interactive, desc) {
-				content := factoryYMLContent(verifyCommand)
-				if err := writeFactoryYMLExclusive(path, content); err != nil {
+				if err := writeDraftedFactoryYML(workspace, verifyCommand); err != nil {
 					fmt.Fprintf(w, "could not write %s: %v\n", path, err)
 				} else {
 					fmt.Fprintf(w, "wrote %s. %s\n", path, factoryYMLCommitReminder())
+					if note := sandboxDraftNote(workspace); note != "" {
+						fmt.Fprintln(w, note)
+					}
 				}
 			}
 		}
@@ -320,3 +322,34 @@ func doctorRepointDataDir(cfgPath string, cfg *sessionconfig.Config, newDataDir 
 // of replacing the existing one, which gopkg.in/yaml.v3 then refuses to
 // parse at all ("mapping key \"data_dir\" already defined").
 var doctorDataDirKeyPattern = regexp.MustCompile(`^(?:data_dir|"data_dir"|'data_dir')\s*:`)
+
+// doctorFixRepository is the repository doctor -fix writes .factory.yml
+// into: -target-repo when given, else -workspace.
+func doctorFixRepository(workspace, targetRepo string) string {
+	if targetRepo != "" {
+		return targetRepo
+	}
+	return workspace
+}
+
+// writeDraftedFactoryYML is the one writer of a new .factory.yml, for
+// quickstart and doctor -fix: the verify command, the commented gates
+// example and the language profile's sandbox draft, created exclusively
+// (writeFactoryYMLExclusive) and never through a symlinked directory.
+func writeDraftedFactoryYML(repoRoot, verifyCommand string) error {
+	path := filepath.Join(repoRoot, projectconfig.FileName)
+	if err := rejectSymlinkedAncestor(repoRoot, path); err != nil {
+		return err
+	}
+	return writeFactoryYMLExclusive(path, factoryYMLWithSandbox(repoRoot, verifyCommand))
+}
+
+// doctorRefreshFactoryYMLCheck re-evaluates the .factory.yml row after -fix
+// may have written the file into doctorFixRepository's repository. Cheap (a
+// single os.Stat), so always re-evaluated, not only when data_dir changed.
+func doctorRefreshFactoryYMLCheck(checks []doctorCheck, in doctorInputs) []doctorCheck {
+	if repo := doctorFixRepository(in.workspace, in.targetRepo); repo != "" {
+		return doctorReplaceCheck(checks, doctorCheckFactoryYML(repo))
+	}
+	return checks
+}
