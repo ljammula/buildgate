@@ -141,16 +141,30 @@ class InstallPrereqsTest(unittest.TestCase):
         self.assertEqual(self.colima_calls(), [])
         self.assertEqual(result.stdout, "")
 
-    def test_macos_before_13_is_refused_before_anything_is_installed(self):
-        self.macos("12.7.6")
+    def test_macos_before_12_is_refused_before_anything_is_installed(self):
+        self.macos("11.7.10")
         result = self.run_script()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(
-            "buildgate needs macOS 13 or later: its Docker VM uses Apple's Virtualization framework (this Mac runs macOS 12.7.6)",
+            "buildgate needs macOS 12 or later: its Docker VM runs on Colima, which this Mac's macOS 11.7.10 cannot run",
             result.stderr,
         )
         self.assertEqual(self.brew_calls(), [])
         self.assertEqual(self.colima_calls(), [])
+
+    def test_macos_12_gets_qemu(self):
+        self.macos("12.7.6")
+        self.have(*EVERYTHING)
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("install qemu", self.brew_calls())
+
+    def test_macos_12_with_qemu_installs_nothing(self):
+        self.macos("12.7.6")
+        self.have(*EVERYTHING, "qemu-img")
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.brew_calls(), [])
 
     def test_macos_13_and_later_pass(self):
         for version in ("13.0", "26.1"):

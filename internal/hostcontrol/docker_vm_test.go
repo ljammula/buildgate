@@ -367,24 +367,42 @@ func TestCheckMacOSVersion(t *testing.T) {
 	for _, tc := range []struct {
 		version string
 		refused bool
-	}{{"13.0", false}, {"12.7.6", true}, {"26.1", false}, {"", false}, {"11.7", true}} {
+	}{{"13.0", false}, {"12.7.6", false}, {"26.1", false}, {"", false}, {"11.7", true}} {
 		dp := newFakeDeps(t)
 		dp.macOSVersionFn = func() (string, error) { return tc.version, nil }
 		err := CheckMacOSVersion(dp)
 		if tc.refused != (err != nil) {
 			t.Errorf("macOS %q: err = %v, refused want %v", tc.version, err, tc.refused)
 		}
-		if err != nil && !strings.Contains(err.Error(), "buildgate needs macOS 13 or later") {
+		if err != nil && !strings.Contains(err.Error(), "buildgate needs macOS 12 or later") {
 			t.Errorf("macOS %q: refusal = %v", tc.version, err)
 		}
 	}
 }
 
-func TestEnsureDockerVMRefusesMacOSBefore13(t *testing.T) {
+func TestEnsureDockerVMRefusesMacOSBefore12(t *testing.T) {
 	dp := newFakeDeps(t)
-	dp.macOSVersionFn = func() (string, error) { return "12.7.6", nil }
+	dp.macOSVersionFn = func() (string, error) { return "11.7.10", nil }
 	_, err := EnsureDockerVM(dp, context.Background(), io.Discard, "buildgate", VMMounts{})
-	if err == nil || !strings.Contains(err.Error(), "this Mac runs macOS 12.7.6") {
-		t.Fatalf("EnsureDockerVM on macOS 12 = %v", err)
+	if err == nil || !strings.Contains(err.Error(), "this Mac's macOS 11.7.10") {
+		t.Fatalf("EnsureDockerVM on macOS 11 = %v", err)
+	}
+}
+
+func TestVMTypeArgsUseQEMUBeforeMacOS13(t *testing.T) {
+	for _, tc := range []struct {
+		version string
+		want    string
+	}{
+		{"12.7.6", "--mount-type sshfs"},
+		{"13.0", "--vm-type vz --mount-type virtiofs"},
+		{"26.1", "--vm-type vz --mount-type virtiofs"},
+		{"", "--vm-type vz --mount-type virtiofs"},
+	} {
+		dp := newFakeDeps(t)
+		dp.macOSVersionFn = func() (string, error) { return tc.version, nil }
+		if got := strings.Join(vmTypeArgs(dp), " "); got != tc.want {
+			t.Errorf("macOS %q: vmTypeArgs = %q, want %q", tc.version, got, tc.want)
+		}
 	}
 }

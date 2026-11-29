@@ -121,8 +121,8 @@ Sandboxes run in colima's VM; Docker Desktop is refused
 ([Known limits](#known-limits)). `make install` uses Homebrew for what is
 missing and creates buildgate's own colima VM, profile `buildgate`, for you.
 
-1. A Mac on macOS 13 or later (buildgate's Docker VM uses Apple's
-   Virtualization framework; `make install` refuses an older one). Install
+1. A Mac on macOS 12 or later (`make install` refuses an older one; on
+   macOS 12 the Docker VM runs under QEMU, slower). Install
    [Homebrew](https://brew.sh), then `git` and `make` (Xcode command
    line tools: `xcode-select --install`) and clone:
    `git clone https://github.com/ljammula/buildgate.git && cd buildgate`.
@@ -313,7 +313,7 @@ Latest release tag: **`v0.0.23`** (tags are `vX.Y.Z`), cut only after
 The ones most likely to surprise you ([all of them](STATUS.md#known-limits)):
 
 - **A lost step is retried automatically at most once per request for each of two kinds: a step that never got to the work, and a provider's limit that reset.** Sleep, crash or stop halts the run and keeps the work, and so does a Temporal server that stops answering: a stall of up to about 90 s loses nothing, a longer one parks the request once; you choose `factoryd retry`, `retry -from scratch` or `cancel`. A step the provider refused with its own limit, with that refusal's reset time recorded by the meter, is resumed by the factory after that time; a sandbox that never started its command, a model route that served nothing and an unreachable package registry are resumed 5 minutes after the wait began, while it is younger than an hour. Once per request for each kind: a later wait of a kind already spent waits for you.
-- **macOS 13 or later.** The Docker VM is created with `colima --vm-type vz`, which needs Apple's Virtualization framework; `make install` and `factoryd doctor` refuse an older macOS, naming its version.
+- **macOS 12 or later; macOS 12 is slower.** From macOS 13 the Docker VM is created with `colima --vm-type vz` (Apple's Virtualization framework) and virtiofs mounts; on macOS 12, whose Colima has no `--vm-type`, it runs under QEMU with sshfs mounts and `make install` installs `qemu`. `make install` and `factoryd doctor` refuse an older macOS, naming its version.
 - **Repository memory is unchecked notes.** Lines come only from builds that ended without passing, or passed after a round that did not (and whose notes turn ran), and from the operator; no command a line names is verified, and nothing is proposed or removed automatically.
 - **The repository must be under `$HOME`.** The sandbox gateway sees nothing else.
 - **Languages without a built-in toolchain can use a custom worker image.** Commit an explicit `verify_command` and `required_binaries` in `.factory.yml`, then configure an operator-approved digest-pinned `sandbox_image`. Each run checks the required executables against its final worker image before build or model work begins; `factoryd doctor -target-repo` checks the configured base image as an earlier diagnostic. Set `test_patterns` when the language's test files do not match the built-in added-tests patterns, or the always-on `tests_red_on_base` gate may quarantine a successful verify. Buildgate does not install an unknown language's toolchain automatically. Install its dependencies in that image unless the existing setup and package-registry path supports them; registry access currently covers Go modules, npm, PyPI, Maven Central and RubyGems.
