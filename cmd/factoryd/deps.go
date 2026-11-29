@@ -4,6 +4,7 @@ import (
 	"buildgate/internal/dockerbackend"
 	"buildgate/internal/forge"
 	"buildgate/internal/hostcontrol"
+	"buildgate/internal/issuestart"
 	"buildgate/internal/meter"
 	"buildgate/internal/notify"
 	"buildgate/internal/openshell"
@@ -114,6 +115,10 @@ type forgeBoundary interface {
 	gitToplevel(dir string) (string, error)
 	githubLogin(ctx context.Context) string
 	insideGitWorkTree(dir string) bool
+	// labeledIssues reads the open issues with a label in the GitHub
+	// repository workspaceDir's origin names (forge.ErrNotGitHubOrigin when
+	// it names none): the worker's issue-label start. It only reads.
+	labeledIssues(ctx context.Context, workspaceDir string, label string) ([]issuestart.Facts, error)
 	listReviewComments(ctx context.Context, prURL string) ([]requestdriver.ReviewComment, error)
 	markPullRequestReady(ctx context.Context, prURL string) error
 	pullRequestOpener() forge.PullRequestOpener
