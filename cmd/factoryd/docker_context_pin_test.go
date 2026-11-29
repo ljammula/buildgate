@@ -123,7 +123,7 @@ func TestPinDockerContextSkipsTheCommandsThatFixTheConfig(t *testing.T) {
 	dp := newTestDeps(t)
 	fakeHostOf(dp).env["DOCKER_HOST"] = "tcp://elsewhere:2375"
 	path := pinnedConfig(t, "colima-buildgate")
-	for _, command := range []string{"help", "version", "use", "init-config"} {
+	for _, command := range []string{"help", "version", "use"} {
 		if err := pinDockerContext(dp, command, []string{command, "-config", path}); err != nil {
 			t.Errorf("%s: %v", command, err)
 		}
@@ -262,9 +262,6 @@ func TestNewConfigDockerContext(t *testing.T) {
 		t.Errorf("a colima context: %q", got)
 	}
 	withFakeColima(t, dp)
-	if text := initConfigText(dp, "darwin"); !strings.HasSuffix(text, "docker_context: colima-buildgate\n") {
-		t.Errorf("init-config on a Mac does not pin the VM:\n%s", text)
-	}
 	fakeHostOf(dp).env["DOCKER_HOST"] = "unix:///Users/op/.orbstack/run/docker.sock"
 	if got := newConfigDockerContext(dp, "darwin"); got != "" {
 		t.Errorf("DOCKER_HOST set: %q, want no pin", got)

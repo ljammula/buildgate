@@ -178,7 +178,7 @@ func configureImagesAt(path string, f configureImagesFlags, w io.Writer) error {
 	// fresh from cfg every time (never the file's own prior raw bytes), so
 	// it appears exactly once regardless of how many times this command
 	// runs against the same path.
-	header := "# factoryd session config. Each key mirrors a `factoryd worker` flag; edit freely -- see `factoryd init-config`'s own scaffold and USAGE.md for the full key reference.\n"
+	header := "# factoryd session config. Each key mirrors a `factoryd worker` flag; edit freely -- see USAGE_REFERENCE.md for the full key reference.\n"
 	// Atomic (a reader never sees a part-written config), keeping the
 	// config's own mode; a new config is 0600. A config writeFileAtomic
 	// refuses (a symlink) is left as it was and named, like one whose route

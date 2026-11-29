@@ -747,7 +747,7 @@ bundle on Linux).
 
 ## Session config
 
-`factoryd init-config` writes a commented scaffold. Keys mirror flag names
+`factoryd quickstart` writes the config; the worker's no-config message prints a commented scaffold. Keys mirror flag names
 with underscores. Precedence: explicit flag > config key > built-in
 default. An unknown key fails at startup naming it. `worker` with no
 config file and no sandbox flags refuses to start.
@@ -2428,7 +2428,7 @@ Measured on six requests against a Go, Kafka, Postgres and Redis service:
 with a guide 5 of 6 requests stated or raised every applicable design
 decision, against 3 of 6 without, for about 2% more planning tokens.
 
-## Keys with no CLI flag of their own
+## Session config keys
 
 Defaults come from `internal/sessionconfig.DefaultSettings`; omitting a key
 (or the file) changes nothing. They apply identically to `factoryd <run>`,
@@ -2441,40 +2441,36 @@ config value applies); its `-sandbox-memory`/`-sandbox-cpus`/
 `-sandbox-tmpfs-size`/`-sandbox-worker-uid` flags always decide those
 limits for API-started runs.
 
+### Keys you may set
+
+What a typical operator sets; `quickstart` and `make install` write most of them. Everything else is under "Advanced keys".
+
 | Key | Default |
 |---|---|
-| `sandbox_docker` | `docker` |
-| `docker_context` | Unset: the docker CLI's current context. Set (a context name: letters, digits, `_ . + -`): every factoryd command of this config exports `DOCKER_CONTEXT=<value>` before its first Docker call, so docker, compose, `make` and every worker or serve it starts use that context, and run records and the worker heartbeat record it. The pin also exports `FACTORYD_PINNED_DOCKER_CONTEXT` with the same value: a factoryd started by another (restart, upgrade, quickstart's worker and serve) takes its own config's `docker_context`, or drops the inherited one when its config sets none, and `service install` writes no pinned `DOCKER_CONTEXT` into a systemd unit. Refused when `DOCKER_HOST` is set (it overrides every context) or `DOCKER_CONTEXT` was exported by you and names another context; `help`, `version`, `use` and `init-config` run without it. A config `quickstart`, `setup` or `init-config` writes on a Mac with colima and no `DOCKER_HOST` sets `colima-buildgate`, buildgate's own Colima VM (`doctor -fix` creates it). `make install`'s Docker steps run in it too |
-| `sandbox_user` | unset (`sandbox_worker_uid`:this process's GID) |
-| `sandbox_worker_uid` | `65532` |
-| `sandbox_memory` | `4g`. A config `quickstart` or `init-config` writes on a Mac whose buildgate VM cannot hold `max_parallel_jobs: 2` × `4g` plus 1.5 GiB for the stack states both keys instead, sized to that VM: one job, and the VM's memory less a thirty-second (what the guest kernel keeps) and the 1.5 GiB, in 512 MiB steps up to `4g` (`2g` on a 4 GiB VM, a 16 to 39 GiB Mac; `4g` on an 8 GiB VM). A large Go package's `go test -race` can need more than `4g`: a baseline check (`factoryd doctor -target-repo`) killed that way prints `did not finish (sandbox_memory)` |
-| `sandbox_cpus` | `2` |
-| `sandbox_tmpfs_size` | `1g` |
-| `model_host_concurrency` | `1`. Locks only a single-instance-looking route upstream (loopback, RFC1918, Tailscale, `.local`/`.lan`, non-HTTPS or unparseable). SaaS hosts (`chatgpt.com`, `api.githubcopilot.com`, `api.anthropic.com`) are never locked. `0` disables. |
-| `sandbox_install_cache_images` | `3`, at least `1`. How many install images of one repository are kept after a new one is built (see "Install image"). |
+| `sandbox_image`, `meter_image`, `registry_proxy_image`, `image_source_root` | Written by `make install` and `factoryd configure-images`; do not edit by hand. `image_source_root` is the checkout `factoryd upgrade` and `doctor` compare the images against |
+| `data_dir` | The data dir of every command; see "Data dir resolution" above for a config that sets none |
+| `routes`, `models`, `roles` | Model routes, the models over them, and the per-kind-of-work model and thinking picks; see "Model routes" |
+| `workspaces` | Absolute paths of the repositories this worker watches (for `issue_label`); a list, empty by default |
+| `release_rollback_plan` | empty (deny-all; see below) |
+| `release_max_files_changed` | `0` (deny-all; see below) |
+| `release_max_changed_lines` | `0` (deny-all; see below) |
+| `code_review_policy` | `required`; `off`, `advisory` or `required`. Mirrors `-code-review-policy` (the AI code review of each round); `quickstart` writes it into a new config |
+| `pr_trusted_authors` | Empty: no review comment starts a corrective round. A list of GitHub logins whose review comments do. Mirrors `-pr-trusted-authors`; the factory's own GitHub account never counts |
+| `pr_poll_interval` | `5m`, at least `1m`. How often each open pull request's review state is read again. Mirrors `-pr-poll-interval` |
 | `max_parallel_jobs` | `2`, at least `1`; `1` in a new config on a Mac whose buildgate VM is under 10 GiB (see `sandbox_memory`). How many model jobs and builds `factoryd worker` runs at once across all requests. Each build's sandbox takes up to `sandbox_memory`. |
-| `memory.repositories` | Unset: repository memory is off for every repository. A list of `{path, budget_lines, budget_chars}`: `path` is the repository's root, absolute or `~/` (listed once; matched by root path with symlinks resolved, never by directory name); `budget_lines` 5 to 80 (default 40) and `budget_chars` 500 to 6000 (default 3000) bound the section memory keeps in its `AGENTS.md`. A memory action also stops while the project's kill switch is engaged or its `off` marker exists (`<data-dir>/memory/<project>/off`) |
-| `meter_max_request_bytes` | Unset: the route's model `context_window` x 32 bytes, between 1 MiB and 4 MiB (4 MiB with no `context_window`). Set: that value, from `1` to `4194304`; the OpenShell gateway's payload cap is 4 MiB, so a larger value is refused |
-| `meter_requests_per_minute` | `60` |
-| `meter_token_budget` | `1000000` |
-| `meter_token_budget_window` | `1h` |
-| `meter_cost_budget_micro_usd` | `5000000` |
-| `meter_cost_budget_window` | `1h` |
-| `meter_token_ceiling` | `0` (= 5x `meter_token_budget`) |
-| `meter_cost_ceiling_micro_usd` | `0` (= 5x `meter_cost_budget_micro_usd`) |
-| `request_token_budget` | `0` (unlimited) -- one request's total spend (drafting + every ticket run + corrective/PR-review rounds); reaching it quarantines the request instead of launching another job |
-| `request_cost_budget_micro_usd` | `0` (unlimited) -- same scope as `request_token_budget`, in micro-USD |
-| `monthly_token_budget` | `0` (unlimited) -- total spend across every request in the data dir during the current calendar month (UTC) |
-| `monthly_cost_budget_micro_usd` | `0` (unlimited) -- same scope as `monthly_token_budget`, in micro-USD |
-| `pr_budget_lines` | `400` -- the source-line threshold for a PR size note and the planning job's target when it drafts a plan. `0` disables the line threshold; the 25-function note threshold still applies. A negative value is refused. The planner may declare an `Estimated-Changed-Lines:` header, and `plan_review` notes estimates over its recorded budget. `release_max_changed_lines` and `release_max_files_changed` are the hard limits. A running `worker` reads the key at its next start (`factoryd restart`). |
-| `review_gate_expiry` | `0` (off) -- a duration such as `72h`. A request that waits this long at `spec_review`, `plan_review` or `resume_review` is halted with halt kind `gate_expired` (`<state> expired: no decision in <duration> (review_gate_expiry)`) and notified; `approve` and `reject` refuse a gate past it; `factoryd retry <id>` returns it to the same review with a fresh clock, nothing redrafted. Never applies to `pr_review`. Checked inside `approve`, `reject`, `retry` of a `resume_review` request, and the console's in-place spec and ticket edits, under the request's lock; `serve` reads the key afresh for every decision, and a config that cannot be read refuses the decision |
-| `vm_idle_stop_after` | absent or `0` (off) -- a duration such as `30m`, at least `5m`. A worker stops buildgate's own Docker VM (`colima-buildgate`, the one `docker_context` pins; no other profile) with the Temporal and OpenShell stacks once the machine has been idle for the whole duration: every open Temporal workflow is the `RequestWorkflow` of a request of a known data dir that is finished, halted or quarantined; no data dir has a wake-pending marker of an unfinished request (one a finished request left behind is ignored); no worker reports an active request and the gateway lists no sandbox; the VM runs no container but buildgate's own stack; every profile loads; every live worker runs this factoryd's version (an older one does not know the marker); autostart is on (`FACTORYD_AUTOSTART` is not `0`). Anything unreadable counts as not idle. The worker logs what keeps the VM up each time that changes (`the VM idle stop waits: ...`). The stop writes the machine-wide marker `vm-idle-stop` beside the Temporal stack file, which makes every worker refuse new steps, waits 60 s, checks again, then runs `stop -all`'s sequence; a stop that fails after the stacks began to stop is undone at once by the worker that ran it, and a stop whose worker died is repaired by the next worker once it is 15 minutes old; the wake removes the marker only after the gateway and meter answer. While the VM is stopped each worker's one-minute tick starts it again (VM, Temporal, gateway and meter, then the marker is removed) only when a wake is pending or Temporal answers again; a worker start under the marker does the same. `status` and `doctor` print `VM stopped while idle since ...`. Never stops with autostart off |
-| `prune_after` | absent (off) -- days such as `14d`, or a duration such as `36h`, at least `24h` (a smaller one is refused). The worker prunes its own data dir at most once a day, as `factoryd prune -older-than <value> -images=false` would, and logs each removal. It never removes a Docker image: [Freeing disk](#freeing-disk-factoryd-prune) |
+| `sandbox_memory` | `4g`. A config `quickstart` writes on a Mac whose buildgate VM cannot hold `max_parallel_jobs: 2` × `4g` plus 1.5 GiB for the stack states both keys instead, sized to that VM: one job, and the VM's memory less a thirty-second (what the guest kernel keeps) and the 1.5 GiB, in 512 MiB steps up to `4g` (`2g` on a 4 GiB VM, a 16 to 39 GiB Mac; `4g` on an 8 GiB VM). A large Go package's `go test -race` can need more than `4g`: a baseline check (`factoryd doctor -target-repo`) killed that way prints `did not finish (sandbox_memory)` |
+| `docker_context` | Unset: the docker CLI's current context. Set (a context name: letters, digits, `_ . + -`): every factoryd command of this config exports `DOCKER_CONTEXT=<value>` before its first Docker call, so docker, compose, `make` and every worker or serve it starts use that context, and run records and the worker heartbeat record it. The pin also exports `FACTORYD_PINNED_DOCKER_CONTEXT` with the same value: a factoryd started by another (restart, upgrade, quickstart's worker and serve) takes its own config's `docker_context`, or drops the inherited one when its config sets none, and `service install` writes no pinned `DOCKER_CONTEXT` into a systemd unit. Refused when `DOCKER_HOST` is set (it overrides every context) or `DOCKER_CONTEXT` was exported by you and names another context; `help`, `version`, `use` run without it. A config `quickstart` or `setup` writes on a Mac with colima and no `DOCKER_HOST` sets `colima-buildgate`, buildgate's own Colima VM (`doctor -fix` creates it). `make install`'s Docker steps run in it too |
 | `issue_label` | absent (off) -- a GitHub label name (no whitespace or comma, at most 50 characters). The worker, each `pr_poll_interval`, lists the open issues with this label in each `workspaces:` repository whose `origin` is on GitHub, and starts a request (as `factoryd submit -issue` does) from one only when the label's most recent `labeled` event, the issue's author and every edit of its title and body are by logins in `pr_trusted_authors`, and no request in the data dir already came from that issue. Unreadable facts and read errors start nothing. It writes nothing to GitHub |
-| `round_session_continuity` | `true` -- a corrective or advice round's build continues the harness session of the build of the run it follows; `false` starts it fresh with only the written record of that run. The build session of a request's ticket build is kept in its run directory (`build-session/`, at most 64 MiB, 10,000 entries and 32 levels, without its saved prompts, round output, notes, harness configuration, skills or credential-named files; a session not kept leaves only the reason, which the round reports); the round's build continues it only when it was made by the same harness and model and holds at most 32 MiB of session state, and starts fresh with the record otherwise. `session` in the round's `BUILD_EVIDENCE.json` is `resumed` or `fresh(<reason>)`. Only a later round of the same ticket gets it; never a review. The kept copy is removed after a worker step or a cancel once no round can follow it: a settled ticket's when the request moves on to a later ticket, and all of them when the request leaves `building` and `resume_review` (`pr_review`, a terminal state), except one a round still in flight follows. A running `worker` reads it at its next start (`factoryd restart`). |
-| `review_advice_rounds` | `3` -- `1` to `3` follows a request's accepted ticket run with an open item (a `high` review finding or a red held challenge test) with up to that many advice rounds: each a build on its pull request's branch given those items, pushed only when accepted again, never refusing anything; the next follows only a pushed round whose result still has an open item. `0` turns them off except the one round a red held test always gets (the advice rounds, beside `-code-review-policy`). Outside `0` to `3` is refused. A running `worker` reads it at its next start (`factoryd restart`). |
-| `slack_webhook_urls_file` | Unset: no Slack notification. The file holding Slack incoming-webhook URLs (one per line or comma-separated), absolute or `~/`; a regular file you own with mode 0600 or stricter, read at each notification (no restart) by the worker or console that loaded this config. A file that cannot be used sends nothing and is named in one log line, at the worker's start and at each notification; `doctor` fails a row for it, and for a set `FACTORYD_SLACK_WEBHOOK_URLS` or `FACTORYD_DISCORD_WEBHOOK_URLS`, which nothing reads |
-| `discord_webhook_urls_file` | Unset: no Discord notification. The same, for Discord webhooks |
+| `meter_token_budget` | `1000000` |
+
+### Advanced keys
+
+Needed on a corporate laptop, a shared host or a tuned model route; the defaults suit everything else.
+
+#### Registry proxy
+
+| Key | Default |
+|---|---|
 | `registry_proxy_npm_upstream` | `https://registry.npmjs.org` |
 | `registry_proxy_pypi_upstream` | `https://pypi.org/simple` |
 | `registry_proxy_pypi_files_upstream` | `https://files.pythonhosted.org` |
@@ -2486,39 +2482,91 @@ limits for API-started runs.
 | `registry_proxy_max_object_bytes` | `268435456` (256m) |
 | `registry_proxy_max_concurrent_upstream` | `16` |
 | `registry_proxy_upstream_timeout` | `60s` |
+
+#### Compose sidecars
+
+| Key | Default |
+|---|---|
 | `compose_services_memory` | `2g` -- per service; a service's own `mem_limit` may lower it, never raise it |
 | `compose_services_cpus` | `1` |
 | `compose_services_max_services` | `8` |
 | `compose_services_ready_timeout` | `3m` |
 | `compose_services_allowed_registries` | `[docker.io/library/]` -- the registry/namespace prefixes a target repo's compose images may come from. Never widened by a run or by a compose file: `doctor -target-repo <repo> -fix` and `quickstart` offer the prefixes a repo's images need and write them only on a yes |
 | `compose_services_worker_env` | empty -- `KEY: VALUE` worker variables for application endpoints the published ports don't already cover (the worker's `localhost` reaches each published port), e.g. `PSQL_URL: postgres://database:5432/<db>`, `REDIS_URL: redis:6379`. Factory, sandbox, credential, cache, proxy and `SF_*` names are rejected. Values reach the worker by name only: never in the docker argv, `run.json` or Temporal history |
-| `plan_review` | `false` -- every request submitted under this config waits at `plan_review`, as `submit -plan-review` does for one request. Off, the spec ticket of a request submitted without a plan (or any one-ticket plan) goes straight to `building`; a plan of several tickets always waits. A repository's `.factory.yml` `plan_review: true` does the same for that repository |
 | `compose_services_require_digest` | `false` |
 | `compose_services_concurrency` | `1` -- runs on this machine (any data dir or factoryd process) with compose sidecars at once; `0` disables the slot |
+
+#### Spend and budgets
+
+| Key | Default |
+|---|---|
+| `meter_max_request_bytes` | Unset: the route's model `context_window` x 32 bytes, between 1 MiB and 4 MiB (4 MiB with no `context_window`). Set: that value, from `1` to `4194304`; the OpenShell gateway's payload cap is 4 MiB, so a larger value is refused |
+| `meter_requests_per_minute` | `60` |
+| `meter_token_budget_window` | `1h` |
+| `meter_cost_budget_micro_usd` | `5000000` |
+| `meter_cost_budget_window` | `1h` |
+| `meter_token_ceiling` | `0` (= 5x `meter_token_budget`) |
+| `meter_cost_ceiling_micro_usd` | `0` (= 5x `meter_cost_budget_micro_usd`) |
+| `request_token_budget` | `0` (unlimited) -- one request's total spend (drafting + every ticket run + corrective/PR-review rounds); reaching it quarantines the request instead of launching another job |
+| `request_cost_budget_micro_usd` | `0` (unlimited) -- same scope as `request_token_budget`, in micro-USD |
+| `monthly_token_budget` | `0` (unlimited) -- total spend across every request in the data dir during the current calendar month (UTC) |
+| `monthly_cost_budget_micro_usd` | `0` (unlimited) -- same scope as `monthly_token_budget`, in micro-USD |
+
+#### Release policy extras
+
+| Key | Default |
+|---|---|
 | `release_protected_paths` | empty (`.factory.yml`'s `protected_paths` overlays it) |
-| `release_max_files_changed` | `0` (deny-all; see below) |
-| `release_max_changed_lines` | `0` (deny-all; see below) |
-| `release_rollback_plan` | empty (deny-all; see below) |
 | `release_allow_overrides` | `false` |
 | `release_allow_dependency_lockfile_changes` | `false` (a run that changes a dependency lockfile, any language profile's `Lockfiles`: `go.sum`, `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`, `poetry.lock`, `uv.lock`, `Gemfile.lock`, `Cargo.lock`, `composer.lock`, `gradle.lockfile`, `packages.lock.json`, `pubspec.lock`, is accepted with no pull request) |
 | `release_allow_skipped_project_check` | `false` |
+
+#### Review and rounds
+
+| Key | Default |
+|---|---|
+| `pr_budget_lines` | `400` -- the source-line threshold for a PR size note and the planning job's target when it drafts a plan. `0` disables the line threshold; the 25-function note threshold still applies. A negative value is refused. The planner may declare an `Estimated-Changed-Lines:` header, and `plan_review` notes estimates over its recorded budget. `release_max_changed_lines` and `release_max_files_changed` are the hard limits. A running `worker` reads the key at its next start (`factoryd restart`). |
+| `review_gate_expiry` | `0` (off) -- a duration such as `72h`. A request that waits this long at `spec_review`, `plan_review` or `resume_review` is halted with halt kind `gate_expired` (`<state> expired: no decision in <duration> (review_gate_expiry)`) and notified; `approve` and `reject` refuse a gate past it; `factoryd retry <id>` returns it to the same review with a fresh clock, nothing redrafted. Never applies to `pr_review`. Checked inside `approve`, `reject`, `retry` of a `resume_review` request, and the console's in-place spec and ticket edits, under the request's lock; `serve` reads the key afresh for every decision, and a config that cannot be read refuses the decision |
+| `round_session_continuity` | `true` -- a corrective or advice round's build continues the harness session of the build of the run it follows; `false` starts it fresh with only the written record of that run. The build session of a request's ticket build is kept in its run directory (`build-session/`, at most 64 MiB, 10,000 entries and 32 levels, without its saved prompts, round output, notes, harness configuration, skills or credential-named files; a session not kept leaves only the reason, which the round reports); the round's build continues it only when it was made by the same harness and model and holds at most 32 MiB of session state, and starts fresh with the record otherwise. `session` in the round's `BUILD_EVIDENCE.json` is `resumed` or `fresh(<reason>)`. Only a later round of the same ticket gets it; never a review. The kept copy is removed after a worker step or a cancel once no round can follow it: a settled ticket's when the request moves on to a later ticket, and all of them when the request leaves `building` and `resume_review` (`pr_review`, a terminal state), except one a round still in flight follows. A running `worker` reads it at its next start (`factoryd restart`). |
+| `review_advice_rounds` | `3` -- `1` to `3` follows a request's accepted ticket run with an open item (a `high` review finding or a red held challenge test) with up to that many advice rounds: each a build on its pull request's branch given those items, pushed only when accepted again, never refusing anything; the next follows only a pushed round whose result still has an open item. `0` turns them off except the one round a red held test always gets (the advice rounds, beside `-code-review-policy`). Outside `0` to `3` is refused. A running `worker` reads it at its next start (`factoryd restart`). |
+| `plan_review` | `false` -- every request submitted under this config waits at `plan_review`, as `submit -plan-review` does for one request. Off, the spec ticket of a request submitted without a plan (or any one-ticket plan) goes straight to `building`; a plan of several tickets always waits. A repository's `.factory.yml` `plan_review: true` does the same for that repository |
 | `build_app_max_attempts` | `4` |
 | `verify_max_attempts` | `2` |
 
-Other keys that are not in the table: `data_dir` (the data dir of every
-command; see "Data dir resolution" above for a config that sets none), `routes`/`models` (see Routes and models above --
-`github_token_file`/`github_token_key`/`codex_auth_file` are per-route
-fields there, not top-level keys), `roles` (per-kind-of-work model/
-thinking picks over `models:` -- see above), `workspaces`,
-and the flag-mirroring keys (`sandbox_image`, `meter_image`,
-`registry_proxy*`, `pr_*`, `max_review_rounds`, `review_corrective_rounds`, `hitl_reminder_interval`,
-`advance_on`, `code_review_policy`, `open_pull_request`,
-`compose_services`, `egress_ca_bundle`).
+#### Notifications
+
+| Key | Default |
+|---|---|
+| `slack_webhook_urls_file` | Unset: no Slack notification. The file holding Slack incoming-webhook URLs (one per line or comma-separated), absolute or `~/`; a regular file you own with mode 0600 or stricter, read at each notification (no restart) by the worker or console that loaded this config. A file that cannot be used sends nothing and is named in one log line, at the worker's start and at each notification; `doctor` fails a row for it, and for a set `FACTORYD_SLACK_WEBHOOK_URLS` or `FACTORYD_DISCORD_WEBHOOK_URLS`, which nothing reads |
+| `discord_webhook_urls_file` | Unset: no Discord notification. The same, for Discord webhooks |
+
+#### Sandbox tuning
+
+| Key | Default |
+|---|---|
+| `sandbox_docker` | `docker` |
+| `sandbox_user` | unset (`sandbox_worker_uid`:this process's GID) |
+| `sandbox_worker_uid` | `65532` |
+| `sandbox_cpus` | `2` |
+| `sandbox_tmpfs_size` | `1g` |
+| `model_host_concurrency` | `1`. Locks only a single-instance-looking route upstream (loopback, RFC1918, Tailscale, `.local`/`.lan`, non-HTTPS or unparseable). SaaS hosts (`chatgpt.com`, `api.githubcopilot.com`, `api.anthropic.com`) are never locked. `0` disables. |
+| `sandbox_install_cache_images` | `3`, at least `1`. How many install images of one repository are kept after a new one is built (see "Install image"). |
+
+#### Other
+
+| Key | Default |
+|---|---|
+| `memory.repositories` | Unset: repository memory is off for every repository. A list of `{path, budget_lines, budget_chars}`: `path` is the repository's root, absolute or `~/` (listed once; matched by root path with symlinks resolved, never by directory name); `budget_lines` 5 to 80 (default 40) and `budget_chars` 500 to 6000 (default 3000) bound the section memory keeps in its `AGENTS.md`. A memory action also stops while the project's kill switch is engaged or its `off` marker exists (`<data-dir>/memory/<project>/off`) |
+| `vm_idle_stop_after` | absent or `0` (off) -- a duration such as `30m`, at least `5m`. A worker stops buildgate's own Docker VM (`colima-buildgate`, the one `docker_context` pins; no other profile) with the Temporal and OpenShell stacks once the machine has been idle for the whole duration: every open Temporal workflow is the `RequestWorkflow` of a request of a known data dir that is finished, halted or quarantined; no data dir has a wake-pending marker of an unfinished request (one a finished request left behind is ignored); no worker reports an active request and the gateway lists no sandbox; the VM runs no container but buildgate's own stack; every profile loads; every live worker runs this factoryd's version (an older one does not know the marker); autostart is on (`FACTORYD_AUTOSTART` is not `0`). Anything unreadable counts as not idle. The worker logs what keeps the VM up each time that changes (`the VM idle stop waits: ...`). The stop writes the machine-wide marker `vm-idle-stop` beside the Temporal stack file, which makes every worker refuse new steps, waits 60 s, checks again, then runs `stop -all`'s sequence; a stop that fails after the stacks began to stop is undone at once by the worker that ran it, and a stop whose worker died is repaired by the next worker once it is 15 minutes old; the wake removes the marker only after the gateway and meter answer. While the VM is stopped each worker's one-minute tick starts it again (VM, Temporal, gateway and meter, then the marker is removed) only when a wake is pending or Temporal answers again; a worker start under the marker does the same. `status` and `doctor` print `VM stopped while idle since ...`. Never stops with autostart off |
+| `prune_after` | absent (off) -- days such as `14d`, or a duration such as `36h`, at least `24h` (a smaller one is refused). The worker prunes its own data dir at most once a day, as `factoryd prune -older-than <value> -images=false` would, and logs each removal. It never removes a Docker image: [Freeing disk](#freeing-disk-factoryd-prune) |
+
+
+Keys in no table: `routes`' per-route fields (`github_token_file`/`github_token_key`/`codex_auth_file` are fields there, not top-level keys) and the other flag-mirroring keys (`registry_proxy*`, `pr_*`, `max_review_rounds`, `review_corrective_rounds`, `hitl_reminder_interval`, `advance_on`, `open_pull_request`, `compose_services`, `egress_ca_bundle`).
 
 **Release policy.** The bare defaults above (`0` / `0` / empty) make
 `MergePolicyCheck` deny every release. `quickstart` writes a usable policy
 (`25` / `1000` / `"git revert the merge commit on main"`) into a new
-config, `init-config`'s scaffold has the same values, and `quickstart`
+config, the worker's example scaffold has the same values, and `quickstart`
 reusing an existing config backfills only the missing keys. `doctor` warns
 (and the console board shows a strip) while all three are deny-all;
 `doctor -fix` can write them.
@@ -2642,7 +2690,7 @@ factoryd reset-stop-line -temporal-address localhost:7233 \
 
 - Sandbox resource knobs (`sandbox_docker`, `sandbox_memory`, etc.) and
   build/verify attempt limits come only from the session config
-  ("Keys with no CLI flag of their own"), whatever a request asks for.
+  ("Session config keys"), whatever a request asks for.
 - A worker servicing `github-copilot` or `chatgpt-codex` requests needs
   that route's credential source, set in the session config's `routes:`
   entry: `github_token_file` (or `GITHUB_COPILOT_TOKEN`), or

@@ -215,7 +215,7 @@ func resolveServiceConfigPath(explicit string) (string, error) {
 	if found {
 		return p, nil
 	}
-	return "", fmt.Errorf("no session config found at %s and no -config given; write one with `factoryd init-config` first", strings.Join(sessionconfig.DefaultPaths(), " or "))
+	return "", fmt.Errorf("no session config found at %s and no -config given; write one with `factoryd quickstart` first", strings.Join(sessionconfig.DefaultPaths(), " or "))
 }
 
 // resolveServiceDataDir returns explicit, made absolute, if given;

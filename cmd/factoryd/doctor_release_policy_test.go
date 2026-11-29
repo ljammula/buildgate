@@ -27,7 +27,7 @@ func TestDoctorCheckReleasePolicyWarnsWhenDenyingAll(t *testing.T) {
 }
 
 // TestDoctorCheckReleasePolicyPassesWithUsableDefaults confirms the
-// quickstart/init-config release defaults (25 files / 1000 insertions
+// quickstart release defaults (25 files / 1000 insertions
 // / a non-empty rollback plan) satisfy this check.
 func TestDoctorCheckReleasePolicyPassesWithUsableDefaults(t *testing.T) {
 	t.Parallel()

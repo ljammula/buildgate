@@ -407,7 +407,7 @@ func TestExampleParsesCleanly(t *testing.T) {
 }
 
 // TestExampleMatchesReleaseDefaults is the regression test for
-// `factoryd init-config`'s scaffold (Example) needing to carry the same
+// The scaffold (Example) needing to carry the same
 // usable release-policy defaults `factoryd quickstart` writes into a
 // fresh config, not the deny-everything zero values -- both must read
 // from the same Default* constants here so they can never drift apart

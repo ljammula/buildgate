@@ -1049,8 +1049,7 @@ func (c *Config) applyListKeys(s *Settings) error {
 // internal/release.MergePolicyCheck treats 0 files allowed and an empty
 // rollback plan as always-deny. These are the single source of truth for
 // that starting point: both `factoryd quickstart` (a freshly generated
-// config) and `factoryd init-config` (the commented Example scaffold
-// below, and the same backfill quickstart applies when it reuses an
+// config), the commented Example scaffold below, and the same backfill quickstart applies when it reuses an
 // existing config missing one of these three keys -- see
 // quickstartBackfillReleaseDefaults in cmd/factoryd/quickstart.go) read
 // them from here rather than keeping two copies that could drift. The
@@ -1113,8 +1112,8 @@ func atLeastOne(dst *int, name string, v *int) error {
 // DefaultSandboxInstallCacheImages is sandbox_install_cache_images' default.
 const DefaultSandboxInstallCacheImages = 3
 
-// Example is the commented config `factoryd init-config` writes and the
-// no-config message shows. sandbox_image's digest is a placeholder: `make
+// Example is the commented config scaffold the
+// worker's no-config message shows. sandbox_image's digest is a placeholder: `make
 // install`/`make sandbox-image` prints a real one, and `factoryd
 // configure-images` writes it here. `make install IMAGE_SOURCE=ghcr` can
 // record a published release image by digest; no image is selected by
@@ -1224,7 +1223,7 @@ release_rollback_plan: "git revert the merge commit on main"
 
 // DefaultPaths lists where a config is written and, absent a profile, looked
 // for, in order: $XDG_CONFIG_HOME/factoryd/config.yml (~/.config when
-// unset), then ~/.factory/config.yml. The first is where init-config
+// unset), then ~/.factory/config.yml. The first is where quickstart
 // writes. Readers use ResolvePath, which puts the active profile first.
 func DefaultPaths() []string {
 	home, _ := os.UserHomeDir()

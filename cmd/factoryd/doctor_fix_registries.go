@@ -66,7 +66,7 @@ func offerComposeRegistries(p *quickstartPrompter, w io.Writer, yes, interactive
 	}
 	_, cfgPath, found, err := loadConfigForPath(configPath)
 	if err != nil || !found {
-		fmt.Fprintf(w, "%s's compose file needs %s in %s, and no session config was found to add it to -- run `factoryd init-config` first.\n", repo, strings.Join(missing, ", "), allowedRegistriesKey)
+		fmt.Fprintf(w, "%s's compose file needs %s in %s, and no session config was found to add it to -- run `factoryd quickstart` first.\n", repo, strings.Join(missing, ", "), allowedRegistriesKey)
 		return false
 	}
 	desc := fmt.Sprintf("allow %s's compose images by adding %s to %s in %s (every image under each prefix becomes selectable by any target repo's compose file)", repo, strings.Join(missing, ", "), allowedRegistriesKey, cfgPath)

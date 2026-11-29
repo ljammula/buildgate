@@ -242,12 +242,6 @@ stderr: flag provided but not defined: -zz-not-a-flag
 stderr: Usage: factoryd amend-scope [flags] <request-id> <file>...
 stderr:   Add files to a quarantined ticket's allowed scope
 
-$ factoryd init-config -zz-not-a-flag
-exit 1
-stderr: flag provided but not defined: -zz-not-a-flag
-stderr: Usage: factoryd init-config [flags]
-stderr:   Write the example session config
-
 $ factoryd service -zz-not-a-flag
 exit 1
 stderr: factoryd: usage: factoryd service <install|remove> [flags]

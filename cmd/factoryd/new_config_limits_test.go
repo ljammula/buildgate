@@ -2,8 +2,6 @@ package main
 
 import (
 	"bytes"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -64,24 +62,6 @@ func TestNewConfigLimitsSizeForTheVMBuildgateCreates(t *testing.T) {
 			jobs, memory, ok := newConfigLimits(dp, "darwin")
 			if jobs != tc.wantJobs || memory != tc.wantMemory || ok != tc.wantOK {
 				t.Errorf("newConfigLimits = %d, %q, %v; want %d, %q, %v", jobs, memory, ok, tc.wantJobs, tc.wantMemory, tc.wantOK)
-			}
-			text := initConfigText(dp, "darwin")
-			if tc.wantOK != strings.Contains(text, "\nmax_parallel_jobs: ") {
-				t.Errorf("init-config text states limits = %v, want %v:\n%s", !tc.wantOK, tc.wantOK, text)
-			}
-			if !tc.wantOK {
-				return
-			}
-			path := filepath.Join(t.TempDir(), "config.yml")
-			if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			cfg, err := sessionconfig.Load(path)
-			if err != nil {
-				t.Fatalf("init-config text does not parse: %v", err)
-			}
-			if cfg.MaxParallelJobs == nil || *cfg.MaxParallelJobs != tc.wantJobs || cfg.SandboxMemory == nil || *cfg.SandboxMemory != tc.wantMemory {
-				t.Errorf("init-config text limits = %v, %v", cfg.MaxParallelJobs, cfg.SandboxMemory)
 			}
 		})
 	}
