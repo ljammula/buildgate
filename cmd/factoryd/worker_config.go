@@ -423,7 +423,7 @@ func applySessionConfig(flags *flag.FlagSet, configPath string) (sessionconfig.S
 		if configured {
 			return settings, "", nil
 		}
-		return settings, "", fmt.Errorf("no session config found at %s and no sandbox flags given; write one with `factoryd init-config`, or pass -config <path>. Example:\n\n%s", strings.Join(sessionconfig.DefaultPaths(), " or "), sessionconfig.Example)
+		return settings, "", fmt.Errorf("no session config found at %s and no sandbox flags given; write one with `factoryd quickstart`, or pass -config <path>. Example:\n\n%s", strings.Join(sessionconfig.DefaultPaths(), " or "), sessionconfig.Example)
 	}
 
 	settings, err = cfg.ApplySettings(settings)

@@ -37,7 +37,7 @@ const pinnedDockerContextEnv = hostcontrol.PinnedDockerContextEnv
 // dockerPinExempt are the commands that run without the pin: they reach no
 // Docker, and are how an operator fixes or switches the config a refusal
 // names.
-var dockerPinExempt = map[string]bool{"help": true, "version": true, "use": true, "init-config": true}
+var dockerPinExempt = map[string]bool{"help": true, "version": true, "use": true}
 
 func (realHost) lookupEnv(key string) (string, bool) { return os.LookupEnv(key) }
 func (realHost) setenv(key, value string) error      { return os.Setenv(key, value) }

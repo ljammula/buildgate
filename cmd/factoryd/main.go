@@ -452,7 +452,6 @@ func subcommands() map[string]subcommand {
 		"worker":           workerMain,
 		"retry":            retryMain,
 		"amend-scope":      amendScopeMain,
-		"init-config":      initConfigMain,
 		"service":          serviceMain,
 		"quickstart":       quickstartMain,
 		"console":          consoleMain,

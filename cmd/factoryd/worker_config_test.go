@@ -178,7 +178,7 @@ func TestWorkerConfigRejectsMalformedModelExtraJSON(t *testing.T) {
 
 // isolateSessionConfig points the default session-config lookup at an
 // empty HOME so a developer's real ~/.config/factoryd/config.yml cannot
-// leak into a test, and returns the path init-config would write.
+// leak into a test, and returns the path quickstart would write.
 func isolateSessionConfig(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
@@ -233,7 +233,7 @@ func TestWorkerConfigRefusesWithoutConfigFileOrFlags(t *testing.T) {
 		if err == nil {
 			t.Fatalf("loadTestWorkerConfig(%v) with no config = nil, want a refusal", args)
 		}
-		for _, want := range []string{defaultPath, "factoryd init-config", "sandbox_image:"} {
+		for _, want := range []string{defaultPath, "factoryd quickstart", "sandbox_image:"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("loadTestWorkerConfig(%v) err = %q, want it to mention %q", args, err, want)
 			}
@@ -846,21 +846,6 @@ func TestWorkerConfigExplicitConfigPathMustExist(t *testing.T) {
 	_, _, err := loadTestWorkerConfig(dp, []string{"-config", missing})
 	if err == nil || !strings.Contains(err.Error(), missing) {
 		t.Fatalf("loadTestWorkerConfig(-config missing) = %v, want an error naming the path", err)
-	}
-}
-
-func TestInitConfigWritesExampleAndRefusesToOverwrite(t *testing.T) {
-	path := isolateSessionConfig(t)
-	if err := initConfigMain(newTestDeps(t), nil); err != nil {
-		t.Fatalf("initConfigMain: %v", err)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil || string(data) != sessionconfig.Example {
-		t.Fatalf("read %s: %v, content matches Example: %v", path, err, string(data) == sessionconfig.Example)
-	}
-	err = initConfigMain(newTestDeps(t), nil)
-	if err == nil || !strings.Contains(err.Error(), "already exists") {
-		t.Fatalf("second initConfigMain = %v, want an already-exists refusal", err)
 	}
 }
 

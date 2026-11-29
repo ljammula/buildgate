@@ -391,7 +391,7 @@ new shape, `factoryd cancel <id>` and submit it again.
 |---|---|---|
 | Check the repo's `AGENTS.md` | Before anything else, refuses a repo whose `AGENTS.md` at `HEAD` is empty or not a regular file. A repo with no `AGENTS.md` (or no `.factory.yml`) at `HEAD` is onboarded below instead | Commit one, or `factoryd doctor -target-repo <repo> -fix` |
 | Check setup | Docker, images, model route, mounts | `factoryd doctor` |
-| Pick a model route | Detects an existing Codex/Copilot/Anthropic login and offers it first (`-route` to pick explicitly: `openai`/`anthropic`/`copilot`/`chatgpt-codex`); lists models, picks a usable one, warns on a weak model | `factoryd init-config`, edit, `factoryd doctor -list-models` |
+| Pick a model route | Detects an existing Codex/Copilot/Anthropic login and offers it first (`-route` to pick explicitly: `openai`/`anthropic`/`copilot`/`chatgpt-codex`); lists models, picks a usable one, warns on a weak model | `factoryd quickstart`, edit, `factoryd doctor -list-models` |
 | Start the worker | Detached, tracked for this session, survives you closing this terminal | `factoryd worker` |
 | Start the console | Reuses one already running, else spawns one; opens the tokenized link (`-no-serve` to skip, `-no-open` to skip only the browser open) | `factoryd serve` |
 | Onboard the repo | After the steps above, when `AGENTS.md` or `.factory.yml` is missing at `HEAD`: needs a clean checkout on a branch and a signed-in `gh`; drafts only the missing files (the verify command, a commented `gates:` example and a drafted `sandbox:` block for `.factory.yml`), prints them as a diff with their SHA-256, asks `Commit these files on buildgate/onboarding and open a pull request? [y/N]`, commits exactly those bytes on `buildgate/onboarding`, runs the baseline check on that commit and, if it passes, opens the pull request. It then stops: merge it and run `quickstart` again. Without a terminal it stops at the diff and prints the `doctor -fix -approve-onboarding <sha256>` command | `factoryd doctor -target-repo <repo> -fix` |
@@ -501,7 +501,7 @@ started only when the Mac has the VM's memory plus 6 GiB available
 macOS does not swap; `factoryd doctor` shows both
 (`Docker VM colima-buildgate: <N> GiB, running`, `Mac memory available`) and
 warns when `max_parallel_jobs` × `sandbox_memory` plus 1.5 GiB for the stack
-exceeds the VM. A config `quickstart` or `init-config` writes is sized to
+exceeds the VM. A config `quickstart` writes is sized to
 the VM buildgate creates: where the defaults (`max_parallel_jobs: 2`,
 `sandbox_memory: 4g`) do not fit, it states `max_parallel_jobs: 1` and a
 `sandbox_memory` that does (`2g` on a 4 GiB VM). Once builds have run, the VM holds its whole
@@ -924,7 +924,7 @@ HIGH. Sidecar images are pulled only when missing locally (`docker pull
 <image>` refreshes a moving tag). `make live-compose` proves the path
 against a real Postgres/Kafka/Redis ticket. Details and the exact
 defaults/flags for all three: [README.md § Sandbox](README.md#sandbox);
-`compose_services_*` keys: [USAGE_REFERENCE.md](USAGE_REFERENCE.md#keys-with-no-cli-flag-of-their-own).
+`compose_services_*` keys: [USAGE_REFERENCE.md](USAGE_REFERENCE.md#session-config-keys).
 
 The default `build_app.py` is model-backed and needs a model route
 (`roles.execution`); leaving it unconfigured with the default build
@@ -1150,7 +1150,7 @@ roles:
     escalation: { model: sol, thinking: high }   # thinking defaults to the role's
 ```
 
-`quickstart` and `init-config` do not write it. A corrective build on the
+`quickstart` does not write it. A corrective build on the
 escalation model starts a fresh harness session (`round_session_continuity`
 continues a session only on the model that wrote it), so without an
 escalation a corrective build continues the build it follows when it can. See
@@ -1706,7 +1706,7 @@ What changes for a build:
 | Onboarding ends with `baseline check failed` and no pull request | The verify or full-suite command fails in the sandbox on the onboarding commit. Nothing was pushed; the branch `buildgate/onboarding` stays in your checkout and the check's logs are under `<data dir>/baseline-checks/` | Fix `verify_command` or `full_suite_command` (edit the candidate by deleting `<data dir>/onboarding/<repo key>/`, or commit your own `.factory.yml`), delete the branch with `git branch -D buildgate/onboarding`, and run it again |
 | Onboarding stops with `the committed files differ from what you approved` or `the candidate files changed after you approved them` | A candidate file changed between your approval and the commit. Nothing was committed; the branch, if made, is removed | Run it again and read the new diff |
 | A run halts at its project-bootstrap preflight | The ticket lacks `## Goal`, `## Required changes`, `## Verification` or `## Commit`, or has them out of order (the record under `<data-dir>/project-checks/` names which) | Fix the ticket and run it again; `-skip-project-check` skips the preflight |
-| `factoryd doctor` warns the release policy denies every PR unconditionally | `release_max_files_changed`/`release_max_changed_lines` is `0` or `release_rollback_plan` is empty | Add all three to `config.yml` (`init-config`'s scaffold has usable defaults; `quickstart` writes them into a fresh config automatically) |
+| `factoryd doctor` warns the release policy denies every PR unconditionally | `release_max_files_changed`/`release_max_changed_lines` is `0` or `release_rollback_plan` is empty | Add all three to `config.yml` (`quickstart` writes them into a fresh config automatically) |
 | Status shows "accepted, awaiting pull request" | Every ticket's build was accepted but no PR exists (`-open-pull-request=false`, a release-policy denial, or the PR failed to open: a failed push is tried three times, 15 s and 45 s apart, before the request halts) | Merge the branch by hand, or `factoryd retry <id>` — re-opens just the PR if the release decision now allows it, otherwise rebuilds. When the reason names commits "not on origin", the repository had local commits under the run's base that no gate checked: push or drop them first. `factoryd doctor -target-repo` warns about them before a run |
 | Status shows a starred state and `waiting for a job slot (all <n> in use), #<k> in line` (one slot: `queued behind <id>`) | `wait.kind` `job_slot`: this request hasn't started yet; every job slot (`max_parallel_jobs`) is held, by builds, drafting jobs or `pr_review` passes | Nothing to do — it starts once a slot frees. Raise `max_parallel_jobs` if the wait is routine and the machine has room |
 | Status shows a starred state and `ticket <n>/<m> waits: ticket <k>'s branch ...` | `wait.kind` `stacked_ticket`: the earlier ticket's branch on origin is not at the commit of its current PR-head run (a commit the factory did not push), or its pull request or branch could not be read | Put the branch back at the named commit, or wait for the read to succeed; the worker checks again every PR poll interval. The request stays `building` and builds nothing meanwhile |

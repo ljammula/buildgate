@@ -80,16 +80,6 @@ func newConfigLimits(dp *deps, goos string) (jobs int, memory string, ok bool) {
 	return jobs, formatSandboxMemory(each), true
 }
 
-// newConfigLimitsText is newConfigLimits as session-config lines with a
-// comment, "" when the config states neither.
-func newConfigLimitsText(dp *deps, goos string) string {
-	jobs, memory, ok := newConfigLimits(dp, goos)
-	if !ok {
-		return ""
-	}
-	return fmt.Sprintf("\n# Sized for the Docker VM buildgate creates on this Mac; raise both with the VM's memory.\nmax_parallel_jobs: %d\nsandbox_memory: %s\n", jobs, memory)
-}
-
 // applyNewConfigLimits states newConfigLimits in cfg, a config quickstart is
 // about to write, unless it already states either key, and says so on w.
 func applyNewConfigLimits(dp *deps, cfg *sessionconfig.Config, w io.Writer, goos string) {

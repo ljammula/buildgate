@@ -1277,8 +1277,8 @@ receives. None of them changes what that check enforces.
   evidence the factory doesn't collect yet.
 - **Default limits.** An empty policy (no `release_max_files_changed`/
   `release_max_changed_lines`/`release_rollback_plan`) denies every PR by
-  construction. To avoid that, `quickstart`, `init-config`, and
-  `quickstart`'s reuse path default these to 25 files, 1000 changed lines, and
+  construction. To avoid that, `quickstart` and its reuse path
+  default these to 25 files, 1000 changed lines, and
   `git revert the merge commit on main`
   (`internal/sessionconfig.DefaultReleaseMaxFilesChanged` and siblings).
   `release_max_changed_lines` and `release_max_files_changed` read the one

@@ -121,7 +121,7 @@ func useList(dp *deps, w io.Writer) error {
 		return err
 	}
 	if len(profiles) == 0 {
-		fmt.Fprintf(w, "No profiles under %s. Write one with `factoryd init-config` or `factoryd quickstart`.\n", sessionconfig.ConfigDir())
+		fmt.Fprintf(w, "No profiles under %s. Write one with `factoryd quickstart`.\n", sessionconfig.ConfigDir())
 		return nil
 	}
 	active, _, _ := sessionconfig.ActiveProfile()

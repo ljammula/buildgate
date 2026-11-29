@@ -54,8 +54,8 @@ import (
 // quickstartDefaultReleaseRollbackPlan alias the single source of truth
 // in internal/sessionconfig (sessionconfig.DefaultReleaseMaxFilesChanged
 // and friends) so quickstart's fresh-config path and its reuse-path
-// backfill (quickstartBackfillReleaseDefaults) and `factoryd init-config`
-// (sessionconfig.Example) can never drift apart -- previously each kept
+// backfill (quickstartBackfillReleaseDefaults) and the worker's
+// example scaffold (sessionconfig.Example) can never drift apart -- previously each kept
 // its own copy of these numbers. With -open-pull-request
 // default-on, a first "successful" quickstart run would otherwise end
 // with no PR and no explanation at
@@ -77,7 +77,7 @@ const (
 // what changed. It never overwrites a value the operator (or an earlier
 // quickstart run) already set -- only a nil pointer is filled in. Before
 // this, only the fresh-config path got usable release defaults, so an
-// operator who ran `factoryd init-config` by hand (or reused an older config
+// operator who wrote a config by hand (or reused an older config
 // predating this default) still saw every PR denied by
 // internal/release.MergePolicyCheck with no indication why.
 func quickstartBackfillReleaseDefaults(existing *sessionconfig.Config) []string {
@@ -1691,7 +1691,7 @@ func quickstartCheckReusedHarness(opts *quickstartOptions, existing *sessionconf
 }
 
 // quickstartWriteConfig marshals cfg (the same sessionconfig.Config shape
-// `factoryd init-config`'s own YAML scaffold parses into) and writes it,
+// the example scaffold parses into) and writes it,
 // overwriting whatever was there before -- callers only reach this once
 // they've already decided a fresh config is wanted (missing, or
 // -reconfigure).
@@ -1703,7 +1703,7 @@ func quickstartWriteConfig(path string, cfg *sessionconfig.Config) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return fmt.Errorf("create %s: %w", filepath.Dir(path), err)
 	}
-	header := "# factoryd session config, written by `factoryd quickstart`.\n# Each key mirrors a `factoryd worker` flag; edit freely -- see `factoryd init-config`'s own scaffold and USAGE.md for the full key reference.\n"
+	header := "# factoryd session config, written by `factoryd quickstart`.\n# Each key mirrors a `factoryd worker` flag; edit freely -- see USAGE_REFERENCE.md for the full key reference.\n"
 	if err := os.WriteFile(path, append([]byte(header), data...), 0o600); err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}

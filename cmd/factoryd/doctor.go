@@ -2962,7 +2962,7 @@ func doctorCheckReleasePolicy(maxFilesChanged, maxChangedLines int, rollbackPlan
 		Name:     name,
 		Advisory: true,
 		Err:      fmt.Errorf("the effective release policy denies every PR unconditionally (release_max_files_changed=%d, release_max_changed_lines=%d, release_rollback_plan=%q -- MergePolicyCheck denies whenever any of these is 0/empty); harmless if you never set -open-pull-request", maxFilesChanged, maxChangedLines, rollbackPlan),
-		Fix: fmt.Sprintf("add these three keys to your session config (factoryd init-config's own scaffold now includes them):\nrelease_max_files_changed: %d\nrelease_max_changed_lines: %d\nrelease_rollback_plan: %q",
+		Fix: fmt.Sprintf("add these three keys to your session config (a config `quickstart` writes includes them):\nrelease_max_files_changed: %d\nrelease_max_changed_lines: %d\nrelease_rollback_plan: %q",
 			sessionconfig.DefaultReleaseMaxFilesChanged, sessionconfig.DefaultReleaseMaxChangedLines, sessionconfig.DefaultReleaseRollbackPlan),
 	}
 }

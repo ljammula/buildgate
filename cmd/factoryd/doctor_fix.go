@@ -137,7 +137,7 @@ func doctorApplyFixes(checks []doctorCheck, workspace, dataDir string, dataDirEx
 			if err != nil {
 				fmt.Fprintf(w, "could not load session config to repoint data_dir: %v\n", err)
 			} else if !found {
-				fmt.Fprintf(w, "no session config found to repoint data_dir into -- run `factoryd init-config` first.\n")
+				fmt.Fprintf(w, "no session config found to repoint data_dir into -- run `factoryd quickstart` first.\n")
 			} else {
 				desc := fmt.Sprintf("set data_dir: %s in %s (existing data under %s is left in place)", newDataDir, cfgPath, dataDir)
 				if doctorFixConfirm(p, w, yes, interactive, desc) {

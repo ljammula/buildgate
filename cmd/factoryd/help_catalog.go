@@ -88,7 +88,6 @@ func commandCatalog() []commandInfo {
 		{"override-rate", "", "Report how many accepted runs needed an override", groupAdvanced, func() *flag.FlagSet { fs, _ := newOverrideRateFlags(); return fs }},
 		{"reset-stop-line", "", "Clear a repository's stop line", groupAdvanced, func() *flag.FlagSet { fs, _, _, _, _ := newResetStopLineFlags(); return fs }},
 		{"reconcile", "", "Remove the worktree, branch or marker a killed run left", groupAdvanced, func() *flag.FlagSet { fs, _, _, _, _ := newReconcileFlags(); return fs }},
-		{"init-config", "", "Write the example session config", groupAdvanced, func() *flag.FlagSet { fs, _ := newInitConfigFlags(); return fs }},
 		{"configure-images", "", "Record the image refs in a session config (make install runs it)", groupAdvanced, func() *flag.FlagSet { fs, _ := newConfigureImagesFlags(); return fs }},
 		{"ticket-template", "", "Print a skeleton ticket", groupAdvanced, func() *flag.FlagSet { fs, _ := newTicketTemplateFlags(); return fs }},
 		{"check-ticket", "<ticket-file>", "Validate a ticket's header lines", groupAdvanced, newCheckTicketFlags},
