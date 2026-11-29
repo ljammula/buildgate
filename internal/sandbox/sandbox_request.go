@@ -86,6 +86,9 @@ func (s LaunchSpec) SandboxRequest(launch SandboxLaunch) (SandboxRequest, error)
 	if len(launch.Name) > maxSandboxNameLength || !sandboxNamePattern.MatchString(launch.Name) {
 		return SandboxRequest{}, fmt.Errorf("sandbox runtime: invalid sandbox name %q", launch.Name)
 	}
+	if s.RestoreInstall && !s.Scratch {
+		return SandboxRequest{}, errors.New("sandbox runtime: RestoreInstall copies the install tree to the scratch volume, so it needs Scratch")
+	}
 	var err error
 	if launch.GuardDir, err = resolvedLaunchDir("guard", launch.GuardDir); err != nil {
 		return SandboxRequest{}, err
@@ -292,6 +295,7 @@ func workerWrapperScript(w workerWrapper, scratch bool) string {
 	if w.GitIgnore != "" {
 		script = append(script, gitIgnoreInstall(w.GitIgnore, workerHome))
 	}
+	// The restore copies to the scratch volume, so it follows scratchCheck.
 	if w.Umask == "" {
 		if w.Restore {
 			script = append(script, installRestorePrelude)

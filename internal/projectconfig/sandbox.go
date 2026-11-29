@@ -160,6 +160,17 @@ func validateSandboxPaths(key string, paths []string, globs bool) error {
 		}
 		seen[p] = true
 	}
+	if !globs {
+		for _, p := range paths {
+			for _, q := range paths {
+				if strings.HasPrefix(p, q+"/") {
+					// The restore links each cache path to its own copy, so a
+					// path under another would sit under a link; q's tree holds it.
+					return fmt.Errorf("%s entry %q is inside entry %q; list only %q", key, p, q, q)
+				}
+			}
+		}
+	}
 	return nil
 }
 

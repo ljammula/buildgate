@@ -355,7 +355,11 @@ func TestWorkerWrapperRestoresInstallOnlyForRepositoryCommandSteps(t *testing.T)
 	acts, input, logPath := runtimeActivities(t, rt.WorkerRuntime)
 	acts.Sandboxes = rt
 	var commands []string
-	rt.onCreate = func(req sandbox.SandboxRequest) { commands = append(commands, strings.Join(req.Command, " ")) }
+	scratch := true
+	rt.onCreate = func(req sandbox.SandboxRequest) {
+		commands = append(commands, strings.Join(req.Command, " "))
+		scratch = scratch && req.Scratch
+	}
 	input.SandboxImage = testInstallWorkerImage
 	input.InstallImage = testInstallWorkerImage
 	launch := func(ctx context.Context, in RunWorkflowInput) bool {
@@ -375,6 +379,9 @@ func TestWorkerWrapperRestoresInstallOnlyForRepositoryCommandSteps(t *testing.T)
 	other.InstallImage = ""
 	if launch(context.Background(), other) {
 		t.Error("a launch with no install image restored one")
+	}
+	if !scratch {
+		t.Error("a launch restoring the install had no scratch volume to copy it to")
 	}
 }
 

@@ -257,7 +257,7 @@ func TestInstallImageBuildRunsNothingAndTheRestoreParses(t *testing.T) {
 	if !slices.Contains(args, "--network") || args[slices.Index(args, "--network")+1] != "none" {
 		t.Errorf("build args %v lack --network none", args)
 	}
-	for _, want := range []string{`chmod -R u+rwX -- "./$p"`, `is a link"; exit 95`, `rm -rf -- "./$p"`, `if [ -e "$d/tree/$p" ]`} {
+	for _, want := range []string{`chmod -R u+rwX -- "./$p"`, `is a link"; exit 95`, `rm -rf -- "./$p"`, `if [ -e "$d/tree/$p" ]`, `cp -RP --preserve=mode,timestamps -- "$d/tree/$p" "/scratch/install/$p"`, `ln -s -- "/scratch/install/$p" "./$p"`} {
 		if !strings.Contains(installRestorePrelude, want) {
 			t.Errorf("the restore lacks %s", want)
 		}
@@ -379,5 +379,83 @@ func TestRegistryManifestDigestIsTheRegistrysAnswer(t *testing.T) {
 	defer missing.Close()
 	if _, err := registryManifestDigest(context.Background(), missing.URL, installImageRepoPath, "k1"); err == nil {
 		t.Error("a tag the registry does not have was taken")
+	}
+}
+
+// The restore follows the scratch check, whatever the umask: it copies into
+// the scratch volume the check makes writable.
+func TestInstallRestoreFollowsTheScratchCheck(t *testing.T) {
+	for _, umask := range []string{"", "0002"} {
+		script := workerWrapperScript(workerWrapper{GuardDir: "/g", OutputDir: "/o", WorkDir: "/w", Umask: umask, GuardTries: 3, Restore: true}, true)
+		check, restore := strings.Index(script, scratchCheck(WorkerScratchMount)), strings.Index(script, installRestorePrelude)
+		if check < 0 || restore < check {
+			t.Errorf("umask %q: the restore (%d) does not follow the scratch check (%d)", umask, restore, check)
+		}
+	}
+}
+
+// A launch that restores the install and has no scratch volume is refused
+// where its request is built.
+func TestRestoreInstallWithoutScratchIsRefused(t *testing.T) {
+	spec := LaunchSpec{Network: "none", RestoreInstall: true}
+	_, err := spec.SandboxRequest(SandboxLaunch{Name: "x"})
+	if err == nil || !strings.Contains(err.Error(), "needs Scratch") {
+		t.Fatalf("err = %v, want the RestoreInstall-needs-Scratch refusal", err)
+	}
+}
+
+// Run in a real shell with the image and scratch paths pointed at a temp dir,
+// the prelude leaves each cache path a link to a copy of the image's tree in
+// the scratch volume, with whatever a build left there gone.
+func TestInstallRestoreLinksCachePathsToTheScratchCopy(t *testing.T) {
+	root := t.TempDir()
+	image, scratch, work := filepath.Join(root, "install"), filepath.Join(root, "scratch"), filepath.Join(root, "work")
+	for _, d := range []string{filepath.Join(image, "tree", "a", "node_modules", "pkg"), scratch, filepath.Join(work, "a", "node_modules"), filepath.Join(work, "b")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(image, "paths"), "a/node_modules\nb/missing\n")
+	write(filepath.Join(image, "key"), "0123456789abcdef\n")
+	write(filepath.Join(image, "tree", "a", "node_modules", "pkg", "index.js"), "ok")
+	write(filepath.Join(work, "a", "node_modules", "planted"), "x")
+	prelude := strings.ReplaceAll(strings.ReplaceAll(installRestorePrelude, InstallDir, image), WorkerScratchMount, scratch)
+	// The image has GNU cp; a host may have BSD cp, which has no --preserve=.
+	shim := filepath.Join(root, "bin")
+	if err := os.MkdirAll(shim, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cp, err := exec.LookPath("cp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(shim, "cp"), "#!/bin/sh\nfor a; do shift; case \"$a\" in --preserve=*) ;; *) set -- \"$@\" \"$a\" ;; esac; done\nexec "+cp+" \"$@\"\n")
+	if err := os.Chmod(filepath.Join(shim, "cp"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "-c", prelude)
+	cmd.Dir = work
+	cmd.Env = append(os.Environ(), "PATH="+shim+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the prelude failed: %v: %s", err, out)
+	}
+	link := filepath.Join(work, "a", "node_modules")
+	if target, err := os.Readlink(link); err != nil || target != filepath.Join(scratch, "install", "a", "node_modules") {
+		t.Fatalf("readlink %s = %q, %v", link, target, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(link, "pkg", "index.js")); err != nil || string(b) != "ok" {
+		t.Errorf("the scratch copy through the link: %q, %v", b, err)
+	}
+	if _, err := os.Lstat(filepath.Join(link, "planted")); err == nil {
+		t.Error("what a build planted survived the restore")
+	}
+	if _, err := os.Lstat(filepath.Join(work, "b", "missing")); err == nil {
+		t.Error("a cache path with no tree was linked")
 	}
 }

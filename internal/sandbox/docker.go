@@ -163,8 +163,10 @@ type LaunchSpec struct {
 	WorkerUmask string
 	// RestoreInstall, set only on a repository-command launch (build,
 	// verify, gates; never a review) from an install image, has the worker
-	// wrapper restore the image's install tree into /workspace before the
-	// command (installRestorePrelude). The Docker path does not restore.
+	// wrapper copy the image's install tree to the launch's scratch volume
+	// and link each cache path in /workspace to the copy before the command
+	// (installRestorePrelude). It needs Scratch. The Docker path does not
+	// restore.
 	RestoreInstall bool
 	// UserGitIgnore, when set, is a file below /inputs (a path inside one of
 	// Inputs) that the worker copies to git's per-user ignore file before the

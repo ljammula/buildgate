@@ -99,7 +99,7 @@ run_ticket() {
 # numbers; MODE is built, hit or refused.
 check() {
 	python3 -I - "$1" "$2" <<'PY'
-import json, os, sys
+import json, os, re, sys
 from datetime import datetime
 path, mode = sys.argv[1:3]
 if not os.path.exists(path):
@@ -112,7 +112,12 @@ install = r.get("install") or {}
 kinds = [a.get("kind") for a in attempts]
 problems = []
 def ts(s):
-    return datetime.fromisoformat(s.replace("Z", "+00:00"))
+    # Go writes RFC 3339 with up to nine fraction digits and drops trailing
+    # zeros; Python before 3.11 parses only three or six.
+    m = re.match(r"^([^.]*?)(\.\d+)?(Z|[+-]\d\d:\d\d)$", s)
+    frac = ((m.group(2) or ".0")[:7]).ljust(7, "0")
+    offset = "+00:00" if m.group(3) == "Z" else m.group(3)
+    return datetime.fromisoformat(m.group(1) + frac + offset)
 if mode == "refused":
     if attempts:
         problems.append("an unapproved block launched %d sandbox(es)" % len(attempts))
