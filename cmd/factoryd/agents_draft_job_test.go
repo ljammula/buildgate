@@ -23,6 +23,7 @@ func agentsDraftTestInput(workspace, dataDir, ledgerRoot string, rt sandbox.Runt
 	settings.SandboxImage = agentsDraftTestImage
 	return agentsDraftJobInput{
 		Workspace:       workspace,
+		InstallDir:      filepath.Join(dataDir, "candidate"),
 		DataDir:         dataDir,
 		SandboxImage:    agentsDraftTestImage,
 		MeterLedgerRoot: ledgerRoot,
@@ -59,7 +60,7 @@ func writeAgentsDraftAfterLaunch(t *testing.T, rt *sandboxtest.WorkerRuntime, co
 	return done
 }
 
-func TestRunAgentsDraftJobWritesAnUncommittedDraftThroughTheSandbox(t *testing.T) {
+func TestRunAgentsDraftJobInstallsTheDraftInTheInstallDirThroughTheSandbox(t *testing.T) {
 	setTestRouteKey(t, "REQUEST_JOB_ROLE_TEST_KEY", "sk-test")
 	workspace, dataDir, _ := runtimeJobWorkspace(t)
 	if out, err := exec.Command("git", "-C", workspace, "-c", "user.name=buildgate-test", "-c", "user.email=buildgate-test@example.com", "commit", "--allow-empty", "-m", "initial").CombinedOutput(); err != nil {
@@ -79,25 +80,28 @@ func TestRunAgentsDraftJobWritesAnUncommittedDraftThroughTheSandbox(t *testing.T
 	if err := <-writerDone; err != nil {
 		t.Fatalf("sandbox draft writer: %v", err)
 	}
-	content, err := os.ReadFile(filepath.Join(workspace, "AGENTS.md"))
+	content, err := os.ReadFile(filepath.Join(dataDir, "candidate", "AGENTS.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(content) != "# Generated instructions\n\n- Run the tests.\n" {
 		t.Fatalf("AGENTS.md = %q, want the sandbox draft", content)
 	}
+	if _, err := os.Lstat(filepath.Join(workspace, "AGENTS.md")); !os.IsNotExist(err) {
+		t.Fatalf("the draft reached the operator's checkout: %v", err)
+	}
 	if _, err := os.Stat(filepath.Join(workspace, agentsDraftScratchDirName)); !os.IsNotExist(err) {
 		t.Fatalf("draft scratch directory still exists: %v", err)
 	}
 	if err := requestsubmit.RequireAgentsFile(workspace); err == nil {
-		t.Fatal("uncommitted draft unexpectedly satisfied the committed-tree check")
+		t.Fatal("a draft in the install directory satisfied the committed-tree check")
 	}
 	status, err := exec.Command("git", "-C", workspace, "status", "--short", "--", "AGENTS.md").Output()
 	if err != nil {
 		t.Fatalf("git status: %v", err)
 	}
-	if string(status) != "?? AGENTS.md\n" {
-		t.Fatalf("git status for AGENTS.md = %q, want an uncommitted file", status)
+	if string(status) != "" {
+		t.Fatalf("git status for AGENTS.md = %q, want the checkout untouched", status)
 	}
 	requests := rt.Requests()
 	if len(requests) != 1 || requests[0].Route == nil {
@@ -119,14 +123,18 @@ func TestRunAgentsDraftJobWritesAnUncommittedDraftThroughTheSandbox(t *testing.T
 	}
 }
 
-func TestRunAgentsDraftJobLeavesAnExistingFileAlone(t *testing.T) {
+func TestRunAgentsDraftJobLeavesAnExistingCandidateAlone(t *testing.T) {
 	workspace, dataDir, _ := runtimeJobWorkspace(t)
-	path := filepath.Join(workspace, "AGENTS.md")
+	installDir := filepath.Join(dataDir, "candidate")
+	if err := os.MkdirAll(installDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(installDir, "AGENTS.md")
 	if err := os.WriteFile(path, []byte("keep me\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	rt := &sandboxtest.WorkerRuntime{DiskFree: []uint64{1 << 40}}
-	result, err := runAgentsDraftJob(context.Background(), agentsDraftJobInput{Workspace: workspace, DataDir: dataDir, Sandboxes: rt})
+	result, err := runAgentsDraftJob(context.Background(), agentsDraftJobInput{Workspace: workspace, InstallDir: installDir, DataDir: dataDir, Sandboxes: rt})
 	if err != nil {
 		t.Fatalf("runAgentsDraftJob: %v", err)
 	}
@@ -158,7 +166,7 @@ func TestRunAgentsDraftJobFailureLeavesNoFileAndReportsOneLine(t *testing.T) {
 	if !strings.Contains(err.Error(), "draft_agents.py exited 2") || !strings.Contains(err.Error(), "model route failed") {
 		t.Fatalf("error = %q, want the one-line job reason", err)
 	}
-	if _, statErr := os.Stat(filepath.Join(workspace, "AGENTS.md")); !os.IsNotExist(statErr) {
+	if _, statErr := os.Stat(filepath.Join(dataDir, "candidate", "AGENTS.md")); !os.IsNotExist(statErr) {
 		t.Fatalf("AGENTS.md exists after failed job: %v", statErr)
 	}
 }

@@ -62,6 +62,10 @@ type PullRequestOpener interface {
 	// against the default branch exactly as before this parameter existed,
 	// with no extra origin check at all.
 	OpenDraftPullRequest(ctx context.Context, workspaceDir, branch, base, headSHA, title, body string) (url string, err error)
+	// OpenPullRequest is OpenDraftPullRequest with the pull request ready
+	// for review, not a draft: the onboarding pull request, which a human
+	// merges.
+	OpenPullRequest(ctx context.Context, workspaceDir, branch, base, headSHA, title, body string) (url string, err error)
 	// UnpushedBaseCommits lists the commits a pull request for a run whose
 	// change is measured from baseSHA would carry outside that change: those
 	// reachable from baseSHA but not from base on "origin" (the default
@@ -152,6 +156,16 @@ func push(ctx context.Context, gitBinary, dir, refspec string, waits []time.Dura
 // last line -- gh's documented, stable output shape for `pr create`, not a
 // fragile screen-scrape of prose meant for a human.
 func (o GHPullRequestOpener) OpenDraftPullRequest(ctx context.Context, workspaceDir, branch, base, headSHA, title, body string) (string, error) {
+	return o.open(ctx, true, workspaceDir, branch, base, headSHA, title, body)
+}
+
+// OpenPullRequest is PullRequestOpener.OpenPullRequest: OpenDraftPullRequest
+// without `--draft`.
+func (o GHPullRequestOpener) OpenPullRequest(ctx context.Context, workspaceDir, branch, base, headSHA, title, body string) (string, error) {
+	return o.open(ctx, false, workspaceDir, branch, base, headSHA, title, body)
+}
+
+func (o GHPullRequestOpener) open(ctx context.Context, draft bool, workspaceDir, branch, base, headSHA, title, body string) (string, error) {
 	gitBinary := o.GitBinary
 	if gitBinary == "" {
 		gitBinary = "git"
@@ -182,7 +196,10 @@ func (o GHPullRequestOpener) OpenDraftPullRequest(ctx context.Context, workspace
 		return "", err
 	}
 
-	args := []string{"pr", "create", "--repo", repository, "--draft", "--head", branch, "--title", title, "--body", body}
+	args := []string{"pr", "create", "--repo", repository, "--head", branch, "--title", title, "--body", body}
+	if draft {
+		args = append(args, "--draft")
+	}
 	// base's own existence on "origin" is checked here, not assumed: it
 	// can have been deleted since ticketQueueEntry computed it (e.g. the
 	// ticket it names has since merged and GitHub deleted its branch) --

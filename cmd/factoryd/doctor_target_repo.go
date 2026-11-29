@@ -179,7 +179,7 @@ func doctorTargetRepoSubmitChecks(repo string) []doctorCheck {
 	var checks []doctorCheck
 	if err := requestsubmit.RequireAgentsFile(abs); err != nil {
 		checks = append(checks, doctorCheck{Name: run.RootInstructionFile + " for " + repo, Err: err,
-			Fix: "run `factoryd doctor -target-repo <repo> -fix` to draft it in the sandbox, review and commit the uncommitted file, then run this again; submit, quickstart and a run read committed HEAD"})
+			Fix: "run `factoryd doctor -target-repo <repo> -fix` to draft it in the sandbox and, on your approval, open a pull request that adds it; merge it, then run this again. submit and a run read committed HEAD"})
 	} else {
 		checks = append(checks, doctorCheck{Name: run.RootInstructionFile + " for " + repo + ": committed at HEAD"})
 	}

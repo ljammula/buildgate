@@ -106,10 +106,11 @@ building the console.
 factoryd quickstart ~/code/your-repo "Add X to Y"
 ```
 
-The target must be a git checkout under `$HOME`, with a non-empty `AGENTS.md`
-committed at its root. If it is missing, `factoryd doctor -target-repo <repo>
--fix` drafts it in the planning-role sandbox; review and commit the
-uncommitted file before running `quickstart`. `quickstart` starts Temporal, the
+The target must be a git checkout under `$HOME`. If it has no `AGENTS.md` or
+`.factory.yml` at `HEAD`, `quickstart` (or `factoryd doctor -target-repo <repo>
+-fix`) drafts them in the planning-role sandbox, shows you the diff and, once
+you approve it, opens a pull request that adds them; merge it, then run
+`quickstart` again. `quickstart` starts Temporal, the
 OpenShell gateway and meter, a worker and the console, then stops at
 `spec_review` and prints the exact `factoryd approve` command. The Docker VM
 cannot see repositories under `/tmp`.
@@ -149,7 +150,8 @@ missing and creates buildgate's own colima VM, profile `buildgate`, for you.
    missing image). `factoryd doctor
    -target-repo ~/code/your-repo` also checks the repository.
 6. `factoryd quickstart ~/code/your-repo "Add X to Y"`: the repository needs a
-   committed `AGENTS.md` ([above](#install)). It stops at `spec_review` and
+   committed `AGENTS.md` ([above](#install)); a repository without one is
+   onboarded by pull request first. It stops at `spec_review` and
    prints the `factoryd approve` command.
 7. To keep the worker and console running as launchd services:
    `factoryd service install`.
@@ -313,7 +315,7 @@ The ones most likely to surprise you ([all of them](STATUS.md#known-limits)):
 - **The repository must be under `$HOME`.** The sandbox gateway sees nothing else.
 - **Languages without a built-in toolchain can use a custom worker image.** Commit an explicit `verify_command` and `required_binaries` in `.factory.yml`, then configure an operator-approved digest-pinned `sandbox_image`. Each run checks the required executables against its final worker image before build or model work begins; `factoryd doctor -target-repo` checks the configured base image as an earlier diagnostic. Set `test_patterns` when the language's test files do not match the built-in added-tests patterns, or the always-on `tests_red_on_base` gate may quarantine a successful verify. Buildgate does not install an unknown language's toolchain automatically. Install its dependencies in that image unless the existing setup and package-registry path supports them; registry access currently covers Go modules, npm, PyPI, Maven Central and RubyGems.
 - **C#/.NET has image-level verification, not an accepted end-to-end request yet.** The configured restore/build/test command passed, but the target repository's release policy denied its final request because it changed protected `.factory.yml`. BuildGate kept that policy in force.
-- **Language profiles are advisory.** The compiled catalog describes root markers, binaries and version sources, toolchain/image support, dependency manifests, verify/full-suite candidates, test-file patterns, and baseline failure formats for Go, Python, Node.js, Rust, Ruby, PHP/Composer, Java/Maven, Java/Gradle, .NET, and Dart. `factoryd doctor -target-repo` reports ambiguity and reviewable `.factory.yml` candidates, and when every other row passes it runs the verify and full-suite commands in the sandbox with no model call (`factoryd -baseline-check`); profile-only binary hints are warnings, while committed `required_binaries` are checked against the configured base image. Doctor detects root markers in the working tree and does not claim uncommitted markers describe the next run; `doctor -target-repo <repo> -fix` is the exception that may write an uncommitted root `AGENTS.md` draft after its sandboxed model job succeeds. Profiles do not select images or change acceptance, and baseline named-failure parsing remains limited to Go and pytest. See [the language profile contract](doc/designs/language-profiles.md).
+- **Language profiles are advisory.** The compiled catalog describes root markers, binaries and version sources, toolchain/image support, dependency manifests, verify/full-suite candidates, test-file patterns, and baseline failure formats for Go, Python, Node.js, Rust, Ruby, PHP/Composer, Java/Maven, Java/Gradle, .NET, and Dart. `factoryd doctor -target-repo` reports ambiguity and reviewable `.factory.yml` candidates, and when every other row passes it runs the verify and full-suite commands in the sandbox with no model call (`factoryd -baseline-check`); profile-only binary hints are warnings, while committed `required_binaries` are checked against the configured base image. Doctor detects root markers in the working tree and does not claim uncommitted markers describe the next run; `doctor -target-repo <repo> -fix` drafts a missing `AGENTS.md` and `.factory.yml` after its sandboxed model job succeeds and, on the operator's approval of the exact diff, opens a pull request that adds them (never writing into the checkout). Profiles do not select images or change acceptance, and baseline named-failure parsing remains limited to Go and pytest. See [the language profile contract](doc/designs/language-profiles.md).
 - **Your own worker image needs a `make` built without `posix_spawn`**; build it on the image `make install` produces (`make project-sandbox-image`). `su` and `sudo` fail in the sandbox too.
 - **A gate script is protected only under `.factory/`.** That directory is mounted read-only into every build, verify and gate sandbox as the commit `.factory.yml` was read from holds it; a script there that calls files outside it runs the build's copy of them, as `verify_command: make test` does.
 - **A restack of stacked pull requests is not live-proven yet**, and has limits: only SHA-1 repositories; the host's git must be 2.41 or later; a ticket whose runs predate `stack_base_sha` is never restacked; each restack reruns every review, at the model cost of those reviews; the replay run's worktree checkout is an ordinary build checkout. See [STATUS.md](STATUS.md#known-limits).

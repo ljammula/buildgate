@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -460,32 +459,6 @@ func TestDoctorFixRepositoryPrefersTargetRepo(t *testing.T) {
 	}
 	if got := doctorFixRepository("/w", ""); got != "/w" {
 		t.Errorf("workspace only = %q", got)
-	}
-}
-
-// The -fix write lands in the target repository, not the workspace, and is
-// the same file quickstart writes: verify command plus the sandbox block
-// the language profile drafts.
-func TestDoctorFixWritesFactoryYMLIntoTargetRepo(t *testing.T) {
-	workspace := t.TempDir()
-	target := commitFiles(t, map[string]string{"package.json": "{\"scripts\":{\"test\":\"jest\"}}\n", "package-lock.json": "{}\n"})
-	var out bytes.Buffer
-	doctorApplyFixes(nil, doctorFixRepository(workspace, target), t.TempDir(), false, true, strings.NewReader(""), &out, "")
-	body, err := os.ReadFile(filepath.Join(target, ".factory.yml"))
-	if err != nil {
-		t.Fatalf("target has no .factory.yml: %v\n%s", err, out.String())
-	}
-	if !strings.Contains(string(body), "sandbox:") || !strings.Contains(string(body), "npm ci") {
-		t.Errorf(".factory.yml = %q, want the drafted sandbox block", body)
-	}
-	if want := factoryYMLWithSandbox(target, mustDetectVerify(target)); string(body) != want {
-		t.Errorf(".factory.yml = %q, want quickstart's %q", body, want)
-	}
-	if _, err := os.Lstat(filepath.Join(workspace, ".factory.yml")); !os.IsNotExist(err) {
-		t.Errorf("workspace got a .factory.yml: %v", err)
-	}
-	if c := doctorCheckFactoryYML(target); c.Err != nil {
-		t.Errorf("re-check on the target = %v", c.Err)
 	}
 }
 

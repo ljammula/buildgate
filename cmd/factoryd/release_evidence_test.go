@@ -42,6 +42,8 @@ type fakePullRequestOpener struct {
 	unpushedErr     error
 	unpushedBaseSHA string
 	unpushedBase    string
+	// readyCalls counts OpenPullRequest calls (a ready, not draft, pull request).
+	readyCalls int
 }
 
 func (f *fakePullRequestOpener) UnpushedBaseCommits(_ context.Context, _, base, baseSHA string) ([]string, error) {
@@ -58,6 +60,13 @@ func (f *fakePullRequestOpener) OpenDraftPullRequest(_ context.Context, workspac
 	f.calledTitle = title
 	f.calledBody = body
 	return f.url, f.err
+}
+
+// OpenPullRequest records the call as OpenDraftPullRequest does and counts it
+// in readyCalls, so a test tells a ready pull request from a draft.
+func (f *fakePullRequestOpener) OpenPullRequest(ctx context.Context, workspaceDir, branch, base, headSHA, title, body string) (string, error) {
+	f.readyCalls++
+	return f.OpenDraftPullRequest(ctx, workspaceDir, branch, base, headSHA, title, body)
 }
 
 func (f *fakePullRequestOpener) VerifyExistingPullRequest(_ context.Context, _, url string) (string, string, bool, error) {

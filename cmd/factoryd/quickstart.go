@@ -27,6 +27,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -44,6 +45,7 @@ import (
 	"buildgate/internal/projectconfig"
 	"buildgate/internal/request"
 	"buildgate/internal/requestsubmit"
+	"buildgate/internal/run"
 	"buildgate/internal/sandbox"
 	"buildgate/internal/sessionconfig"
 )
@@ -513,9 +515,17 @@ func runQuickstart(dp *deps, opts *quickstartOptions, repoPathArg string, stdin 
 	fmt.Fprintf(w, "Repository: %s\n", repoRoot)
 
 	// Before any setup: no request starts on a repository without a
-	// committed AGENTS.md, so nothing below is worth doing for one.
-	if err := requestsubmit.RequireAgentsFile(repoRoot); err != nil {
+	// committed AGENTS.md, so nothing below is worth doing for one. A
+	// repository with no AGENTS.md, or no .factory.yml, at HEAD is onboarded
+	// below instead (quickstartOnboard): a pull request adds them.
+	missing, err := onboardingMissingFiles(dp, repoRoot)
+	if err != nil {
 		return err
+	}
+	if !slices.Contains(missing, run.RootInstructionFile) {
+		if err := requestsubmit.RequireAgentsFile(repoRoot); err != nil {
+			return err
+		}
 	}
 
 	// Checked before the (slower) image-pull/config steps below, not only
@@ -592,6 +602,11 @@ func runQuickstart(dp *deps, opts *quickstartOptions, repoPathArg string, stdin 
 	// means an interactive prompt is the right next step -- -issue/
 	// -request-file each already carry their own request text, so neither
 	// needs (or gets) this prompt.
+	// A repository that lacks AGENTS.md or .factory.yml at HEAD gets them in a
+	// pull request, and quickstart stops there: the operator merges it first.
+	if len(missing) > 0 {
+		return quickstartOnboard(dp, opts, p, stdin, w, settings, configPath, dataDir, temporalAddress, repoRoot, verifyCommand)
+	}
 	// Before the goal is asked: a red check would discard what was typed.
 	if err := quickstartBaselineCheck(dp, w, configPath, dataDir, repoRoot, temporalAddress, verifyCommand); err != nil {
 		return err
@@ -2863,12 +2878,11 @@ func quickstartCopilotContextWindowFor(models []meter.CopilotModel, modelID stri
 	return 0
 }
 
-// ---- step 3: repo readiness (verify command, onboarding scaffold) ----
+// ---- step 3: repo readiness (verify command) ----
 
 // quickstartEnsureRepoReady resolves the verify command the submission will
-// use, and writes a .factory.yml holding it into a repository that has
-// commits and no .factory.yml yet, so a later quickstart or worker run
-// against it needs no -verify-command.
+// use (and the onboarding pull request's .factory.yml carries). It writes
+// nothing into the repository.
 func quickstartEnsureRepoReady(opts *quickstartOptions, p *quickstartPrompter, w io.Writer, repoRoot string) (verifyCommand string, verifyExplicit bool, err error) {
 	verifyCommand = opts.VerifyCommand
 	verifyExplicit = opts.VerifyCommandExplicit
@@ -2908,36 +2922,7 @@ func quickstartEnsureRepoReady(opts *quickstartOptions, p *quickstartPrompter, w
 		verifyExplicit = true
 	}
 
-	if !quickstartRepoHasCommits(repoRoot) {
-		return verifyCommand, verifyExplicit, nil
-	}
-	factoryYMLPath := filepath.Join(repoRoot, projectconfig.FileName)
-	if _, statErr := os.Lstat(factoryYMLPath); os.IsNotExist(statErr) {
-		if err := writeDraftedFactoryYML(repoRoot, verifyCommand); err != nil {
-			return "", false, err
-		}
-		fmt.Fprintln(w, factoryYMLQuickstartNote())
-		if note := sandboxDraftNote(repoRoot); note != "" {
-			fmt.Fprintln(w, note)
-		}
-		// The reminder just printed already told the operator this file
-		// isn't committed yet -- suppress projectconfig's own identical
-		// warning the very next Load (submitRequest, moments later) would
-		// otherwise print twice.
-		projectconfig.NoteReminderShown(factoryYMLPath)
-	} else if statErr != nil {
-		return "", false, fmt.Errorf("check %s: %w", factoryYMLPath, statErr)
-	}
 	return verifyCommand, verifyExplicit, nil
-}
-
-// quickstartRepoHasCommits reports whether repoRoot's git repository has at
-// least one commit: a .factory.yml is read from the committed HEAD, so one
-// written into a repository with no history yet would never be read. A
-// git-command failure (not a git repo, git not installed) is treated as
-// "no commits".
-func quickstartRepoHasCommits(repoRoot string) bool {
-	return exec.Command("git", "-C", repoRoot, "rev-parse", "--verify", "-q", "HEAD").Run() == nil
 }
 
 // ---- step 4: daemon ----------------------------------------------------

@@ -37,38 +37,36 @@ func TestDoctorCheckFactoryYMLReportsMissingAndPresent(t *testing.T) {
 	}
 }
 
-// TestDoctorApplyFixesWritesFactoryYMLWithYes proves -fix -yes writes a
-// minimal .factory.yml without prompting.
+// TestDoctorApplyFixesWritesFactoryYMLWithYes: doctor -fix -yes no longer
+// writes a .factory.yml into the repository (the onboarding pull request adds
+// it); the one writer creates it, exclusively, in the candidate directory it is
+// given, detecting from the repository.
 func TestDoctorApplyFixesWritesFactoryYMLWithYes(t *testing.T) {
-	// doctorApplyFixes always also evaluates the session config's own
-	// release_* keys regardless of which fix a given test is really
-	// about -- isolate HOME/XDG_CONFIG_HOME so that read (sessionconfig.
-	// LoadDefault) never touches this machine's own real
-	// ~/.config/factoryd/config.yml, matching every other doctorApplyFixes
-	// test in this file.
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "xdg"))
 
 	dir := t.TempDir()
-	// go.mod makes detectVerifyCommand resolve "go test ./..." so the
-	// written file's verify_command line can be asserted on.
+	// go.mod makes detectVerifyCommand resolve "go test ./...".
 	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/x\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-
 	var out bytes.Buffer
 	doctorApplyFixes(nil, dir, t.TempDir(), false, true, strings.NewReader(""), &out, "")
+	if _, err := os.Lstat(filepath.Join(dir, projectconfig.FileName)); !os.IsNotExist(err) {
+		t.Fatalf("doctor -fix -yes wrote %s into the repository: %v", projectconfig.FileName, err)
+	}
 
-	path := filepath.Join(dir, projectconfig.FileName)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("%s was not written: %v", path, err)
+	candidate := t.TempDir()
+	verify, _ := detectVerifyCommand(dir)
+	if err := writeDraftedFactoryYML(dir, candidate, verify); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), `verify_command: "go test ./..."`) {
-		t.Errorf("%s = %q, want it to name the detected verify_command", path, data)
+	data, err := os.ReadFile(filepath.Join(candidate, projectconfig.FileName))
+	if err != nil || !strings.Contains(string(data), `verify_command: "go test ./..."`) {
+		t.Fatalf("candidate = %q, %v; want the detected verify_command", data, err)
 	}
-	if !strings.Contains(out.String(), "wrote "+path) {
-		t.Errorf("output = %q, want a line confirming the write", out.String())
+	if err := writeDraftedFactoryYML(dir, candidate, verify); err == nil {
+		t.Error("the writer replaced an existing candidate")
 	}
 }
 
@@ -102,19 +100,24 @@ func TestDoctorApplyFixesDoesNotOverwriteExistingFactoryYML(t *testing.T) {
 // applies anything, only reports what it would do -- the "never silently"
 // requirement.
 func TestDoctorApplyFixesNonInteractiveWithoutYesNeverApplies(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "xdg"))
-
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/x\n"), 0o644); err != nil {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "xdg"))
+	cfgDir := filepath.Join(home, "xdg", "factoryd")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfgPath := filepath.Join(cfgDir, "config.yml")
+	original := "sandbox_image: img@sha256:" + strings.Repeat("a", 64) + "\n"
+	if err := os.WriteFile(cfgPath, []byte(original), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	var out bytes.Buffer
-	doctorApplyFixes(nil, dir, t.TempDir(), false, false, strings.NewReader(""), &out, "")
+	doctorApplyFixes(nil, "", t.TempDir(), false, false, strings.NewReader(""), &out, "")
 
-	if _, err := os.Stat(filepath.Join(dir, projectconfig.FileName)); err == nil {
-		t.Fatal(".factory.yml was written despite no -yes and no TTY -- must never apply silently")
+	if data, _ := os.ReadFile(cfgPath); string(data) != original {
+		t.Fatalf("the config was changed despite no -yes and no TTY -- must never apply silently:\n%s", data)
 	}
 	if !strings.Contains(out.String(), "would apply") {
 		t.Errorf("output = %q, want a line explaining what would be applied", out.String())

@@ -242,7 +242,7 @@ per-request flag is needed for them:
 
 | What | Where | How |
 |---|---|---|
-| The repo's checks: `verify_command`, `required_binaries`, `gates:`, and a `sandbox:` block when the build needs `npm ci` or similar | `.factory.yml` at the repo root, committed | `quickstart` writes one into a repo that has none; `factoryd doctor -target-repo <repo> -fix` offers the same one ([`.factory.yml`](#factoryyml--commit-per-repo-defaults-once), [reference](USAGE_REFERENCE.md#factoryyml-reference)) |
+| The repo's checks: `verify_command`, `required_binaries`, `gates:`, and a `sandbox:` block when the build needs `npm ci` or similar | `.factory.yml` at the repo root, committed | `quickstart` and `factoryd doctor -target-repo <repo> -fix` draft one for a repo that has none and open a pull request that adds it, for you to merge ([`.factory.yml`](#factoryyml--commit-per-repo-defaults-once), [reference](USAGE_REFERENCE.md#factoryyml-reference)) |
 | The model route, model and coding agent, for the whole machine | Session config (`routes:`/`models:`/`roles:`, `data_dir`) | `factoryd setup`, or the prompts of `quickstart` ([Model routes](USAGE_REFERENCE.md#model-routes)) |
 | Which session config (profile) a command reads | `-config <profile>` on one command, or the active profile | `factoryd use <profile>` lists the profiles and makes one active |
 
@@ -256,16 +256,19 @@ factoryd quickstart ~/code/your-repo "Add X to Y"
 factoryd quickstart -issue https://github.com/you/repo/issues/42 ~/code/your-repo
 ```
 
-`<repo-path>` must already be a git checkout (`.` if omitted) with an
+`<repo-path>` must already be a git checkout (`.` if omitted). A repo needs an
 `AGENTS.md` committed at its root: the file every coding agent reads for the
-repo's setup, test, build and lint commands. `quickstart`, `submit` and a
-single-ticket run refuse a repo where it is missing or empty at `HEAD` (an
-uncommitted file does not count), before their setup or model call; no flag or
-config key skips this. `doctor -target-repo` reports the same failure, and
-`doctor -target-repo <repo> -fix` drafts the file in the planning-role sandbox
-from the prompt below and leaves it uncommitted for you to review and commit;
-the doctor row stays failed until the commit exists. To write it with your own
-coding agent instead, give it the prompt the refusal prints:
+repo's setup, test, build and lint commands. `submit` and a single-ticket run
+refuse a repo where it is missing or empty at `HEAD` (an uncommitted file does
+not count), before their setup or model call; no flag or config key skips this.
+`quickstart` (and `doctor -target-repo <repo> -fix`) instead onboard a repo that
+lacks `AGENTS.md` or `.factory.yml` at `HEAD`: they draft the missing files in
+the planning-role sandbox from the prompt below, show you the diff, and on your
+approval open a pull request that adds them, without touching your working tree
+([Onboarding a repository](USAGE_REFERENCE.md#onboarding-a-repository)). Merge
+it, then run `quickstart` again; `doctor -target-repo` reports its `AGENTS.md`
+row as failed until the merge. To write the file with your own coding agent
+instead, commit it and give the agent the prompt a `submit` refusal prints:
 
 ```text
 Write AGENTS.md at the root of this repository for coding agents. First read README.md, the contributing guide if there is one, and the build files (Makefile, package manifest, CI workflows). Then give its setup, test, build and lint commands (run each one and keep only what works), its layout, and the rules a change must follow, taking each from those files or from what you ran and guessing none. Run the repository's own formatter or linter over the file. Keep it short and exact.
@@ -386,12 +389,12 @@ new shape, `factoryd cancel <id>` and submit it again.
 
 | Step | What happens | Manual equivalent |
 |---|---|---|
-| Check the repo's `AGENTS.md` | Refuses, before anything else, a repo with no `AGENTS.md` committed at its root | Run `factoryd doctor -target-repo <repo> -fix`, review the uncommitted sandbox draft, commit it, then rerun quickstart |
+| Check the repo's `AGENTS.md` | Before anything else, refuses a repo whose `AGENTS.md` at `HEAD` is empty or not a regular file. A repo with no `AGENTS.md` (or no `.factory.yml`) at `HEAD` is onboarded below instead | Commit one, or `factoryd doctor -target-repo <repo> -fix` |
 | Check setup | Docker, images, model route, mounts | `factoryd doctor` |
-| Write `.factory.yml` | In a repo that has commits and no `.factory.yml`, writes one without asking: the verify command, a commented `gates:` example and a drafted `sandbox:` block. Commit it so later requests read it | `factoryd doctor -fix -workspace <repo>` (verify command and `gates:` example only) |
 | Pick a model route | Detects an existing Codex/Copilot/Anthropic login and offers it first (`-route` to pick explicitly: `openai`/`anthropic`/`copilot`/`chatgpt-codex`); lists models, picks a usable one, warns on a weak model | `factoryd init-config`, edit, `factoryd doctor -list-models` |
 | Start the worker | Detached, tracked for this session, survives you closing this terminal | `factoryd worker` |
 | Start the console | Reuses one already running, else spawns one; opens the tokenized link (`-no-serve` to skip, `-no-open` to skip only the browser open) | `factoryd serve` |
+| Onboard the repo | After the steps above, when `AGENTS.md` or `.factory.yml` is missing at `HEAD`: needs a clean checkout on a branch and a signed-in `gh`; drafts only the missing files (the verify command, a commented `gates:` example and a drafted `sandbox:` block for `.factory.yml`), prints them as a diff with their SHA-256, asks `Commit these files on buildgate/onboarding and open a pull request? [y/N]`, commits exactly those bytes on `buildgate/onboarding`, runs the baseline check on that commit and, if it passes, opens the pull request. It then stops: merge it and run `quickstart` again. Without a terminal it stops at the diff and prints the `doctor -fix -approve-onboarding <sha256>` command | `factoryd doctor -target-repo <repo> -fix` |
 | Check the verify commands | Before a request, and before asking for the goal, unless a passed check is on record for the same `.factory.yml` and `AGENTS.md`: runs the verify command, and the full-suite command when it differs, in the sandbox with no model call; stops with the halt sentence when either fails | `factoryd -baseline-check -workspace <repo>` |
 | Submit the request | Prints the request id, the `approve` command and a console link | `factoryd submit -verify-command "..." <repo> "<task>"` |
 
@@ -570,8 +573,9 @@ share ... into its containers"), never a hang. `factoryd doctor` warns
 while the VM still sees all of `$HOME`. If `<cwd>/data` already holds
 records, `quickstart` prints a notice but never silently adopts that
 path. Run `quickstart` again after any mid-sequence failure — an existing
-config is reused, a `.factory.yml` already written is kept, an
-already-running worker is left alone.
+config is reused, an already-running worker is left alone, and an
+onboarding branch left by a failed baseline is deleted by hand first
+(the refusal says how).
 
 **Survive a reboot.** `factoryd service install` installs the worker and
 the console as services: two launchd agents on macOS (`dev.factoryd.worker`,
@@ -611,8 +615,11 @@ nothing to pull, see `make install` above) and prints the ref to use.
 `-fix` also starts the OpenShell gateway and the meter when either does
 not answer ([The sandbox runtime](#the-sandbox-runtime-openshell-gateway-and-meter)).
 `-fix` also offers (with confirmation, or `-fix -yes` non-interactively)
-to write a starting `.factory.yml`, backfill missing release-policy
-defaults, and repoint a `data_dir` that fails the mount-visibility probe.
+to backfill missing release-policy defaults and repoint a `data_dir` that
+fails the mount-visibility probe. With `-target-repo` (or `-workspace`) it
+onboards a repository missing `AGENTS.md` or `.factory.yml` at `HEAD`, as
+`quickstart` does; `-yes` does not approve that, only `-approve-onboarding
+<sha256>` or a `y` at its prompt.
 
 ## Drive Buildgate from a coding agent
 
@@ -644,7 +651,7 @@ you: "use buildgate to implement x_spec.md in ~/code/repo"
 
 | Repo | What the agent does |
 |---|---|
-| No `.factory.yml` committed | Passes the verify command it found as `-verify-command`, says so, and gives you a `.factory.yml` (`verify_command`) to commit so later requests need no flag |
+| No `.factory.yml` committed | Passes the verify command it found as `-verify-command`, says so, and offers `factoryd doctor -target-repo <repo> -fix`, which opens the pull request that adds `.factory.yml` (and a missing `AGENTS.md`) for you to merge |
 | `doctor -target-repo` fails a row | Stops and relays the failures |
 | `.factory.yml` committed | Uses its `verify_command` |
 
@@ -1675,7 +1682,10 @@ What changes for a build:
 | Run or request halted: `halted (operator finding): .factory/ cannot be mounted read-only: ...` | Every sandbox that runs a repository command mounts `.factory/` read-only as the commit `.factory.yml` was read from holds it. The directory at that commit, or the worktree's entry of that name, has a shape the mount cannot carry: the worktree lacks the directory, it is a file or a symlink, another spelling (`.Factory`) exists, or the committed directory holds a symlink or a submodule | Fix what the sentence names (USAGE_REFERENCE, "The `.factory/` directory"), commit, then `factoryd retry <id>` |
 | A gate or the verify command fails with `Read-only file system` under `.factory/` | A repository command writes into `.factory/` (a cache, a report, `chmod +x`) | Write to a gitignored directory or `/tmp`; commit the executable bit instead of setting it at run time |
 | Quarantine names a gate but not why it failed | Nothing wrong — the triage sentence quotes the first compile/test failure line from that gate's log | Read the run's full log for the rest |
-| `quickstart`, `submit` or a single-ticket run refuses: `<repo> has no AGENTS.md committed at its root`, `AGENTS.md at HEAD of <repo> is empty` or `... is not a regular file`, or `<repo> is not a git checkout with a commit at HEAD`; `doctor -target-repo` fails its `AGENTS.md for <repo>` row; the console's New request form and the MCP `submit_request` tool answer with the same line | The repo's root `AGENTS.md` is missing, empty, only in the working tree, or a symlink. It is read from git at `HEAD`, by that exact name, as a regular file. `quickstart` does not write it | Run `factoryd doctor -target-repo <repo> -fix` to draft it in the planning-role sandbox (or give your coding agent the prompt the message prints; Quick start has it), review the uncommitted `AGENTS.md`, commit it, then run the command again |
+| `submit` or a single-ticket run refuses: `<repo> has no AGENTS.md committed at its root`, `AGENTS.md at HEAD of <repo> is empty` or `... is not a regular file`, or `<repo> is not a git checkout with a commit at HEAD`; `doctor -target-repo` fails its `AGENTS.md for <repo>` row; the console's New request form and the MCP `submit_request` tool answer with the same line | The repo's root `AGENTS.md` is missing, empty, only in the working tree, or a symlink. It is read from git at `HEAD`, by that exact name, as a regular file | Run `factoryd doctor -target-repo <repo> -fix` (or `quickstart`): it drafts the missing `AGENTS.md` and `.factory.yml` in the planning-role sandbox and, on your approval, opens a pull request; merge it and run the command again. Or give your coding agent the prompt the message prints (Quick start has it) and commit the file |
+| `onboarding refused: ...` from `quickstart` or `doctor -fix` | Before any model call: the checkout has uncommitted changes to tracked files, `HEAD` is detached, `gh` is not signed in, or a branch `buildgate/onboarding` exists locally or on `origin` | Do what the line says (commit or stash, check out a branch, `gh auth login`, or delete the branch with the command it prints), then run it again |
+| Onboarding ends with `baseline check failed` and no pull request | The verify or full-suite command fails in the sandbox on the onboarding commit. Nothing was pushed; the branch `buildgate/onboarding` stays in your checkout and the check's logs are under `<data dir>/baseline-checks/` | Fix `verify_command` or `full_suite_command` (edit the candidate by deleting `<data dir>/onboarding/<repo key>/`, or commit your own `.factory.yml`), delete the branch with `git branch -D buildgate/onboarding`, and run it again |
+| Onboarding stops with `the committed files differ from what you approved` or `the candidate files changed after you approved them` | A candidate file changed between your approval and the commit. Nothing was committed; the branch, if made, is removed | Run it again and read the new diff |
 | A run halts at its project-bootstrap preflight | The ticket lacks `## Goal`, `## Required changes`, `## Verification` or `## Commit`, or has them out of order (the record under `<data-dir>/project-checks/` names which) | Fix the ticket and run it again; `-skip-project-check` skips the preflight |
 | `factoryd doctor` warns the release policy denies every PR unconditionally | `release_max_files_changed`/`release_max_changed_lines` is `0` or `release_rollback_plan` is empty | Add all three to `config.yml` (`init-config`'s scaffold has usable defaults; `quickstart` writes them into a fresh config automatically) |
 | Status shows "accepted, awaiting pull request" | Every ticket's build was accepted but no PR exists (`-open-pull-request=false`, a release-policy denial, or the PR failed to open: a failed push is tried three times, 15 s and 45 s apart, before the request halts) | Merge the branch by hand, or `factoryd retry <id>` — re-opens just the PR if the release decision now allows it, otherwise rebuilds. When the reason names commits "not on origin", the repository had local commits under the run's base that no gate checked: push or drop them first. `factoryd doctor -target-repo` warns about them before a run |

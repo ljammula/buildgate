@@ -140,6 +140,7 @@ func doctorMain(dp *deps, args []string) error {
 	yes := doctorRegisterYesFlag(flags)
 	listModels := doctorRegisterListModelsFlag(flags)
 	targetRepo := doctorRegisterTargetRepoFlag(flags)
+	approveOnboarding := doctorRegisterApproveOnboardingFlag(flags)
 	removeSandbox := doctorRegisterRemoveSandboxFlag(flags)
 	verbose := doctorRegisterVerboseFlag(flags)
 	finishFlags(flags)
@@ -338,7 +339,7 @@ func doctorMain(dp *deps, args []string) error {
 		// caller, so without this `in` here still names the unbuilt
 		// canonical ref.
 		in = doctorApplyBuiltImageRefs(in, checks)
-		checks = doctorDraftTargetRepoAgentsFileIfNeeded(dp, in, checks, os.Stdout)
+		checks = doctorOnboardTargetRepo(dp, in, doctorFixRepository(*workspace, *targetRepo), *approveOnboarding, checks, os.Stdin, os.Stdout)
 		doctorApplyFixes(checks, doctorFixRepository(*workspace, *targetRepo), *dataDir, dataDirExplicit, *yes, os.Stdin, os.Stdout, *configPath)
 		// -target-repo's compose images under a registry the operator has
 		// not allowed: named, and added to the config only on a yes.

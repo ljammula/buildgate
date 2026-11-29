@@ -1,0 +1,656 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+	"unicode"
+	"unicode/utf8"
+
+	"buildgate/internal/daemonheartbeat"
+	"buildgate/internal/memory"
+	"buildgate/internal/projectconfig"
+	"buildgate/internal/release"
+	"buildgate/internal/requestdriver"
+	"buildgate/internal/run"
+	"buildgate/internal/sanitize"
+	"buildgate/internal/sessionconfig"
+	wsisolation "buildgate/internal/workspace"
+)
+
+const (
+	// onboardingBranch is the branch the onboarding commit is made on.
+	onboardingBranch = "buildgate/onboarding"
+	// onboardingPRTitle is the onboarding pull request's title and the commit's message.
+	onboardingPRTitle = "Add buildgate onboarding files"
+	// onboardingDirName is the directory of a data dir that holds one
+	// subdirectory per repository key: its candidate files and its worktree.
+	onboardingDirName = "onboarding"
+	// onboardingFallbackName and onboardingFallbackEmail are the commit author when the repository's
+	// git configuration names none.
+	onboardingFallbackName  = "buildgate"
+	onboardingFallbackEmail = "buildgate@localhost"
+)
+
+// doctorRegisterApproveOnboardingFlag registers -approve-onboarding directly on
+// flags, as doctorRegisterYesFlag does.
+func doctorRegisterApproveOnboardingFlag(flags *flag.FlagSet) *string {
+	return flags.String("approve-onboarding", "", "With -fix, approve the onboarding files whose SHA-256 a first -fix run printed: commit them on buildgate/onboarding and open a pull request. -yes does not approve them.")
+}
+
+// onboardingFile is one file of the candidate set.
+type onboardingFile struct {
+	Path    string
+	Content []byte
+}
+
+// onboardingHash is the SHA-256 the operator approves: over the files in path
+// order, each as its path, a NUL, its length in decimal, a NUL and its bytes.
+func onboardingHash(files []onboardingFile) string {
+	sorted := append([]onboardingFile(nil), files...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Path < sorted[j].Path })
+	h := sha256.New()
+	for _, f := range sorted {
+		fmt.Fprintf(h, "%s\x00%d\x00", f.Path, len(f.Content))
+		h.Write(f.Content)
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// onboardingDiff is each file as a unified diff against /dev/null. A byte that
+// would act on the operator's terminal is shown as an escape, so what is read
+// is what the hash covers.
+func onboardingDiff(files []onboardingFile) string {
+	sorted := append([]onboardingFile(nil), files...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Path < sorted[j].Path })
+	var b strings.Builder
+	for _, f := range sorted {
+		lines := strings.SplitAfter(string(f.Content), "\n")
+		if len(lines) > 0 && lines[len(lines)-1] == "" {
+			lines = lines[:len(lines)-1]
+		}
+		fmt.Fprintf(&b, "diff --git a/%s b/%s\nnew file mode 100644\n--- /dev/null\n+++ b/%s\n@@ -0,0 +1,%d @@\n", f.Path, f.Path, f.Path, len(lines))
+		for _, line := range lines {
+			b.WriteString("+" + displaySafe(strings.TrimSuffix(line, "\n")) + "\n")
+			if !strings.HasSuffix(line, "\n") {
+				b.WriteString("\\ No newline at end of file\n")
+			}
+		}
+	}
+	return b.String()
+}
+
+// displaySafe shows s with every control character other than a tab, and
+// every byte that is not UTF-8, as a Go-style escape.
+func displaySafe(s string) string {
+	var b strings.Builder
+	for len(s) > 0 {
+		r, n := utf8.DecodeRuneInString(s)
+		switch {
+		case r == utf8.RuneError && n == 1:
+			fmt.Fprintf(&b, "\\x%02x", s[0])
+		case r != '\t' && (unicode.IsControl(r) || r == ' ' || r == ' '):
+			fmt.Fprintf(&b, "\\u%04x", r)
+		default:
+			b.WriteString(s[:n])
+		}
+		s = s[n:]
+	}
+	return b.String()
+}
+
+// onboardingConfig is what an onboarding takes from the command that runs it.
+type onboardingConfig struct {
+	// Repo is the repository checkout; its git top level is onboarded.
+	Repo    string
+	DataDir string
+	// VerifyCommand is the verify_command of the drafted .factory.yml ("" omits it).
+	VerifyCommand string
+	// ApproveHash is -approve-onboarding: the candidate hash the operator approves.
+	ApproveHash string
+	// Interactive is whether the operator can be asked.
+	Interactive bool
+	// Agents is the AGENTS.md draft job's configuration but for the paths.
+	Agents agentsDraftJobInput
+	// ConfigPath and TemporalAddress are the baseline check's.
+	ConfigPath      string
+	TemporalAddress string
+	// CommandName is the command the operator reruns with -approve-onboarding,
+	// as printed ("factoryd doctor -target-repo <repo> -fix").
+	CommandName string
+}
+
+// onboardingOutcome is how an onboarding ended without an error.
+type onboardingOutcome struct {
+	// Needed is whether a file was missing at HEAD; false means nothing was done.
+	Needed bool
+	// Approved is whether the operator approved the candidate; false leaves it
+	// in place and commits nothing.
+	Approved bool
+	// PRURL is the pull request that was opened.
+	PRURL string
+}
+
+// onboarding is one run of the flow that ends in a pull request adding the
+// repository's AGENTS.md and .factory.yml.
+type onboarding struct {
+	dp  *deps
+	cfg onboardingConfig
+	p   *quickstartPrompter
+	w   io.Writer
+	// afterApproval, set by a test, runs once the operator approved and
+	// before the commit, with the candidate directory.
+	afterApproval func(candidateDir string)
+
+	repo    string
+	key     string
+	dir     string
+	base    string
+	headSHA string
+}
+
+func newOnboarding(dp *deps, cfg onboardingConfig, p *quickstartPrompter, w io.Writer) *onboarding {
+	return &onboarding{dp: dp, cfg: cfg, p: p, w: w}
+}
+
+func (o *onboarding) candidateDir() string { return filepath.Join(o.dir, "candidate") }
+func (o *onboarding) worktreeDir() string  { return filepath.Join(o.dir, "worktree") }
+
+// onboardingMissing is each of the two files that HEAD of repo does not hold.
+func (o *onboarding) missing(ctx context.Context) ([]string, error) {
+	head, err := o.dp.host.headCommit(ctx, o.repo)
+	if err != nil {
+		return nil, nil // no commit: nothing to add to, and the caller says so
+	}
+	var out []string
+	for _, path := range []string{projectconfig.FileName, run.RootInstructionFile} {
+		_, found, err := o.dp.host.blobAtCommit(ctx, o.repo, head, path)
+		if errors.Is(err, errNotRegularBlob) || errors.Is(err, errBlobTooLarge) {
+			continue // there is a file; it is not this flow's to replace
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read %s at HEAD of %s: %w", path, o.repo, err)
+		}
+		if !found {
+			out = append(out, path)
+		}
+	}
+	return out, nil
+}
+
+// git runs one hardened git command in dir (no hook, no file-system monitor,
+// no user or system configuration) and returns its trimmed output.
+func (o *onboarding) git(ctx context.Context, dir string, args ...string) (string, error) {
+	out, err := wsisolation.HostGit(ctx, dir, args...)
+	text := strings.TrimSpace(string(out))
+	if err != nil {
+		return text, fmt.Errorf("git %s: %w: %s", args[0], err, sanitize.Line(text))
+	}
+	return text, nil
+}
+
+// requireReady refuses an onboarding that cannot end in a pull request, with
+// one line, before anything is drafted: tracked changes in the checkout, a
+// detached HEAD, a gh that is not signed in, or a buildgate/onboarding branch
+// that already exists here or on origin.
+func (o *onboarding) requireReady(ctx context.Context) error {
+	if _, err := o.git(ctx, o.repo, "rev-parse", "--verify", "-q", "HEAD^{commit}"); err != nil {
+		return fmt.Errorf("onboarding refused: %s has no commit at HEAD", o.repo)
+	}
+	if status, err := o.git(ctx, o.repo, "status", "--porcelain", "--untracked-files=no"); err != nil {
+		return err
+	} else if status != "" {
+		return fmt.Errorf("onboarding refused: %s has uncommitted changes to tracked files; commit or stash them first, so the onboarding branch starts from exactly what is checked out", o.repo)
+	}
+	branch, err := o.git(ctx, o.repo, "symbolic-ref", "-q", "--short", "HEAD")
+	if err != nil || branch == "" {
+		return fmt.Errorf("onboarding refused: HEAD of %s is detached; check out the branch the onboarding pull request should target", o.repo)
+	}
+	o.base = branch
+	if o.dp.forge.githubLogin(ctx) != daemonheartbeat.GitHubLoginUsable {
+		return errors.New("onboarding refused: gh is not signed in; run `gh auth login`, then run this again")
+	}
+	return o.requireNoBranch(ctx)
+}
+
+// requireNoBranch refuses when buildgate/onboarding exists locally or on origin.
+func (o *onboarding) requireNoBranch(ctx context.Context) error {
+	if _, err := o.git(ctx, o.repo, "rev-parse", "--verify", "-q", "refs/heads/"+onboardingBranch); err == nil {
+		return fmt.Errorf("onboarding refused: branch %s already exists in %s; delete it with `git -C %s branch -D %s` (or merge or close its pull request) and run this again", onboardingBranch, o.repo, o.repo, onboardingBranch)
+	}
+	_, err := o.dp.forge.remoteBranchHeadSHA(ctx, o.repo, onboardingBranch)
+	switch {
+	case err == nil:
+		return fmt.Errorf("onboarding refused: branch %s already exists on origin; delete it with `git -C %s push origin --delete %s` (or merge or close its pull request) and run this again", onboardingBranch, o.repo, onboardingBranch)
+	case errors.Is(err, requestdriver.ErrRemoteBranchNotFound):
+		return nil
+	default:
+		return fmt.Errorf("onboarding refused: could not check origin of %s for an existing %s branch: %w", o.repo, onboardingBranch, err)
+	}
+}
+
+// draft puts a candidate of each missing file in the candidate directory: the
+// AGENTS.md from the sandboxed model job, the .factory.yml from the shared
+// writer detecting from the repository. A candidate an earlier, unapproved run
+// left there is the one the operator is asked about, so the hash it printed
+// stays valid; a file that is not missing any more is removed.
+func (o *onboarding) draft(ctx context.Context, missing []string) error {
+	dir := o.candidateDir()
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return fmt.Errorf("create %s: %w", dir, err)
+	}
+	want := map[string]bool{}
+	for _, p := range missing {
+		want[p] = true
+	}
+	for _, p := range []string{projectconfig.FileName, run.RootInstructionFile} {
+		if !want[p] {
+			if err := os.Remove(filepath.Join(dir, p)); err != nil && !os.IsNotExist(err) {
+				return fmt.Errorf("remove stale candidate %s: %w", p, err)
+			}
+		}
+	}
+	if want[run.RootInstructionFile] {
+		in := o.cfg.Agents
+		in.Workspace, in.InstallDir = o.repo, dir
+		if _, err := runAgentsDraftJob(ctx, in); err != nil {
+			return fmt.Errorf("draft %s: %s", run.RootInstructionFile, oneLineAgentsDraftError(err))
+		}
+	}
+	if want[projectconfig.FileName] {
+		if _, err := os.Lstat(filepath.Join(dir, projectconfig.FileName)); os.IsNotExist(err) {
+			if err := writeDraftedFactoryYML(o.repo, dir, o.cfg.VerifyCommand); err != nil {
+				return fmt.Errorf("draft %s: %w", projectconfig.FileName, err)
+			}
+		}
+	}
+	return nil
+}
+
+// readCandidate reads every candidate file of missing from the candidate
+// directory (readAgentsDraft: no symlink, a regular file, at most 1 MiB).
+func (o *onboarding) readCandidate(missing []string) ([]onboardingFile, error) {
+	var files []onboardingFile
+	for _, p := range missing {
+		content, err := readAgentsDraft(o.candidateDir(), p)
+		if err != nil {
+			return nil, fmt.Errorf("read the candidate %s: %w", p, err)
+		}
+		if strings.TrimSpace(string(content)) == "" {
+			return nil, fmt.Errorf("the candidate %s is empty", p)
+		}
+		files = append(files, onboardingFile{Path: p, Content: content})
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	return files, nil
+}
+
+// approve prints the candidate and decides whether the operator approved it:
+// -approve-onboarding equal to the printed hash, else a y at the prompt. With
+// neither it prints the command to run and reports false.
+func (o *onboarding) approve(files []onboardingFile) (bool, string, error) {
+	hash := onboardingHash(files)
+	fmt.Fprintf(o.w, "\nOnboarding files for %s, new at HEAD (%s):\n\n%s\ncandidate sha256: %s\n", o.repo, o.base, onboardingDiff(files), hash)
+	switch {
+	case o.cfg.ApproveHash != "":
+		if o.cfg.ApproveHash != hash {
+			return false, hash, fmt.Errorf("-approve-onboarding %s is not the candidate's hash %s; read the files above and pass the hash printed with them", o.cfg.ApproveHash, hash)
+		}
+		return true, hash, nil
+	case o.cfg.Interactive:
+		ok, err := o.p.confirm(o.w, "\nCommit these files on "+onboardingBranch+" and open a pull request? [y/N] ", false)
+		if err != nil {
+			return false, hash, fmt.Errorf("could not read the answer: %w", err)
+		}
+		return ok, hash, nil
+	}
+	return false, hash, nil
+}
+
+// printNotApproved says that nothing was committed and how to approve.
+func (o *onboarding) printNotApproved(hash string) {
+	fmt.Fprintf(o.w, "\nNothing was committed or pushed. The candidate is kept in %s (delete it to draft again). To approve exactly these files:\n  %s -approve-onboarding %s\n", o.candidateDir(), o.cfg.CommandName, hash)
+}
+
+// run is the whole flow.
+func (o *onboarding) run(ctx context.Context) (onboardingOutcome, error) {
+	top, err := agentsDraftRepoRoot(o.dp, o.cfg.Repo)
+	if err != nil {
+		return onboardingOutcome{}, err
+	}
+	o.repo = release.RepositoryRoot(top)
+	o.key = memory.StoreKey(filepath.Base(o.repo), o.repo)
+	o.dir = filepath.Join(o.cfg.DataDir, onboardingDirName, o.key)
+	missing, err := o.missing(ctx)
+	if err != nil || len(missing) == 0 {
+		return onboardingOutcome{}, err
+	}
+	out := onboardingOutcome{Needed: true}
+	if err := o.requireReady(ctx); err != nil {
+		return out, err
+	}
+	if err := o.draft(ctx, missing); err != nil {
+		return out, err
+	}
+	files, err := o.readCandidate(missing)
+	if err != nil {
+		return out, err
+	}
+	approved, hash, err := o.approve(files)
+	if err != nil || !approved {
+		if err == nil {
+			o.printNotApproved(hash)
+		}
+		return out, err
+	}
+	out.Approved = true
+	if o.afterApproval != nil {
+		o.afterApproval(o.candidateDir())
+	}
+	out.PRURL, err = o.commitAndPropose(ctx, missing, hash)
+	return out, err
+}
+
+// commitAndPropose commits the approved files on the onboarding branch,
+// proves the commit holds them, records the sandbox approval, runs the
+// baseline check on the commit and, only if it passed, opens the pull request.
+func (o *onboarding) commitAndPropose(ctx context.Context, missing []string, hash string) (string, error) {
+	sha, err := o.commit(ctx, missing, hash)
+	if err != nil {
+		return "", err
+	}
+	block, err := o.approveSandboxBlock(sha)
+	if err != nil {
+		return "", err
+	}
+	fmt.Fprintf(o.w, "\nChecking that the repository's verify and full-suite commands pass in the sandbox on %s (no model call)...\n", sha[:12])
+	if err := o.baseline(sha); err != nil {
+		fmt.Fprintf(o.w, "\nThe baseline check failed on the onboarding commit, so nothing was pushed and no pull request was opened. Its logs are in the directory it names above, under %s. The branch %s stays in %s.\n", filepath.Join(o.cfg.DataDir, baselineChecksDir), onboardingBranch, o.repo)
+		return "", fmt.Errorf("%s", baselineCheckSentence(err))
+	}
+	rec, err := readBaselineRecord(o.cfg.DataDir, o.repo)
+	if err != nil || rec.Commit != sha {
+		return "", fmt.Errorf("the baseline check passed but left no record for %s: %v", sha, err)
+	}
+	url, err := o.dp.forge.pullRequestOpener().OpenPullRequest(ctx, o.repo, onboardingBranch, o.base, sha, onboardingPRTitle, o.prBody(missing, hash, block, rec))
+	if err != nil {
+		fmt.Fprintf(o.w, "\nThe pull request was not opened; the branch %s stays in %s.\n", onboardingBranch, o.repo)
+		return "", fmt.Errorf("open the onboarding pull request: %w", err)
+	}
+	fmt.Fprintf(o.w, "\nOpened %s\nMerging it is yours: merge it, then run quickstart (or submit) again.\n", url)
+	return url, nil
+}
+
+// committerIdentity is the operator's git identity in repo, which a hardened
+// git cannot read for itself.
+func committerIdentity(repo string) (name, email string) {
+	read := func(key, fallback string) string {
+		out, err := exec.Command("git", "-C", repo, "config", key).Output()
+		if v := strings.TrimSpace(string(out)); err == nil && v != "" {
+			return v
+		}
+		return fallback
+	}
+	return read("user.name", onboardingFallbackName), read("user.email", onboardingFallbackEmail)
+}
+
+// commit makes the onboarding commit: it reads the candidate again, refuses it
+// if it is no longer the approved bytes, writes those bytes into a linked
+// worktree of the data dir on a new branch from HEAD and commits them there,
+// then reads every file back from the commit and the commit's own change
+// list. A commit that differs removes the branch. The worktree is removed in
+// every case.
+func (o *onboarding) commit(ctx context.Context, missing []string, hash string) (string, error) {
+	files, err := o.readCandidate(missing)
+	if err != nil {
+		return "", err
+	}
+	if got := onboardingHash(files); got != hash {
+		return "", fmt.Errorf("the candidate files changed after you approved them (sha256 %s, approved %s); nothing was committed", got, hash)
+	}
+	name, email := committerIdentity(o.repo)
+	o.headSHA, err = o.git(ctx, o.repo, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return "", err
+	}
+	wt := o.worktreeDir()
+	_ = wsisolation.RemoveScratchWorktree(ctx, o.repo, wt)
+	if err := os.RemoveAll(wt); err != nil {
+		return "", fmt.Errorf("remove a leftover %s: %w", wt, err)
+	}
+	if err := wsisolation.AddBranchWorktree(ctx, o.repo, wt, onboardingBranch, o.headSHA); err != nil {
+		return "", err
+	}
+	defer func() { _ = wsisolation.RemoveScratchWorktree(context.Background(), o.repo, wt) }()
+	sha, err := o.commitFiles(ctx, wt, files, name, email)
+	if err == nil {
+		err = o.verifyCommit(ctx, sha, files, hash)
+	}
+	if err != nil {
+		_ = wsisolation.RemoveScratchWorktree(context.Background(), o.repo, wt)
+		if delErr := wsisolation.DeleteBranch(context.Background(), o.repo, onboardingBranch); delErr != nil {
+			err = fmt.Errorf("%w (and the branch %s could not be removed: %v)", err, onboardingBranch, delErr)
+		}
+		return "", err
+	}
+	return sha, nil
+}
+
+// commitFiles writes files into the worktree, stages them and commits.
+func (o *onboarding) commitFiles(ctx context.Context, wt string, files []onboardingFile, name, email string) (string, error) {
+	paths := make([]string, 0, len(files))
+	for _, f := range files {
+		file, err := os.OpenFile(filepath.Join(wt, f.Path), os.O_CREATE|os.O_EXCL|os.O_WRONLY|syscall.O_NOFOLLOW, 0o644)
+		if err != nil {
+			return "", fmt.Errorf("write %s into the onboarding worktree: %w", f.Path, err)
+		}
+		_, err = file.Write(f.Content)
+		if closeErr := file.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			return "", fmt.Errorf("write %s into the onboarding worktree: %w", f.Path, err)
+		}
+		paths = append(paths, f.Path)
+	}
+	if _, err := o.git(ctx, wt, append([]string{"add", "--"}, paths...)...); err != nil {
+		return "", err
+	}
+	if _, err := o.git(ctx, wt, "-c", "user.name="+name, "-c", "user.email="+email, "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", onboardingPRTitle); err != nil {
+		return "", err
+	}
+	return o.git(ctx, wt, "rev-parse", "--verify", "HEAD^{commit}")
+}
+
+// verifyCommit proves commit sha is HEAD plus exactly files, byte for byte: its
+// parent, the files it adds and the hash of what each holds.
+func (o *onboarding) verifyCommit(ctx context.Context, sha string, files []onboardingFile, hash string) error {
+	const differs = "the committed files differ from what you approved"
+	parent, err := o.git(ctx, o.repo, "rev-parse", "--verify", sha+"^")
+	if err != nil || parent != o.headSHA {
+		return fmt.Errorf("%s: the commit is not directly on %s", differs, o.headSHA)
+	}
+	changes, err := o.git(ctx, o.repo, "diff-tree", "-r", "--no-renames", "--name-status", o.headSHA, sha)
+	if err != nil {
+		return err
+	}
+	var got []string
+	for _, line := range strings.Split(changes, "\n") {
+		if line != "" {
+			got = append(got, line)
+		}
+	}
+	var want []string
+	for _, f := range files {
+		want = append(want, "A\t"+f.Path)
+	}
+	sort.Strings(got)
+	sort.Strings(want)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		return fmt.Errorf("%s: the commit changes %q, not %q", differs, got, want)
+	}
+	committed := make([]onboardingFile, 0, len(files))
+	for _, f := range files {
+		content, found, err := o.dp.host.blobAtCommit(ctx, o.repo, sha, f.Path)
+		if err != nil || !found || !bytes.Equal(content, f.Content) {
+			return fmt.Errorf("%s: %s", differs, f.Path)
+		}
+		committed = append(committed, onboardingFile{Path: f.Path, Content: content})
+	}
+	if onboardingHash(committed) != hash {
+		return errors.New(differs)
+	}
+	return nil
+}
+
+// approveSandboxBlock records the sandbox approval of the onboarding commit's
+// .factory.yml block, if it has one: the operator read it in the diff they
+// approved. It returns the block, nil when there is none.
+func (o *onboarding) approveSandboxBlock(sha string) (*projectconfig.Sandbox, error) {
+	sc := &sandboxCmd{out: o.w, dataDir: o.cfg.DataDir, repoRoot: o.repo, key: o.key}
+	block, commit, err := sc.blockAt(sha)
+	if err != nil || block == nil {
+		return nil, err
+	}
+	fmt.Fprintf(o.w, "\nThe approved .factory.yml has a sandbox: block (%s); recording your approval of it from the onboarding commit.", block.SHA256()[:12])
+	return block, sc.recordApproval(block, commit)
+}
+
+// baseline runs the baseline check on the onboarding commit: in the repository,
+// on the branch that is at the commit, reading its files from the commit.
+func (o *onboarding) baseline(sha string) error {
+	extra := []string{"-on-branch", onboardingBranch, "-baseline-commit", sha}
+	if o.cfg.VerifyCommand != "" {
+		extra = append(extra, "-verify-command", o.cfg.VerifyCommand)
+	}
+	return doctorBaselineCheckRunner(o.dp, o.cfg.ConfigPath, o.cfg.DataDir, o.cfg.TemporalAddress, extra...)(o.repo)
+}
+
+// prBody is the pull request's description: the files, the approved hash, the
+// sandbox block's hash when there is one, the baseline result and who merges.
+func (o *onboarding) prBody(missing []string, hash string, block *projectconfig.Sandbox, rec *baselineRecord) string {
+	var b strings.Builder
+	b.WriteString("This pull request adds the files buildgate needs in this repository:\n\n")
+	sorted := append([]string(nil), missing...)
+	sort.Strings(sorted)
+	for _, p := range sorted {
+		fmt.Fprintf(&b, "- `%s`\n", p)
+	}
+	fmt.Fprintf(&b, "\nCandidate SHA-256 (the operator approved exactly these bytes): `%s`\n", hash)
+	if block != nil {
+		fmt.Fprintf(&b, "\nSandbox block SHA-256 (its install commands run in the repository's sandboxes; approved by the operator from this commit): `%s`\n", block.SHA256())
+	}
+	b.WriteString("\nBaseline check on this commit, in the sandbox, with no model call:\n\n")
+	fmt.Fprintf(&b, "- verify: %s\n", firstNonEmptyString(rec.VerifyResult, "passed"))
+	if rec.FullSuiteResult != "" {
+		fmt.Fprintf(&b, "- full suite: %s\n", rec.FullSuiteResult)
+	}
+	b.WriteString("\nBuildgate never merges: merging this pull request is the operator's.\n")
+	return b.String()
+}
+
+// doctorOnboardTargetRepo is `doctor -fix`'s onboarding of its repository:
+// the flow of onboarding, then the AGENTS.md row of checks says where the file
+// stands. Nothing is written into the repository's working tree.
+func doctorOnboardTargetRepo(dp *deps, in doctorInputs, repo, approveHash string, checks []doctorCheck, stdin io.Reader, w io.Writer) []doctorCheck {
+	if repo == "" {
+		return checks
+	}
+	interactive := false
+	if f, ok := stdin.(*os.File); ok {
+		interactive = quickstartStdinIsInteractive(f)
+	}
+	verifyCommand, _ := detectVerifyCommand(repo)
+	agents := agentsDraftJobInput{
+		DataDir: in.dataDir, SandboxImage: in.sandboxImage, MeterLedgerRoot: meterLedgerRoot(),
+		EgressCABundle: in.egressCABundle, Settings: in.settings, Sandboxes: dp.sandbox.runtime(),
+	}
+	flow := newOnboarding(dp, onboardingConfig{
+		Repo: repo, DataDir: in.dataDir, VerifyCommand: verifyCommand, ApproveHash: approveHash, Interactive: interactive,
+		Agents: agents, ConfigPath: in.configPath, TemporalAddress: in.temporalAddress,
+		CommandName: "factoryd doctor -target-repo " + strconv.Quote(repo) + " -fix",
+	}, newQuickstartPrompter(stdin), w)
+	out, err := flow.run(context.Background())
+	if err != nil {
+		fmt.Fprintf(w, "%v\n", err)
+	}
+	return doctorOnboardingRow(checks, in.targetRepo, out, err)
+}
+
+// doctorOnboardingRow updates the AGENTS.md row of a -target-repo's checks to
+// say where an onboarding left the file, when that row is failing.
+func doctorOnboardingRow(checks []doctorCheck, targetRepo string, out onboardingOutcome, err error) []doctorCheck {
+	name := run.RootInstructionFile + " for " + targetRepo
+	failing := false
+	for _, c := range checks {
+		failing = failing || (c.Name == name && c.Err != nil)
+	}
+	if !failing {
+		return checks
+	}
+	switch {
+	case err != nil:
+		return doctorReplaceCheck(checks, doctorCheck{Name: name, Err: errors.New(oneLineAgentsDraftError(err)),
+			Fix: "fix the named reason, then rerun `factoryd doctor -target-repo <repo> -fix`"})
+	case out.PRURL != "":
+		return doctorReplaceCheck(checks, doctorCheck{Name: name, Err: fmt.Errorf("not on HEAD yet: the onboarding pull request %s adds it", out.PRURL),
+			Fix: "merge the onboarding pull request, then run doctor again"})
+	case out.Needed:
+		return doctorReplaceCheck(checks, doctorCheck{Name: name, Err: errors.New("not committed: the onboarding candidate is waiting for your approval"),
+			Fix: "read the files above and rerun with the -approve-onboarding command printed with them"})
+	}
+	return checks
+}
+
+// onboardingMissingFiles is the files of .factory.yml and AGENTS.md that HEAD of
+// repoRoot does not hold, in the order onboarding drafts them.
+func onboardingMissingFiles(dp *deps, repoRoot string) ([]string, error) {
+	o := &onboarding{dp: dp, repo: repoRoot}
+	return o.missing(context.Background())
+}
+
+// quickstartOnboard is quickstart's onboarding of a repository that lacks
+// AGENTS.md or .factory.yml at HEAD, run once its own setup is done: the flow
+// of onboarding, then a stop. The operator merges the pull request and runs
+// quickstart again; it never goes on to the request on the unmerged files.
+func quickstartOnboard(dp *deps, opts *quickstartOptions, p *quickstartPrompter, stdin io.Reader, w io.Writer, settings sessionconfig.Settings, configPath, dataDir, temporalAddress, repoRoot, verifyCommand string) error {
+	egress := opts.EgressCABundle
+	defaultEgressCABundle(&egress)
+	command := "factoryd doctor -target-repo " + strconv.Quote(repoRoot) + " -fix"
+	if configPath != "" {
+		command += " -config " + strconv.Quote(configPath)
+	}
+	interactive := false
+	if f, ok := stdin.(*os.File); ok {
+		interactive = !opts.NonInteractive && quickstartStdinIsInteractive(f)
+	}
+	flow := newOnboarding(dp, onboardingConfig{
+		Repo: repoRoot, DataDir: dataDir, VerifyCommand: verifyCommand, Interactive: interactive,
+		Agents: agentsDraftJobInput{
+			DataDir: dataDir, SandboxImage: firstNonEmptyString(opts.SandboxImage, settings.SandboxImage), MeterLedgerRoot: meterLedgerRoot(),
+			EgressCABundle: egress, Settings: settings, Sandboxes: dp.sandbox.runtime(),
+		},
+		ConfigPath: configPath, TemporalAddress: temporalAddress, CommandName: command,
+	}, p, w)
+	out, err := flow.run(context.Background())
+	switch {
+	case err != nil:
+		return err
+	case out.PRURL != "":
+		fmt.Fprintln(w, "Merge the onboarding pull request, then run quickstart again.")
+		return nil
+	}
+	return errors.New("the onboarding files were not approved, so nothing was committed; approve them with the command above, merge the pull request it opens, then run quickstart again")
+}

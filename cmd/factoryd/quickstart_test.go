@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,7 +18,6 @@ import (
 	"buildgate/internal/codereview"
 	"buildgate/internal/hostcontrol"
 	"buildgate/internal/meter"
-	"buildgate/internal/projectconfig"
 	"buildgate/internal/request"
 	"buildgate/internal/sessionconfig"
 )
@@ -1807,13 +1805,13 @@ func TestQuickstartEnsureRepoReadyPrefersFactoryYmlOverDetection(t *testing.T) {
 	}
 }
 
-// TestQuickstartEnsureRepoReadyWritesFactoryYMLForAnExistingRepo: an
+// TestQuickstartEnsureRepoReadyResolvesTheVerifyCommandAndWritesNothing: an
 // existing git repo with commits needs zero flags/prompts under
-// -non-interactive to proceed, and gets a .factory.yml holding the
-// detected verify command. The prompter is given an empty reader (no
+// -non-interactive to proceed, and the detected verify command, with
+// nothing written into the repository. The prompter is given an empty reader (no
 // queued answers) so a regression that asked a question would surface as
 // a read-input error, not just a silently-wrong default.
-func TestQuickstartEnsureRepoReadyWritesFactoryYMLForAnExistingRepo(t *testing.T) {
+func TestQuickstartEnsureRepoReadyResolvesTheVerifyCommandAndWritesNothing(t *testing.T) {
 	dir := t.TempDir()
 	// Resolved up front (as resolveQuickstartRepoRoot's real toplevel()
 	// call would leave it) so the .factory.yml path this test later hands
@@ -1849,34 +1847,11 @@ func TestQuickstartEnsureRepoReadyWritesFactoryYMLForAnExistingRepo(t *testing.T
 	if verifyCommand != "make test" {
 		t.Errorf("verifyCommand = %q, want the Makefile-detected \"make test\"", verifyCommand)
 	}
-	factoryYML, err := os.ReadFile(filepath.Join(dir, ".factory.yml"))
-	if err != nil {
-		t.Fatalf("expected .factory.yml to be written: %v", err)
+	if _, err := os.Lstat(filepath.Join(dir, ".factory.yml")); !os.IsNotExist(err) {
+		t.Errorf("quickstartEnsureRepoReady wrote a .factory.yml into the repository (%v): the onboarding pull request adds it", err)
 	}
-	if !strings.Contains(string(factoryYML), `verify_command: "make test"`) {
-		t.Errorf(".factory.yml = %q, want the detected verify_command", factoryYML)
-	}
-	if want := 1; strings.Count(out.String(), "Commit .factory.yml") != want {
-		t.Errorf("output = %q, want the commit reminder exactly once", out.String())
-	}
-
-	// Regression: quickstart's own reminder above must suppress
-	// projectconfig's identical "exists in the worktree but is not
-	// committed" warning on the very next Load (what submitRequest does
-	// moments later in the real flow) -- otherwise the operator sees the
-	// same information twice.
-	var logOut bytes.Buffer
-	prevOutput, prevFlags := log.Writer(), log.Flags()
-	log.SetOutput(&logOut)
-	log.SetFlags(0)
-	_, _, loadErr := projectconfig.Load(dir)
-	log.SetOutput(prevOutput)
-	log.SetFlags(prevFlags)
-	if loadErr != nil {
-		t.Fatalf("projectconfig.Load: %v", loadErr)
-	}
-	if strings.Contains(logOut.String(), "is not committed") {
-		t.Errorf("projectconfig.Load logged %q after quickstart's own reminder, want it suppressed", logOut.String())
+	if status, _ := exec.Command("git", "-C", dir, "status", "--porcelain").Output(); len(status) != 0 {
+		t.Errorf("the working tree changed: %q", status)
 	}
 }
 
@@ -2741,27 +2716,6 @@ func TestQuickstartEnsureDaemonSkipsMatchingLaunchdServiceWhenRestartNotNeeded(t
 	}
 	if !strings.Contains(out.String(), "skipping") {
 		t.Errorf("output = %q, want the plain skip message", out.String())
-	}
-}
-
-// quickstart refuses a repository without a committed AGENTS.md right after it
-// resolves the repository: it prints nothing more, so no image, config,
-// daemon or submit step ran. An AGENTS.md only in the working tree is not one.
-func TestQuickstartRefusesARepositoryWithoutAgentsFileBeforeAnySetup(t *testing.T) {
-	repo := commitFiles(t, map[string]string{"add.py": "def add(a, b):\n    return a + b\n"})
-	if err := os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte("# AGENTS.md\n\n- Test: `python3 -m unittest`\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-
-	var out bytes.Buffer
-	err := runQuickstart(newTestDeps(t), &quickstartOptions{NonInteractive: true, Goal: "Add multiply"}, repo, strings.NewReader(""), &out)
-	if err == nil || !strings.Contains(err.Error(), "has no AGENTS.md committed at its root") || !strings.Contains(err.Error(), "setup, test, build and lint commands") {
-		t.Fatalf("runQuickstart = %v, want the AGENTS.md refusal and its fix", err)
-	}
-	if lines := strings.Split(strings.TrimSpace(out.String()), "\n"); len(lines) != 1 || !strings.HasPrefix(lines[0], "Repository: ") {
-		t.Fatalf("quickstart printed more than the repository line before refusing:\n%s", out.String())
 	}
 }
 

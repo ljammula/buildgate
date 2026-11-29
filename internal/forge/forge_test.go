@@ -80,6 +80,28 @@ exit 0
 	}
 }
 
+// TestOpenPullRequestIsNotADraft proves the ready pull request pushes the
+// same way and runs gh pr create without --draft.
+func TestOpenPullRequestIsNotADraft(t *testing.T) {
+	dir := t.TempDir()
+	prLog := filepath.Join(dir, "pr.log")
+	gitBinary := writeFakeExecutable(t, dir, "fake-git", "exit 0\n")
+	ghBinary := writeFakeExecutable(t, dir, "fake-gh", `echo "$@" > `+prLog+`
+echo "https://github.com/acme/widgets/pull/43"
+`)
+	opener := GHPullRequestOpener{GitBinary: gitBinary, GHBinary: ghBinary}
+	if _, err := opener.OpenPullRequest(context.Background(), dir, "buildgate/onboarding", "", "deadbeef", "title", "body"); err != nil {
+		t.Fatalf("OpenPullRequest: %v", err)
+	}
+	args, err := os.ReadFile(prLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(args); strings.Contains(got, "--draft") || !strings.Contains(got, "--head buildgate/onboarding") {
+		t.Errorf("gh argv = %q, want a --head and no --draft", got)
+	}
+}
+
 func TestOriginRepositorySupportsHTTPSAndSSHRemotes(t *testing.T) {
 	for _, test := range []struct {
 		name string
