@@ -258,7 +258,9 @@ func TestRunThroughRuntimeFailsWhenTheSandboxCannotBeRemoved(t *testing.T) {
 
 func TestRunThroughRuntimeDeletesTheSandboxAtItsTimeout(t *testing.T) {
 	spec := runtimeSpec(t)
-	spec.Timeout = 300 * time.Millisecond
+	// Long enough that the relay copies the line written before the hang into
+	// the log on a loaded CI runner too (300 ms was not).
+	spec.Timeout = 2 * time.Second
 	rt := &workerRuntime{lines: []string{"still working"}, hang: true, startedAt: "t"}
 	result, _, err := RunThroughRuntime(context.Background(), rt, spec, fastLaunch())
 	if !errors.Is(err, context.DeadlineExceeded) || result.ExitCode != -1 {

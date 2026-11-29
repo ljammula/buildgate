@@ -8,11 +8,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"buildgate/internal/request"
 	"buildgate/internal/requestdriver"
 	"buildgate/internal/requestdriver/requestdrivertest"
+	"buildgate/internal/sandbox"
 	"buildgate/internal/sandbox/sandboxtest"
 )
 
@@ -62,33 +62,28 @@ type readBackLaunch struct {
 // script's outputs into the /workspace mount's scratch directory.
 func writeReadBackAfterLaunch(rt *sandboxtest.WorkerRuntime, stagedName, readBack, evidence string) <-chan readBackLaunch {
 	done := make(chan readBackLaunch, 1)
-	go func() {
-		deadline := time.Now().Add(5 * time.Second)
-		for time.Now().Before(deadline) {
-			requests := rt.Requests()
-			if len(requests) == 0 {
-				time.Sleep(time.Millisecond)
-				continue
+	// Inside the launch (rt.Run), so the staged input is read and the
+	// script's output written before the job's cleanup after the exit.
+	rt.Run = func(req sandbox.SandboxRequest) {
+		var out readBackLaunch
+		for _, mount := range req.Mounts {
+			switch mount.Target {
+			case "/inputs/run":
+				data, err := os.ReadFile(filepath.Join(mount.Source, stagedName))
+				out.staged = string(data)
+				out.err = errors.Join(out.err, err)
+			case "/workspace":
+				scratch := filepath.Join(mount.Source, readBackScratchDirName)
+				out.err = errors.Join(out.err, os.MkdirAll(scratch, 0o750),
+					os.WriteFile(filepath.Join(scratch, "read-back.json"), []byte(readBack), 0o644),
+					os.WriteFile(filepath.Join(scratch, "evidence.json"), []byte(evidence), 0o644))
 			}
-			var out readBackLaunch
-			for _, mount := range requests[0].Mounts {
-				switch mount.Target {
-				case "/inputs/run":
-					data, err := os.ReadFile(filepath.Join(mount.Source, stagedName))
-					out.staged = string(data)
-					out.err = errors.Join(out.err, err)
-				case "/workspace":
-					scratch := filepath.Join(mount.Source, readBackScratchDirName)
-					out.err = errors.Join(out.err, os.MkdirAll(scratch, 0o750),
-						os.WriteFile(filepath.Join(scratch, "read-back.json"), []byte(readBack), 0o644),
-						os.WriteFile(filepath.Join(scratch, "evidence.json"), []byte(evidence), 0o644))
-				}
-			}
-			done <- out
-			return
 		}
-		done <- readBackLaunch{err: os.ErrDeadlineExceeded}
-	}()
+		select {
+		case done <- out:
+		default:
+		}
+	}
 	return done
 }
 

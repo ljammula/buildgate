@@ -829,13 +829,8 @@ func (tr *ticketRun) resolveRoutesAndDefaults() error {
 	// the real launch below resolves the SAME route's credentials again,
 	// for real, via the identical resolver.
 	//
-	// See modelRouteNeeded: when no route is needed, roles.execution's
-	// route/credential is never resolved for this invocation.
-	tr.relayNeededForExecution = modelRouteNeeded(tr.settings, buildAppScriptExplicit)
-	if tr.relayNeededForExecution {
-		if err := tr.selectRoleRoutes(); err != nil {
-			return err
-		}
+	if err := tr.resolveModelRoutes(buildAppScriptExplicit); err != nil {
+		return err
 	}
 	if !buildAppMaxAttemptsExplicit {
 		*tr.buildAppMaxAttempts = tr.settings.BuildAppMaxAttempts
@@ -864,6 +859,20 @@ func (tr *ticketRun) resolveRoutesAndDefaults() error {
 		return err
 	}
 	return tr.validateHarnessAndSandboxIdentity()
+}
+
+// resolveModelRoutes selects the model routes this invocation's worker is
+// given, unless it is given none (see modelRouteNeeded: an offline
+// -build-app-script with no roles.execution model). A baseline check runs no
+// model: no route is selected, so an unresolved credential cannot refuse it,
+// and its sandboxes launch with no relay (the baseline and full-suite steps
+// pass a nil route spec, so they get Network "none").
+func (tr *ticketRun) resolveModelRoutes(buildAppScriptExplicit bool) error {
+	tr.relayNeededForExecution = !*tr.rf.baselineCheck && modelRouteNeeded(tr.settings, buildAppScriptExplicit)
+	if !tr.relayNeededForExecution {
+		return nil
+	}
+	return tr.selectRoleRoutes()
 }
 
 // selectRoleRoutes resolves roles.execution's route and, when roles.review is
@@ -1043,7 +1052,7 @@ func (tr *ticketRun) validateHarnessAndSandboxIdentity() error {
 			return fmt.Errorf("roles.review: harness %s requires a roles.review model with a worker model id; set the entitled model id in session config", tr.reviewHarnessName)
 		}
 	}
-	if tr.executionHarnessDescriptor.RequiresWorkerModel && (tr.execSelection == nil || tr.execSelection.Policy.WorkerModelID == "") {
+	if !*tr.rf.baselineCheck && tr.executionHarnessDescriptor.RequiresWorkerModel && (tr.execSelection == nil || tr.execSelection.Policy.WorkerModelID == "") {
 		return fmt.Errorf("roles.execution: harness %s requires a roles.execution model with a worker model id; set the entitled model id in session config", tr.executionHarnessName)
 	}
 	if err := validateDefaultSandboxIdentity(*tr.sandboxUser, os.Getuid(), os.Getgid()); err != nil {
