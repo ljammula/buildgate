@@ -17,6 +17,9 @@
 #   a Docker daemon       colima             colima (QEMU, /dev/kvm)    colima is not on PATH
 #   terminal-notifier     terminal-notifier  -                          macOS, and the command is not on PATH
 #
+# A Mac older than macOS 13 is refused before anything is installed: the
+# Docker VM uses Apple's Virtualization framework (colima --vm-type vz).
+#
 # On Linux the Docker daemon runs in colima's VM, as on a Mac: sandboxes do
 # not run on Docker Engine on the host (factoryd refuses that backend), so
 # colima is required there too. The docker CLI and its plugins come from
@@ -120,6 +123,20 @@ os="$(uname -s 2>/dev/null || true)"
 if [ "$os" = Linux ]; then
 	linux_prereqs
 else
+	# buildgate's Docker VM uses Apple's Virtualization framework, which
+	# colima's --vm-type needs macOS 13 for: refuse before installing anything.
+	if have sw_vers; then
+		macos="$(sw_vers -productVersion)"
+		case "${macos%%.*}" in
+		'' | *[!0-9]*) ;;
+		*)
+			if [ "${macos%%.*}" -lt 13 ]; then
+				echo "buildgate needs macOS 13 or later: its Docker VM uses Apple's Virtualization framework (this Mac runs macOS $macos)" >&2
+				exit 1
+			fi
+			;;
+		esac
+	fi
 	have go || want go
 	have python3 || want python
 	have gh || want gh

@@ -204,6 +204,8 @@ type hostBoundary interface {
 	// the Mac's memory headroom (internal/hostcontrol docker_vm.go).
 	hostResources() (memory uint64, cpus int, err error)
 	vmStat() ([]byte, error)
+	// macOSVersion is `sw_vers -productVersion`, "" off a Mac.
+	macOSVersion() (string, error)
 	// notifyWebhooks reads the notification webhook URLs from files
 	// (readWebhookFiles).
 	notifyWebhooks(files webhookFiles) notify.Webhooks

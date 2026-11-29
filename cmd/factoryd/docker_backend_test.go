@@ -187,3 +187,10 @@ func TestDetectBackendKeepsItsOwnDeadlineButEndsOnCancel(t *testing.T) {
 		t.Errorf("a cancelled detection took %s", time.Since(start))
 	}
 }
+
+func TestDoctorDockerDesktopFixNamesTheConfigStep(t *testing.T) {
+	c, _ := doctorCheckDockerBackend(dockerbackend.Detection{Backend: dockerbackend.DockerDesktop})
+	if c.Err == nil || !strings.Contains(c.Fix, "add `docker_context: colima-buildgate` to the session config, then run `factoryd doctor -fix`") {
+		t.Errorf("docker-desktop = %+v, want the concrete step", c)
+	}
+}

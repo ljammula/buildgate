@@ -3375,7 +3375,11 @@ func doctorCheckDockerBackend(d dockerbackend.Detection) (doctorCheck, bool) {
 	}
 	name := "docker backend: " + string(d.Backend)
 	if !d.Backend.Supported() {
-		return doctorCheck{Name: name, Err: d.Refused(), Fix: d.Backend.Refusal()}, true
+		fix := d.Backend.Refusal()
+		if d.Backend == dockerbackend.DockerDesktop {
+			fix += ": add `docker_context: colima-buildgate` to the session config, then run `factoryd doctor -fix`"
+		}
+		return doctorCheck{Name: name, Err: d.Refused(), Fix: fix}, true
 	}
 	return doctorCheck{Name: name}, true
 }
