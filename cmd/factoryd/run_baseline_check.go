@@ -87,6 +87,7 @@ func (tr *ticketRun) prepareBaselineCheck() error {
 	tr.atExit(func() {
 		finishBaselineCheck(checkDir, func() error {
 			results := readBaselineResults(filepath.Join(checkDir, "data", baselineCheckPassedMarker))
+			results.PeakMemoryBytes = baselineCheckPeakMemory(filepath.Join(checkDir, "data"))
 			return recordPassedBaseline(tr.dp, dataDir, tr.repositoryRoot, tr.projectConfigCommitSHA, tr.verifyCmd, *tr.fullSuiteCommand, results, time.Now())
 		})
 	})
@@ -236,7 +237,7 @@ func finishRunWorkflow(dp *deps, r *run.Run, opts runOptions, taskQueue string, 
 		}
 		var results baselineResults
 		results.Verify = fmt.Sprintf("%s in %s", verifySummary, baselineCheckDuration(result.Attempts, run.BaselineVerifyAttemptKind, verifyDuration))
-		fmt.Printf("baseline check: verify %s: %s\n", baselineCheckDuration(result.Attempts, run.BaselineVerifyAttemptKind, verifyDuration), verifySummary)
+		fmt.Printf("baseline check: verify %s: %s%s\n", baselineCheckDuration(result.Attempts, run.BaselineVerifyAttemptKind, verifyDuration), verifySummary, peakMemoryText(baselineCheckPeakMemory(opts.DataDir)))
 		if attempt, ok := baselineCheckAttempt(result.Attempts, run.FullSuiteVerifyAttemptKind); ok {
 			results.FullSuite = fmt.Sprintf("%s in %s", baselineCheckAttemptSummary(attempt), baselineCheckDuration(result.Attempts, run.FullSuiteVerifyAttemptKind, 0))
 			fmt.Printf("baseline check: full suite %s: %s\n", baselineCheckDuration(result.Attempts, run.FullSuiteVerifyAttemptKind, 0), baselineCheckAttemptSummary(attempt))

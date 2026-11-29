@@ -36,6 +36,7 @@ import (
 	"buildgate/internal/sandbox"
 	"buildgate/internal/sessionconfig"
 	"buildgate/internal/spinner"
+	"buildgate/internal/stats"
 	"buildgate/internal/workflow"
 	"buildgate/internal/workspace"
 )
@@ -258,6 +259,7 @@ func doctorMain(dp *deps, args []string) error {
 		sandboxTmpfsSize:       settings.SandboxTmpfsSize,
 		workspace:              *workspace,
 		dataDir:                *dataDir,
+		measuredMemory:         measuredSandboxMemory(*dataDir),
 		temporalAddress:        *temporalAddress,
 		profileImages:          doctorProfileImages(),
 		baselineCheck:          doctorBaselineCheckRunner(dp, resolvedConfigPath, doctorExplicitDataDir(flags, *dataDir), *temporalAddress),
@@ -767,7 +769,10 @@ func factoryVersionOf(path string) string {
 // default: an empty sandboxImage is reported as a failing check by
 // doctorChecksFor (see resolveDoctorSandboxImage).
 type doctorInputs struct {
-	sandboxDocker string
+	// measuredMemory is the recorded sandbox memory of dataDir's runs; zero
+	// Launches when none was read.
+	measuredMemory stats.MemoryPeaks
+	sandboxDocker  string
 	// dockerBackend is the Docker backend sandboxDocker reaches; "" when
 	// it was not read or Docker did not answer.
 	dockerBackend dockerbackend.Backend

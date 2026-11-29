@@ -362,3 +362,47 @@ func TestRecordPassedBaselineNamesTheCheckedCommit(t *testing.T) {
 		t.Fatal("a record of the older .factory.yml is current for the later HEAD")
 	}
 }
+
+// A passing check's record keeps the largest sandbox memory reading over the
+// runs of its data dir, which finishBaselineCheck would otherwise remove.
+func TestBaselineRecordKeepsThePeakMemoryOfTheCheck(t *testing.T) {
+	dp := newTestDeps(t)
+	repo := commitFiles(t, map[string]string{".factory.yml": "verify_command: x\n"})
+	opData := t.TempDir()
+	checkDir := filepath.Join(opData, "baseline-checks", "check-mem")
+	data := filepath.Join(checkDir, "data")
+	if err := (&run.Run{ID: "baseline-check-1", State: run.StateSliceRunning}).Save(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(data, baselineCheckPassedMarker), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for id, body := range map[string]string{
+		"baseline-check-1": "{\"name\":\"bg-0123456789abcdef\",\"peak_bytes\":1000000,\"stall_us\":0}\n{\"name\":\"bg-0123456789abcdef\",\"peak_bytes\":3000000,\"stall_us\":0}\n",
+		"other-run":        "{\"name\":\"bg-fedcba9876543210\",\"peak_bytes\":2000000,\"stall_us\":0}\n",
+	} {
+		if err := os.MkdirAll(run.Dir(data, id), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(run.Dir(data, id), "sandbox_memory.jsonl"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	finishBaselineCheck(checkDir, func() error {
+		results := baselineResults{PeakMemoryBytes: baselineCheckPeakMemory(data)}
+		return recordPassedBaseline(dp, opData, repo, "", "x", "y", results, time.Now())
+	})
+	rec, err := readBaselineRecord(opData, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.PeakMemoryBytes != 3000000 {
+		t.Fatalf("peak = %d, want 3000000", rec.PeakMemoryBytes)
+	}
+	if got := peakMemoryText(3 << 30); got != ", peak 3.0 GiB" {
+		t.Fatalf("peakMemoryText = %q", got)
+	}
+	if got := peakMemoryText(0); got != "" {
+		t.Fatalf("peakMemoryText(0) = %q", got)
+	}
+}
