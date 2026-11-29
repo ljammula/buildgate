@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -14,6 +15,7 @@ import (
 
 	"buildgate/internal/release"
 	"buildgate/internal/run"
+	"buildgate/internal/sessionconfig"
 )
 
 func TestIntegrationAgentCommitsItself(t *testing.T) {
@@ -44,10 +46,23 @@ func TestIntegrationAcceptedRunRecordsReleaseDecision(t *testing.T) {
 	// not parallel-safe: newFixtureRepo calls testfixture.NewGitRepo, which uses t.Setenv (GIT_CONFIG_GLOBAL/GIT_CONFIG_SYSTEM); t.Setenv forbids t.Parallel on the same test.
 	ws := newFixtureRepo(t)
 	dataDir := t.TempDir()
-	r := runFactorydWithSpecFlagsAndDataDir(t, ws, "commit", "true", "# fixture spec\nTests-Required: no -- integration fixture doesn't exercise tests_red_on_base\n", "30s", nil, nil, dataDir)
+	// A session config of this test's own, with no release policy: the run
+	// takes its policy from the config under HOME/XDG_CONFIG_HOME, so an
+	// ambient one (the package-wide file every test of this process shares)
+	// must not decide whether this run is denied.
+	ownConfig := isolatedSessionConfigEnv(t, "sandbox_docker: "+fakeSandboxDockerBinary(t)+"\nsandbox_worker_uid: "+strconv.Itoa(testSandboxWorkerUID())+"\n")
+	r := runFactorydWithSpecFlagsAndDataDir(t, ws, "commit", "true", "# fixture spec\nTests-Required: no -- integration fixture doesn't exercise tests_red_on_base\n", "30s", ownConfig, nil, dataDir)
 	if r.State != run.StateAccepted {
 		t.Fatalf("state = %q, want %q", r.State, run.StateAccepted)
 	}
+	// Where a policy that allows came from, should this ever fail again: the
+	// run record's own copy of the policy it started with, and the config
+	// path the process resolves by default.
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("run release policy: %+v; process session config dir: %s", r.ReleasePolicy, sessionconfig.ConfigDir())
+		}
+	})
 
 	project := release.ProjectFromWorkspace(ws)
 	decisionPath := filepath.Join(dataDir, "projects", project, "release-decisions", r.ID+".json")
