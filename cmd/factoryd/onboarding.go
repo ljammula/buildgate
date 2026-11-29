@@ -625,10 +625,10 @@ func doctorOnboardingRow(checks []doctorCheck, targetRepo string, out onboarding
 	return checks
 }
 
-// doctorOnboardingPending reports whether repo's HEAD lacks AGENTS.md or
-// .factory.yml, so doctor -fix will onboard it; an unreadable HEAD is false.
-func doctorOnboardingPending(dp *deps, repo string) bool {
-	if repo == "" {
+// doctorOnboardingPending reports whether doctor -fix (fix) will onboard repo:
+// its HEAD lacks AGENTS.md or .factory.yml. An unreadable HEAD is false.
+func doctorOnboardingPending(dp *deps, fix bool, repo string) bool {
+	if !fix || repo == "" {
 		return false
 	}
 	missing, err := onboardingMissingFiles(dp, release.RepositoryRoot(repo))

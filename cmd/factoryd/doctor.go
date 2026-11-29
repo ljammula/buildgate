@@ -265,7 +265,7 @@ func doctorMain(dp *deps, args []string) error {
 		egressCABundle:         *egressCABundle,
 		composeServices:        *composeServices,
 		targetRepo:             *targetRepo,
-		onboardingPending:      *fix && doctorOnboardingPending(dp, doctorFixRepository(*workspace, *targetRepo)),
+		onboardingPending:      doctorOnboardingPending(dp, *fix, doctorFixRepository(*workspace, *targetRepo)),
 		removeSandbox:          *removeSandbox,
 		releaseMaxFilesChanged: settings.ReleaseMaxFilesChanged,
 		releaseMaxChangedLines: settings.ReleaseMaxChangedLines,
