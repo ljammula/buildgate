@@ -79,17 +79,23 @@ func (tr *ticketRun) prepareBaselineCheck() error {
 	*tr.skipProjectCheck = true
 	// A check always runs the full-suite command: no cadence skips it.
 	*tr.fullSuiteCadence = 1
-	tr.atExit(func() { finishBaselineCheck(checkDir) })
+	tr.atExit(func() {
+		finishBaselineCheck(checkDir, func() error {
+			return recordPassedBaseline(tr.dp, dataDir, tr.repositoryRoot, tr.projectConfigCommitSHA, tr.verifyCmd, *tr.fullSuiteCommand, time.Now())
+		})
+	})
 	return nil
 }
 
 // finishBaselineCheck removes the check's run records first, so nothing that
 // counts runs (make baseline reads every runs/*/run.json under ~/buildgate)
 // ever counts a check, then the rest of its directory, unless the run halted:
-// a halt keeps the logs and names them. Only a halt on the baseline itself
+// a halt keeps the logs and names them. A check that reported a pass
+// (baselineCheckPassedMarker) calls recordPass first, which writes the
+// durable record quickstart reads. Only a halt on the baseline itself
 // is reported as a failed check; any other halt (a timeout, an interrupt, an
 // unreachable server) is reported as a check that did not finish.
-func finishBaselineCheck(checkDir string) {
+func finishBaselineCheck(checkDir string, recordPass func() error) {
 	dataDir := filepath.Join(checkDir, "data")
 	records, _ := filepath.Glob(filepath.Join(dataDir, "runs", "*", "run.json"))
 	halted, reason := false, ""
@@ -104,6 +110,11 @@ func finishBaselineCheck(checkDir string) {
 		}
 	}
 	if !halted {
+		if _, err := os.Stat(filepath.Join(dataDir, baselineCheckPassedMarker)); err == nil && recordPass != nil {
+			if err := recordPass(); err != nil {
+				fmt.Fprintf(os.Stderr, "baseline check: could not record the pass: %v\n", err)
+			}
+		}
 		if err := os.RemoveAll(checkDir); err != nil {
 			fmt.Fprintf(os.Stderr, "baseline check: could not remove %s: %v\n", checkDir, err)
 		}
@@ -187,6 +198,9 @@ func printBaselineCheckFailure(r *run.Run) {
 // no release; every other result is applied to the run record.
 func finishRunWorkflow(dp *deps, r *run.Run, opts runOptions, taskQueue string, result workflow.RunWorkflowResult) error {
 	if result.BaselineChecked {
+		if err := os.WriteFile(filepath.Join(opts.DataDir, baselineCheckPassedMarker), nil, 0o600); err != nil {
+			fmt.Fprintf(os.Stderr, "baseline check: could not mark the pass: %v\n", err)
+		}
 		baseline, _ := run.LoadBaselineVerify(run.Dir(opts.DataDir, opts.ID))
 		verifySummary, verifyDuration := "passed", int64(0)
 		if baseline != nil {

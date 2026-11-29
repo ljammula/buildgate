@@ -242,7 +242,7 @@ per-request flag is needed for them:
 
 | What | Where | How |
 |---|---|---|
-| The repo's checks: `verify_command`, `required_binaries`, `gates:`, and a `sandbox:` block when the build needs `npm ci` or similar | `.factory.yml` at the repo root, committed | `quickstart` writes one into a repo that has none; `factoryd doctor -fix -workspace <repo>` offers a minimal one ([`.factory.yml`](#factoryyml--commit-per-repo-defaults-once), [reference](USAGE_REFERENCE.md#factoryyml-reference)) |
+| The repo's checks: `verify_command`, `required_binaries`, `gates:`, and a `sandbox:` block when the build needs `npm ci` or similar | `.factory.yml` at the repo root, committed | `quickstart` writes one into a repo that has none; `factoryd doctor -target-repo <repo> -fix` offers the same one ([`.factory.yml`](#factoryyml--commit-per-repo-defaults-once), [reference](USAGE_REFERENCE.md#factoryyml-reference)) |
 | The model route, model and coding agent, for the whole machine | Session config (`routes:`/`models:`/`roles:`, `data_dir`) | `factoryd setup`, or the prompts of `quickstart` ([Model routes](USAGE_REFERENCE.md#model-routes)) |
 | Which session config (profile) a command reads | `-config <profile>` on one command, or the active profile | `factoryd use <profile>` lists the profiles and makes one active |
 
@@ -392,7 +392,7 @@ new shape, `factoryd cancel <id>` and submit it again.
 | Pick a model route | Detects an existing Codex/Copilot/Anthropic login and offers it first (`-route` to pick explicitly: `openai`/`anthropic`/`copilot`/`chatgpt-codex`); lists models, picks a usable one, warns on a weak model | `factoryd init-config`, edit, `factoryd doctor -list-models` |
 | Start the worker | Detached, tracked for this session, survives you closing this terminal | `factoryd worker` |
 | Start the console | Reuses one already running, else spawns one; opens the tokenized link (`-no-serve` to skip, `-no-open` to skip only the browser open) | `factoryd serve` |
-| Check the verify commands | Before a repository's first request, and before asking for the goal: runs the verify command, and the full-suite command when it differs, in the sandbox with no model call; stops with the halt sentence when either fails | `factoryd -baseline-check -workspace <repo>` |
+| Check the verify commands | Before a request, and before asking for the goal, unless a passed check is on record for the same `.factory.yml` and `AGENTS.md`: runs the verify command, and the full-suite command when it differs, in the sandbox with no model call; stops with the halt sentence when either fails | `factoryd -baseline-check -workspace <repo>` |
 | Submit the request | Prints the request id, the `approve` command and a console link | `factoryd submit -verify-command "..." <repo> "<task>"` |
 
 Non-interactively (or a non-terminal stdin, detected automatically),

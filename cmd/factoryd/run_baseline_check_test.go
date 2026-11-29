@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -77,13 +78,13 @@ func TestFinishBaselineCheck(t *testing.T) {
 	}
 	passed := filepath.Join(t.TempDir(), "baseline-checks", "check-a")
 	write(passed, run.StateSliceRunning)
-	finishBaselineCheck(passed)
+	finishBaselineCheck(passed, nil)
 	if _, err := os.Stat(passed); !os.IsNotExist(err) {
 		t.Errorf("a passed check left %s: %v", passed, err)
 	}
 	failed := filepath.Join(t.TempDir(), "baseline-checks", "check-b")
 	logPath := write(failed, run.StateHalted)
-	finishBaselineCheck(failed)
+	finishBaselineCheck(failed, nil)
 	if _, err := os.Stat(logPath); err != nil {
 		t.Errorf("a failed check lost its log: %v", err)
 	}
@@ -138,7 +139,7 @@ func TestBaselineCheckFailurePrintsDetailsAndTimings(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	out := captureStderr(t, func() { finishBaselineCheck(checkDir) })
+	out := captureStderr(t, func() { finishBaselineCheck(checkDir, nil) })
 	for _, want := range []string{
 		"baseline check: verify 2.345s: failed: TestSSL",
 		"baseline check: full suite 1.5s: failed: exit 2; full suite failed its tests",
@@ -166,7 +167,7 @@ func TestBaselineCheckFailurePrintsAFullSuiteLeftover(t *testing.T) {
 	if err := r.Save(dataDir); err != nil {
 		t.Fatal(err)
 	}
-	out := captureStderr(t, func() { finishBaselineCheck(checkDir) })
+	out := captureStderr(t, func() { finishBaselineCheck(checkDir, nil) })
 	if want := "baseline check: full suite 2s: passed, but the command leaves coverage.xml"; !strings.Contains(out, want) {
 		t.Errorf("output=%q, want %q", out, want)
 	}
@@ -192,8 +193,9 @@ func TestDoctorCheckBaseline(t *testing.T) {
 	}
 }
 
-// quickstart runs the check before a repository's first request only, and a
-// failed check stops it with the check's sentence.
+// quickstart runs the check unless a passed check on this exact HEAD
+// (same .factory.yml and AGENTS.md blobs) is on record, and a failed check
+// stops it with the check's sentence. An earlier request proves nothing.
 func TestQuickstartBaselineCheck(t *testing.T) {
 	dp := newTestDeps(t)
 	var calls [][]string
@@ -202,18 +204,151 @@ func TestQuickstartBaselineCheck(t *testing.T) {
 		calls = append(calls, args)
 		return errors.New("workflow error: baseline verify failed: exit 1. No model call was made (type: BaselineVerifyFailure, retryable: false)")
 	}
-	dataDir, repo := t.TempDir(), t.TempDir()
-	err := quickstartBaselineCheck(dp, io.Discard, "/cfg.yml", dataDir, repo, "", "make test", true)
+	dataDir := t.TempDir()
+	repo := commitFiles(t, map[string]string{".factory.yml": "verify_command: make test\n", "AGENTS.md": "a\n"})
+	err := quickstartBaselineCheck(dp, io.Discard, "/cfg.yml", dataDir, repo, "", "make test")
 	if err == nil || !strings.HasPrefix(err.Error(), "baseline verify failed: exit 1") || len(calls) != 1 {
 		t.Fatalf("first request: err=%v calls=%v, want the check run and its sentence", err, calls)
 	}
 	if !slices.Equal(calls[0], []string{"-baseline-check", "-workspace", repo, "-data-dir", dataDir, "-config", "/cfg.yml", "-verify-command", "make test"}) {
 		t.Errorf("args = %v", calls[0])
 	}
+	// An earlier request is not a passed check.
 	if err := request.New("req-1", repo, "p", request.Source{}, time.Now()).Save(dataDir); err != nil {
 		t.Fatal(err)
 	}
-	if err := quickstartBaselineCheck(dp, io.Discard, "/cfg.yml", dataDir, repo, "", "", false); err != nil || len(calls) != 1 {
-		t.Fatalf("later request: err=%v calls=%d, want no check", err, len(calls))
+	if err := quickstartBaselineCheck(dp, io.Discard, "/cfg.yml", dataDir, repo, "", "make test"); err == nil || len(calls) != 2 {
+		t.Fatalf("earlier request, no record: err=%v calls=%d, want the check run", err, len(calls))
+	}
+	// A passed check on this HEAD skips it.
+	if err := recordPassedBaseline(dp, dataDir, repo, "", "make test", "make test", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := quickstartBaselineCheck(dp, io.Discard, "/cfg.yml", dataDir, repo, "", "make test"); err != nil || len(calls) != 2 {
+		t.Fatalf("matching record: err=%v calls=%d, want no check", err, len(calls))
+	}
+	// A record whose .factory.yml blob differs from HEAD's does not.
+	rec, err := readBaselineRecord(dataDir, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.FactoryYMLBlob = "0000000000000000000000000000000000000000"
+	if err := writeBaselineRecord(dataDir, repo, rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := quickstartBaselineCheck(dp, io.Discard, "/cfg.yml", dataDir, repo, "", "make test"); err == nil || len(calls) != 3 {
+		t.Fatalf("stale .factory.yml blob: err=%v calls=%d, want the check run", err, len(calls))
+	}
+	// An unreadable record runs it too.
+	if err := os.WriteFile(baselineRecordPath(dataDir, repo), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := quickstartBaselineCheck(dp, io.Discard, "/cfg.yml", dataDir, repo, "", "make test"); err == nil || len(calls) != 4 {
+		t.Fatalf("unreadable record: err=%v calls=%d, want the check run", err, len(calls))
+	}
+}
+
+// The verify command quickstart resolved reaches the baseline even when it
+// was detected, not passed as a flag: the check would otherwise run the
+// flag default.
+func TestQuickstartBaselineCheckGetsTheDetectedVerifyCommand(t *testing.T) {
+	dp := newTestDeps(t)
+	var got []string
+	dp.host.(*fakeHost).baselineCheckFn = func(args []string) error { got = args; return nil }
+	repo := commitFiles(t, map[string]string{"go.mod": "module m\n"})
+	verify, _ := detectVerifyCommand(repo)
+	if verify == "" {
+		t.Fatal("fixture detects no verify command")
+	}
+	if err := quickstartBaselineCheck(dp, io.Discard, "", t.TempDir(), repo, "", verify); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(got, "-verify-command") || !slices.Contains(got, verify) {
+		t.Fatalf("args = %v, want -verify-command %q", got, verify)
+	}
+}
+
+// A passed check records the commit and the blob ids of .factory.yml and
+// AGENTS.md under the operator's data dir; a halted one records nothing.
+func TestFinishBaselineCheckRecordsAPass(t *testing.T) {
+	dp := newTestDeps(t)
+	repo := commitFiles(t, map[string]string{".factory.yml": "verify_command: x\n"})
+	opData := t.TempDir()
+	record := func() error { return recordPassedBaseline(dp, opData, repo, "", "x", "y", time.Now()) }
+	mk := func(name string, state run.State, marker bool) string {
+		checkDir := filepath.Join(opData, "baseline-checks", name)
+		r := &run.Run{ID: "baseline-check-1", State: state}
+		if err := r.Save(filepath.Join(checkDir, "data")); err != nil {
+			t.Fatal(err)
+		}
+		if marker {
+			if err := os.WriteFile(filepath.Join(checkDir, "data", baselineCheckPassedMarker), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return checkDir
+	}
+	finishBaselineCheck(mk("check-halted", run.StateHalted, false), record)
+	if _, err := readBaselineRecord(opData, repo); err == nil {
+		t.Fatal("a halted check left a record")
+	}
+	finishBaselineCheck(mk("check-unmarked", run.StateSliceRunning, false), record)
+	if _, err := readBaselineRecord(opData, repo); err == nil {
+		t.Fatal("a check that never reported a pass left a record")
+	}
+	finishBaselineCheck(mk("check-passed", run.StateSliceRunning, true), record)
+	rec, err := readBaselineRecord(opData, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := strings.TrimSpace(gitOutput(t, repo, "rev-parse", "HEAD"))
+	yml := strings.TrimSpace(gitOutput(t, repo, "rev-parse", "HEAD:.factory.yml"))
+	if rec.Commit != head || rec.FactoryYMLBlob != yml || rec.AgentsBlob != "" || rec.Repository != strings.TrimSpace(gitOutput(t, repo, "rev-parse", "--show-toplevel")) || rec.VerifyCommand != "x" || rec.FullSuiteCommand != "y" || rec.CheckedAt == "" {
+		t.Fatalf("record = %+v, want commit %s, .factory.yml blob %s, no AGENTS.md", rec, head, yml)
+	}
+	if info, err := os.Stat(baselineRecordPath(opData, repo)); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("record file: %v %v", info, err)
+	}
+}
+
+func gitOutput(t *testing.T, repo string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", repo}, args...)...).Output()
+	if err != nil {
+		t.Fatalf("git %v: %v", args, err)
+	}
+	return string(out)
+}
+
+// The record names the commit the check read .factory.yml from, not the
+// HEAD a later commit moved to while the check ran.
+func TestRecordPassedBaselineNamesTheCheckedCommit(t *testing.T) {
+	dp := newTestDeps(t)
+	repo := commitFiles(t, map[string]string{".factory.yml": "verify_command: a\n"})
+	git := func(args ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...).Output()
+		if err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	checked, checkedBlob := git("rev-parse", "HEAD"), git("rev-parse", "HEAD:.factory.yml")
+	if err := os.WriteFile(filepath.Join(repo, ".factory.yml"), []byte("verify_command: b\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("commit", "-q", "-am", "later")
+	opData := t.TempDir()
+	if err := recordPassedBaseline(dp, opData, repo, checked, "a", "a", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := readBaselineRecord(opData, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Commit != checked || rec.FactoryYMLBlob != checkedBlob {
+		t.Fatalf("record = %s %s, want the checked commit %s and its blob %s", rec.Commit, rec.FactoryYMLBlob, checked, checkedBlob)
+	}
+	if baselineRecordCurrent(dp, opData, repo) {
+		t.Fatal("a record of the older .factory.yml is current for the later HEAD")
 	}
 }
