@@ -395,6 +395,11 @@ func (o *onboarding) commitAndPropose(ctx context.Context, missing []string, has
 		fmt.Fprintf(o.w, "\nThe pull request was not opened; the branch %s stays in %s.\n", onboardingBranch, o.repo)
 		return "", fmt.Errorf("open the onboarding pull request: %w", err)
 	}
+	// The pull request holds the branch on origin now. The local copy would
+	// only block the next onboarding once the pull request is merged.
+	if err := wsisolation.DeleteBranch(ctx, o.repo, onboardingBranch); err != nil {
+		fmt.Fprintf(o.w, "\nThe local branch %s could not be removed (%v); delete it once the pull request is merged.\n", onboardingBranch, err)
+	}
 	fmt.Fprintf(o.w, "\nOpened %s\nMerging it is yours: merge it, then run quickstart (or submit) again.\n", url)
 	return url, nil
 }

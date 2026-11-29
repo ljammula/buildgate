@@ -363,7 +363,12 @@ func approvedOnboarding(t *testing.T) (f *onboardingFixture, sha, hash, head str
 	if err != nil || out.PRURL != f.opener.url {
 		t.Fatalf("outcome %+v, err %v", out, err)
 	}
-	return f, f.git("rev-parse", "refs/heads/"+onboardingBranch), hash, head
+	// The local branch is gone once the pull request opened: the commit is
+	// the outcome's, checked against HEAD's child below by each test.
+	if out.Commit == "" || f.git("rev-parse", out.Commit+"^") != head {
+		t.Fatalf("onboarding commit %q is not a child of HEAD %s", out.Commit, head)
+	}
+	return f, out.Commit, hash, head
 }
 
 func TestOnboardingCommitsExactlyTheApprovedFiles(t *testing.T) {
@@ -417,6 +422,9 @@ func TestOnboardingOpensOneReadyPullRequestWithTheFactsInItsBody(t *testing.T) {
 	}
 	if f.opener.calledBranch != onboardingBranch || f.opener.calledHeadSHA != sha || f.opener.calledBase != "main" || f.opener.calledTitle != "Add buildgate onboarding files" || f.opener.calledWorkspaceDir != f.repo {
 		t.Errorf("pull request = branch %q head %q base %q title %q dir %q", f.opener.calledBranch, f.opener.calledHeadSHA, f.opener.calledBase, f.opener.calledTitle, f.opener.calledWorkspaceDir)
+	}
+	if f.branchExists() {
+		t.Error("the local onboarding branch is left after the pull request opened; it would block the next onboarding")
 	}
 	for _, want := range []string{"`AGENTS.md`", "`.factory.yml`", hash, "verify: passed in 3s", "full suite: passed in 9s", "merging this pull request is the operator's"} {
 		if !strings.Contains(f.opener.calledBody, want) {
@@ -530,10 +538,11 @@ func TestOnboardingRecordsTheSandboxApprovalFromTheOnboardingCommit(t *testing.T
 	}
 	cfg := f.config()
 	cfg.ApproveHash = f.printedHash()
-	if _, err := f.run(cfg); err != nil {
+	out, err := f.run(cfg)
+	if err != nil {
 		t.Fatal(err)
 	}
-	sha := f.git("rev-parse", "refs/heads/"+onboardingBranch)
+	sha := out.Commit
 	onboarded, err := projectconfig.Parse([]byte(f.git("show", sha+":.factory.yml") + "\n"))
 	if err != nil || onboarded.Sandbox == nil {
 		t.Fatalf("the committed .factory.yml has no sandbox block: %v", err)
@@ -554,7 +563,6 @@ func TestOnboardingRecordsTheSandboxApprovalFromTheOnboardingCommit(t *testing.T
 	if block, commit, err := sc.blockAt(sha); err != nil || block == nil || commit != sha {
 		t.Errorf("blockAt(%s) = %v, %q, %v", sha, block, commit, err)
 	}
-	f.git("branch", "-D", onboardingBranch)
 	f.requireUntouched(head)
 }
 
