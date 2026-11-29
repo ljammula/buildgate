@@ -285,11 +285,25 @@ func (c *Config) Validate() error {
 // case that cannot honor it (a directory outside git, or a repository
 // with nothing committed yet, where there is no committed tree to read).
 func Load(workspaceDir string) (*Config, bool, error) {
+	return LoadAt(workspaceDir, "")
+}
+
+// LoadAt is Load of the .factory.yml as commit holds it, read from git
+// objects in workspaceDir's repository, never from the worktree. An empty
+// commit is Load: the committed HEAD revision. A commit that is not in the
+// repository is an error.
+func LoadAt(workspaceDir, commit string) (*Config, bool, error) {
 	abs, err := filepath.Abs(workspaceDir)
 	if err != nil {
 		return nil, false, fmt.Errorf("resolve %s: %w", workspaceDir, err)
 	}
-	data, found, err := readCommitted(abs)
+	var data []byte
+	var found bool
+	if commit == "" {
+		data, found, err = readCommitted(abs)
+	} else {
+		data, found, err = readCommittedAt(abs, commit)
+	}
 	if err != nil {
 		return nil, false, err
 	}
@@ -399,6 +413,11 @@ func ConfirmReadCommit(workspaceDir, before, sha256Hex string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve %s: %w", workspaceDir, err)
 	}
+	return confirmCommitHolds(abs, head, sha256Hex)
+}
+
+// confirmCommitHolds returns head when its .factory.yml hashes to sha256Hex.
+func confirmCommitHolds(abs, head, sha256Hex string) (string, error) {
 	// The same read Load makes, by commit id rather than by HEAD.
 	data, showErr := exec.Command("git", "-C", abs, "show", head+":"+FileName).Output()
 	got := ""
@@ -410,6 +429,35 @@ func ConfirmReadCommit(workspaceDir, before, sha256Hex string) (string, error) {
 		return "", fmt.Errorf("%s as commit %s holds it is not the file that was read (HEAD moved while it was read); run again", FileName, head)
 	}
 	return head, nil
+}
+
+// readCommittedAt returns .factory.yml as commit holds it. The commit must
+// exist: unlike readCommitted it has no worktree fallback.
+func readCommittedAt(abs, commit string) ([]byte, bool, error) {
+	if err := exec.Command("git", "-C", abs, "cat-file", "-e", commit+"^{commit}").Run(); err != nil {
+		return nil, false, fmt.Errorf("commit %s is not in the repository at %s", commit, abs)
+	}
+	data, err := exec.Command("git", "-C", abs, "show", commit+":"+FileName).Output()
+	if err != nil {
+		return nil, false, nil
+	}
+	return data, true, nil
+}
+
+// ConfirmReadCommitAt is ConfirmReadCommit for a LoadAt of commit: it returns
+// the full id of commit after proving that its .factory.yml hashes to
+// sha256Hex ("" when LoadAt found no file, which the commit must then lack
+// too).
+func ConfirmReadCommitAt(workspaceDir, commit, sha256Hex string) (string, error) {
+	abs, err := filepath.Abs(workspaceDir)
+	if err != nil {
+		return "", fmt.Errorf("resolve %s: %w", workspaceDir, err)
+	}
+	full, err := exec.Command("git", "-C", abs, "rev-parse", "--verify", "-q", commit+"^{commit}").Output()
+	if err != nil {
+		return "", fmt.Errorf("commit %s is not in the repository at %s", commit, abs)
+	}
+	return confirmCommitHolds(abs, strings.TrimSpace(string(full)), sha256Hex)
 }
 
 // readWorktreeFile is the fallback path for a directory with no committed
@@ -459,23 +507,6 @@ func warnOnce(path, reason string, content []byte, format string, args ...any) {
 	}
 	warnedReasons[key] = true
 	log.Printf(format, args...)
-}
-
-// NoteReminderShown suppresses warnIfWorktreeDiverges's "not committed"
-// warning for path, as if it had already been logged -- `factoryd
-// quickstart` calls this right after writing a fresh .factory.yml and
-// printing its own commit reminder (factoryYMLCommitReminder), so the
-// operator doesn't then see projectconfig's own "exists in the worktree
-// but is not committed" warning repeat the same information moments
-// later.
-func NoteReminderShown(path string) {
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return
-	}
-	warnedMu.Lock()
-	defer warnedMu.Unlock()
-	warnedReasons[warnKey(path, warnReasonNotCommitted, content)] = true
 }
 
 // warnIfWorktreeDiverges logs when root's worktree copy of .factory.yml is

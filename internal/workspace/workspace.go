@@ -523,6 +523,44 @@ func AddScratchWorktree(ctx context.Context, repoDir, worktreePath, rev string) 
 	return nil
 }
 
+// AddBranchWorktree is AddScratchWorktree on a new branch: `git worktree add
+// -b branch worktreePath rev`, with no hook run and the git metadata lock held.
+// The branch is created at rev; an existing branch of that name is an error.
+func AddBranchWorktree(ctx context.Context, repoDir, worktreePath, branch, rev string) error {
+	unlock, err := lockGitMetadataContext(ctx, repoDir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	_, _ = scratchGit(ctx, repoDir, "worktree", "prune")
+	if out, err := scratchGit(ctx, repoDir, "worktree", "add", "-b", branch, worktreePath, rev); err != nil {
+		return fmt.Errorf("git worktree add -b %s: %w: %s", branch, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// DeleteBranch removes the local branch (`git branch -D`), with no hook run
+// and the git metadata lock held.
+func DeleteBranch(ctx context.Context, repoDir, branch string) error {
+	unlock, err := lockGitMetadataContext(ctx, repoDir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if out, err := scratchGit(ctx, repoDir, "branch", "-D", branch); err != nil {
+		return fmt.Errorf("git branch -D %s: %w: %s", branch, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// HostGit runs one git command in dir under ctx the way a scratch worktree's
+// calls run: no hook, no file-system monitor, no user or system
+// configuration (HardenedGitArgs, HardenedGitEnv). Its output is combined
+// standard output and error.
+func HostGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	return scratchGit(ctx, dir, args...)
+}
+
 // RemoveScratchWorktree is RemoveWorktreeOnly under ctx: it gives up when ctx
 // ends before the git metadata lock is free, leaving the worktree in place.
 func RemoveScratchWorktree(ctx context.Context, repoDir, worktreePath string) error {

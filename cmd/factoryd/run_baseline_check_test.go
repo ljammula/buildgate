@@ -191,6 +191,14 @@ func TestDoctorCheckBaseline(t *testing.T) {
 	if c.Err == nil || c.Advisory || c.Err.Error() != "baseline verify failed: exit 3. No model call was made" {
 		t.Fatalf("failed check row = %+v", c)
 	}
+	// -fix on a HEAD the onboarding flow will add files to checks the
+	// onboarding commit instead: HEAD is not run.
+	ran = false
+	in.baselineCheck = func(string) error { ran = true; return nil }
+	in.onboardingPending = true
+	if c := doctorCheckBaseline(in, 0); ran || c.Err == nil || !c.Advisory || !strings.Contains(c.Err.Error(), "onboarding commit") {
+		t.Fatalf("onboarding pending: ran=%v row=%+v, want skipped for the onboarding commit", ran, c)
+	}
 }
 
 // quickstart runs the check unless a passed check on this exact HEAD
@@ -221,7 +229,7 @@ func TestQuickstartBaselineCheck(t *testing.T) {
 		t.Fatalf("earlier request, no record: err=%v calls=%d, want the check run", err, len(calls))
 	}
 	// A passed check on this HEAD skips it.
-	if err := recordPassedBaseline(dp, dataDir, repo, "", "make test", "make test", time.Now()); err != nil {
+	if err := recordPassedBaseline(dp, dataDir, repo, "", "make test", "make test", baselineResults{}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if err := quickstartBaselineCheck(dp, io.Discard, "/cfg.yml", dataDir, repo, "", "make test"); err != nil || len(calls) != 2 {
@@ -274,7 +282,9 @@ func TestFinishBaselineCheckRecordsAPass(t *testing.T) {
 	dp := newTestDeps(t)
 	repo := commitFiles(t, map[string]string{".factory.yml": "verify_command: x\n"})
 	opData := t.TempDir()
-	record := func() error { return recordPassedBaseline(dp, opData, repo, "", "x", "y", time.Now()) }
+	record := func() error {
+		return recordPassedBaseline(dp, opData, repo, "", "x", "y", baselineResults{}, time.Now())
+	}
 	mk := func(name string, state run.State, marker bool) string {
 		checkDir := filepath.Join(opData, "baseline-checks", name)
 		r := &run.Run{ID: "baseline-check-1", State: state}
@@ -338,7 +348,7 @@ func TestRecordPassedBaselineNamesTheCheckedCommit(t *testing.T) {
 	}
 	git("commit", "-q", "-am", "later")
 	opData := t.TempDir()
-	if err := recordPassedBaseline(dp, opData, repo, checked, "a", "a", time.Now()); err != nil {
+	if err := recordPassedBaseline(dp, opData, repo, checked, "a", "a", baselineResults{}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	rec, err := readBaselineRecord(opData, repo)

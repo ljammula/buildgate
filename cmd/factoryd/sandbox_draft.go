@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"buildgate/internal/languageprofile"
@@ -18,9 +17,9 @@ var sandboxRegistryOfEcosystem = map[string]string{"npm": "npm", "PyPI": "pypi",
 
 // sandboxBlockDraft is the `sandbox:` block a repository's one detected
 // language profile suggests, as .factory.yml text, or "" when the profile has
-// no install candidate or its lockfile is absent. The operator reviews and
-// commits it, then approves it (factoryd sandbox approve); nothing here
-// writes or approves anything.
+// no install candidate or its lockfile is absent. The operator reads it in the onboarding
+// pull request's diff and approves that (doctor -approve-onboarding);
+// nothing here writes or approves anything.
 func sandboxBlockDraft(repoRoot string) string {
 	matches, err := languageprofile.Detect(repoRoot)
 	if err != nil || len(matches) != 1 {
@@ -54,16 +53,6 @@ func sandboxBlockDraft(repoRoot string) string {
 	fmt.Fprintf(&b, "  cache_paths: [%s]\n", quotedYAMLList(profile.CachePaths))
 	fmt.Fprintf(&b, "  registries: [%s]\n", strings.Join(registries, ", "))
 	return b.String()
-}
-
-// sandboxDraftNote is the line printed after a .factory.yml that carries a
-// drafted sandbox block was written: commit it, then approve the block.
-func sandboxDraftNote(repoRoot string) string {
-	if sandboxBlockDraft(repoRoot) == "" {
-		return ""
-	}
-	q := strconv.Quote(repoRoot)
-	return fmt.Sprintf("The file includes a sandbox: block drafted from the detected language profile. After committing it, run `factoryd sandbox show -repo %s` to read it and `factoryd sandbox approve -repo %s` to approve it: runs against this repository are refused until you do.", q, q)
 }
 
 // factoryYMLWithSandbox is factoryYMLContent plus the drafted sandbox block

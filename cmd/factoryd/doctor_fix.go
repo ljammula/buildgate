@@ -31,7 +31,7 @@ func doctorRegisterYesFlag(flags *flag.FlagSet) *bool {
 // today with verify_command resolved some other way
 // (an explicit -verify-command, or detectVerifyCommand's own Makefile or
 // language-profile fallback) -- a missing .factory.yml is a usability
-// gap (`factoryd doctor -fix -yes` closes it), not a broken configuration.
+// gap (`factoryd doctor -target-repo <repo> -fix` closes it), not a broken configuration.
 func doctorCheckFactoryYML(workspace string) doctorCheck {
 	name := fmt.Sprintf("%s present in workspace", projectconfig.FileName)
 	path := filepath.Join(workspace, projectconfig.FileName)
@@ -43,7 +43,7 @@ func doctorCheckFactoryYML(workspace string) doctorCheck {
 	return doctorCheck{
 		Name:     name,
 		Err:      fmt.Errorf("%s has no %s -- verify_command falls back to flags or detection instead of a committed default", workspace, projectconfig.FileName),
-		Fix:      "run `factoryd doctor -fix -yes` (or `-fix` and confirm) to write a minimal one",
+		Fix:      "run `factoryd doctor -target-repo <repo> -fix`: it drafts one, shows you the diff, and on your approval opens a pull request that adds it",
 		Advisory: true,
 	}
 }
@@ -82,10 +82,6 @@ func doctorFixConfirm(p *quickstartPrompter, w io.Writer, yes, interactive bool,
 // retroactively change the checks slice this same invocation already
 // collected.
 //
-//   - (a) workspace has no committed .factory.yml -- write a minimal one
-//     via factoryYMLContent (the content quickstart writes too), with
-//     verify_command pre-filled via detectVerifyCommand
-//     when it finds one.
 //   - (b) the resolved session config (sessionconfig.LoadDefault) is
 //     missing one or more release_* keys -- append them via the exact
 //     same quickstartBackfillReleaseDefaults/quickstartAppendReleaseDefaultsText
@@ -114,30 +110,6 @@ func doctorApplyFixes(checks []doctorCheck, workspace, dataDir string, dataDirEx
 		interactive = quickstartStdinIsInteractive(f)
 	}
 	p := newQuickstartPrompter(stdin)
-
-	// (a) .factory.yml
-	if workspace != "" {
-		path := filepath.Join(workspace, projectconfig.FileName)
-		// Lstat, not Stat (an adversarial review): a symlink at
-		// this exact path must never be silently followed and either
-		// "found" (masking a real absence) or overwritten through --
-		// os.IsNotExist(err) on an Lstat only true-negatives when nothing
-		// at all is there, symlink included.
-		if _, err := os.Lstat(path); os.IsNotExist(err) {
-			verifyCommand, _ := detectVerifyCommand(workspace)
-			desc := fmt.Sprintf("write a minimal %s to %s", projectconfig.FileName, path)
-			if doctorFixConfirm(p, w, yes, interactive, desc) {
-				if err := writeDraftedFactoryYML(workspace, verifyCommand); err != nil {
-					fmt.Fprintf(w, "could not write %s: %v\n", path, err)
-				} else {
-					fmt.Fprintf(w, "wrote %s. %s\n", path, factoryYMLCommitReminder())
-					if note := sandboxDraftNote(workspace); note != "" {
-						fmt.Fprintln(w, note)
-					}
-				}
-			}
-		}
-	}
 
 	// (b) session config release_* keys
 	if cfg, cfgPath, found, err := loadConfigForPath(configPath); err == nil && found {
@@ -332,16 +304,18 @@ func doctorFixRepository(workspace, targetRepo string) string {
 	return workspace
 }
 
-// writeDraftedFactoryYML is the one writer of a new .factory.yml, for
-// quickstart and doctor -fix: the verify command, the commented gates
-// example and the language profile's sandbox draft, created exclusively
-// (writeFactoryYMLExclusive) and never through a symlinked directory.
-func writeDraftedFactoryYML(repoRoot, verifyCommand string) error {
-	path := filepath.Join(repoRoot, projectconfig.FileName)
-	if err := rejectSymlinkedAncestor(repoRoot, path); err != nil {
+// writeDraftedFactoryYML is the one writer of a new .factory.yml, for the
+// onboarding of quickstart and doctor -fix: the verify command, the commented
+// gates example and the language profile's sandbox draft, detected from
+// detectRoot (the repository) and created in installDir (the candidate
+// directory, never the repository), exclusively (writeFactoryYMLExclusive)
+// and never through a symlinked directory.
+func writeDraftedFactoryYML(detectRoot, installDir, verifyCommand string) error {
+	path := filepath.Join(installDir, projectconfig.FileName)
+	if err := rejectSymlinkedAncestor(installDir, path); err != nil {
 		return err
 	}
-	return writeFactoryYMLExclusive(path, factoryYMLWithSandbox(repoRoot, verifyCommand))
+	return writeFactoryYMLExclusive(path, factoryYMLWithSandbox(detectRoot, verifyCommand))
 }
 
 // doctorRefreshFactoryYMLCheck re-evaluates the .factory.yml row after -fix

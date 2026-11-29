@@ -179,7 +179,7 @@ func doctorTargetRepoSubmitChecks(repo string) []doctorCheck {
 	var checks []doctorCheck
 	if err := requestsubmit.RequireAgentsFile(abs); err != nil {
 		checks = append(checks, doctorCheck{Name: run.RootInstructionFile + " for " + repo, Err: err,
-			Fix: "run `factoryd doctor -target-repo <repo> -fix` to draft it in the sandbox, review and commit the uncommitted file, then run this again; submit, quickstart and a run read committed HEAD"})
+			Fix: "run `factoryd doctor -target-repo <repo> -fix` to draft it in the sandbox and, on your approval, open a pull request that adds it; merge it, then run this again. submit and a run read committed HEAD"})
 	} else {
 		checks = append(checks, doctorCheck{Name: run.RootInstructionFile + " for " + repo + ": committed at HEAD"})
 	}
@@ -415,6 +415,9 @@ func doctorCheckBaseline(in doctorInputs, failedBefore int) doctorCheck {
 	}
 	if failedBefore > 0 {
 		return doctorCheck{Name: name, Err: errors.New("skipped: fix the failures above first"), Advisory: true}
+	}
+	if in.onboardingPending {
+		return doctorCheck{Name: name, Err: errors.New("skipped: HEAD lacks AGENTS.md or .factory.yml; -fix checks the onboarding commit instead"), Advisory: true}
 	}
 	if err := in.baselineCheck(in.targetRepo); err != nil {
 		return doctorCheck{Name: name, Err: errors.New(baselineCheckSentence(err)),

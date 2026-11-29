@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 
 	"buildgate/internal/forge"
 	"buildgate/internal/run"
+	"buildgate/internal/runner"
 	"buildgate/internal/workflow"
 )
 
@@ -52,13 +54,16 @@ func (tr *ticketRun) prepareBaselineCheck() error {
 		return fmt.Errorf("-baseline-check needs -workspace")
 	}
 	for name, set := range map[string]bool{
-		"-repository": *tr.repository != "", "-prior-run": *tr.priorRun != "", "-on-branch": *tr.onBranch != "",
+		"-repository": *tr.repository != "", "-prior-run": *tr.priorRun != "", "-on-branch": *tr.onBranch != "" && tr.baselineCommit() == "",
 		"-request-ticket": *tr.rf.requestTicket, "-open-pull-request": *tr.rf.openPullRequest, "-ticket-file": *tr.rf.ticketFile != "",
 		"-resume-worktree-of": *tr.rf.resumeWorktreeOf != "", "-run-id": *tr.rf.runID != "",
 	} {
 		if set {
 			return fmt.Errorf("-baseline-check checks the repository's HEAD on its own and builds nothing: it takes no %s", name)
 		}
+	}
+	if err := tr.requireBaselineCommitAtBranchTip(); err != nil {
+		return err
 	}
 	dataDir, err := filepath.Abs(*tr.dataDir)
 	if err != nil {
@@ -81,9 +86,35 @@ func (tr *ticketRun) prepareBaselineCheck() error {
 	*tr.fullSuiteCadence = 1
 	tr.atExit(func() {
 		finishBaselineCheck(checkDir, func() error {
-			return recordPassedBaseline(tr.dp, dataDir, tr.repositoryRoot, tr.projectConfigCommitSHA, tr.verifyCmd, *tr.fullSuiteCommand, time.Now())
+			results := readBaselineResults(filepath.Join(checkDir, "data", baselineCheckPassedMarker))
+			return recordPassedBaseline(tr.dp, dataDir, tr.repositoryRoot, tr.projectConfigCommitSHA, tr.verifyCmd, *tr.fullSuiteCommand, results, time.Now())
 		})
 	})
+	return nil
+}
+
+// requireBaselineCommitAtBranchTip checks -baseline-commit: a full commit id
+// of -workspace's repository that -on-branch names the tip of, so the check
+// builds on, and reads its files from, one and the same commit.
+func (tr *ticketRun) requireBaselineCommitAtBranchTip() error {
+	commit := tr.baselineCommit()
+	if commit == "" {
+		return nil
+	}
+	if *tr.onBranch == "" {
+		return fmt.Errorf("-baseline-commit needs -on-branch, the branch that is at that commit")
+	}
+	full, err := runner.GitResolveCommit(*tr.workspace, commit)
+	if err != nil {
+		return fmt.Errorf("-baseline-commit: %w", err)
+	}
+	tip, err := runner.GitRevParseRef(*tr.workspace, "refs/heads/"+*tr.onBranch)
+	if err != nil {
+		return fmt.Errorf("-baseline-commit: -on-branch: %w", err)
+	}
+	if tip != full {
+		return fmt.Errorf("-baseline-commit %s is not where branch %s is (%s)", full, *tr.onBranch, tip)
+	}
 	return nil
 }
 
@@ -198,17 +229,21 @@ func printBaselineCheckFailure(r *run.Run) {
 // no release; every other result is applied to the run record.
 func finishRunWorkflow(dp *deps, r *run.Run, opts runOptions, taskQueue string, result workflow.RunWorkflowResult) error {
 	if result.BaselineChecked {
-		if err := os.WriteFile(filepath.Join(opts.DataDir, baselineCheckPassedMarker), nil, 0o600); err != nil {
-			fmt.Fprintf(os.Stderr, "baseline check: could not mark the pass: %v\n", err)
-		}
 		baseline, _ := run.LoadBaselineVerify(run.Dir(opts.DataDir, opts.ID))
 		verifySummary, verifyDuration := "passed", int64(0)
 		if baseline != nil {
 			verifySummary, verifyDuration = baseline.Summary(), baseline.DurationMs
 		}
+		var results baselineResults
+		results.Verify = fmt.Sprintf("%s in %s", verifySummary, baselineCheckDuration(result.Attempts, run.BaselineVerifyAttemptKind, verifyDuration))
 		fmt.Printf("baseline check: verify %s: %s\n", baselineCheckDuration(result.Attempts, run.BaselineVerifyAttemptKind, verifyDuration), verifySummary)
 		if attempt, ok := baselineCheckAttempt(result.Attempts, run.FullSuiteVerifyAttemptKind); ok {
+			results.FullSuite = fmt.Sprintf("%s in %s", baselineCheckAttemptSummary(attempt), baselineCheckDuration(result.Attempts, run.FullSuiteVerifyAttemptKind, 0))
 			fmt.Printf("baseline check: full suite %s: %s\n", baselineCheckDuration(result.Attempts, run.FullSuiteVerifyAttemptKind, 0), baselineCheckAttemptSummary(attempt))
+		}
+		body, _ := json.Marshal(results)
+		if err := os.WriteFile(filepath.Join(opts.DataDir, baselineCheckPassedMarker), body, 0o600); err != nil {
+			fmt.Fprintf(os.Stderr, "baseline check: could not mark the pass: %v\n", err)
 		}
 		return nil
 	}

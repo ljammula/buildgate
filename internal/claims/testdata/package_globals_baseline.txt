@@ -17,7 +17,6 @@
 2 internal/evidence/round_logs_test.go TestRetainRoundLogsStopsAtTheTotalSizeKeepingTheLatestRounds maxRetainedRoundLogBytes
 2 internal/hostcontrol/autostart_test.go stubTemporalProbe TemporalPollInterval
 2 internal/hostcontrol/autostart_test.go stubTemporalProbe TemporalStartTimeout
-1 internal/projectconfig/projectconfig.go NoteReminderShown warnedReasons
 1 internal/projectconfig/projectconfig.go warnOnce warnedReasons
 2 internal/sandbox/commit_dir_snapshot_hardening_test.go TestCommitDirSnapshotDeadlineIsARefusal commitDirTimeout
 1 internal/sandbox/commit_dir_snapshot_test.go (*instructionRepo).takeSnapshot snapCounter

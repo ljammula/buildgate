@@ -281,6 +281,7 @@ type runFlags struct {
 	egressCABundle               *string
 	dataDir                      *string
 	baselineCheck                *bool
+	baselineCommit               *string
 	requireDeclaredScope         *bool
 	temporalAddress              *string
 	repository                   *string
@@ -349,6 +350,7 @@ func newRunFlags() (flags *flag.FlagSet, f runFlags) {
 	f.egressCABundle = flags.String("egress-ca-bundle", "", "PEM file of an extra CA, such as a TLS-inspecting proxy's, that the registry proxy and host-side model calls trust. Empty uses ~/.config/factoryd/build-ca.pem when it exists")
 	f.dataDir = flags.String("data-dir", "data", "internal: the data dir to use in place of the session config's data_dir")
 	f.baselineCheck = flags.Bool("baseline-check", false, "check that the repository's verify and full-suite commands pass in the sandbox, with no model call and nothing built. Takes -workspace, no ticket")
+	f.baselineCommit = flags.String("baseline-commit", "", "internal: with -baseline-check and -on-branch, the full id of the commit that branch is at. The check reads .factory.yml, AGENTS.md and the sandbox approval from it, not from HEAD")
 	f.requireDeclaredScope = flags.Bool("require-declared-scope", false, "halt before the build if the ticket does not declare Allowed-Files:")
 	f.temporalAddress = flags.String("temporal-address", "", "Temporal server address. Empty uses localhost:7233 and starts it with Docker if it is down; with FACTORYD_AUTOSTART=0 the address is required. An unreachable server halts the run")
 	f.repository = flags.String("repository", "", "repository name; runs that pass the same name run one at a time")
@@ -910,6 +912,8 @@ func (tr *ticketRun) applyProjectDefaults() error {
 		if err := tr.prepareBaselineCheck(); err != nil {
 			return err
 		}
+	} else if tr.baselineCommit() != "" {
+		return fmt.Errorf("-baseline-commit is only valid with -baseline-check")
 	}
 	if *tr.ticket == "" || *tr.workspace == "" || *tr.spec == "" {
 		tr.flags.Usage()
@@ -920,8 +924,8 @@ func (tr *ticketRun) applyProjectDefaults() error {
 	}
 	explicitFlags := map[string]bool{}
 	tr.flags.Visit(func(f *flag.Flag) { explicitFlags[f.Name] = true })
-	tr.headBeforeProjectConfig = projectconfig.HeadCommit(*tr.workspace)
-	if err := applyProjectConfigDefaults(explicitFlags, *tr.workspace, tr.verifyCommand, tr.fastCheckCommand, tr.rf.gateCommands, tr.releaseProtectedPaths, &tr.testPatterns, tr.meterTokenCeiling, tr.meterCostCeilingMicroUSD, *tr.meterTokenBudget, *tr.meterCostBudget); err != nil {
+	tr.headBeforeProjectConfig = tr.projectConfigBase()
+	if err := requestsubmit.ApplyProjectConfigDefaultsAt(tr.baselineCommit(), explicitFlags, *tr.workspace, tr.verifyCommand, tr.fastCheckCommand, tr.rf.gateCommands, tr.releaseProtectedPaths, &tr.testPatterns, tr.meterTokenCeiling, tr.meterCostCeilingMicroUSD, *tr.meterTokenBudget, *tr.meterCostBudget); err != nil {
 		return err
 	}
 	// gateCommands is rf.gateCommands' resolved values (post-
@@ -1299,7 +1303,7 @@ func (tr *ticketRun) checkProject() error {
 	// request whose repository lost the file since: no build starts on a
 	// repository with no AGENTS.md committed at its root. Not part of the
 	// project-bootstrap preflight, so -skip-project-check does not skip it.
-	if err := requestsubmit.RequireAgentsFile(*tr.workspace); err != nil {
+	if err := requestsubmit.RequireAgentsFileAt(*tr.workspace, tr.baselineCommit()); err != nil {
 		return fmt.Errorf("run not started: %w", err)
 	}
 	if !*tr.skipProjectCheck {
@@ -2747,6 +2751,23 @@ func resolvedGateCommands(flags map[string]*string) map[string]string {
 	return out
 }
 
+// baselineCommit is -baseline-commit, "" when it is not set.
+func (tr *ticketRun) baselineCommit() string {
+	if tr.rf.baselineCommit == nil {
+		return ""
+	}
+	return *tr.rf.baselineCommit
+}
+
+// projectConfigBase is the commit the run reads .factory.yml from: the one a
+// -baseline-commit check names, else the workspace's HEAD.
+func (tr *ticketRun) projectConfigBase() string {
+	if commit := tr.baselineCommit(); commit != "" {
+		return commit
+	}
+	return projectconfig.HeadCommit(*tr.workspace)
+}
+
 // applyCommittedProjectConfig reads the committed .factory.yml once: it sets
 // the full-suite command (unless a flag did), and records setup, autofix
 // and the file's hash. The values come from the committed file only, never
@@ -2754,7 +2775,7 @@ func resolvedGateCommands(flags map[string]*string) map[string]string {
 // (projectConfigCommitSHA), for a repository without the file too: the
 // commit whose .factory/ every sandbox of the run sees.
 func (tr *ticketRun) applyCommittedProjectConfig(fullSuiteExplicit bool) error {
-	cfg, found, err := projectconfig.Load(*tr.workspace)
+	cfg, found, err := projectconfig.LoadAt(*tr.workspace, tr.baselineCommit())
 	if err != nil {
 		return fmt.Errorf("load %s: %w", projectconfig.FileName, err)
 	}
@@ -2770,7 +2791,11 @@ func (tr *ticketRun) applyCommittedProjectConfig(fullSuiteExplicit bool) error {
 	// HEAD is the commit it was before the first read of the file
 	// (headBeforeProjectConfig) and that commit's file is the one just read,
 	// so the gate commands, setup and autofix all come from this commit.
-	tr.projectConfigCommitSHA, err = projectconfig.ConfirmReadCommit(*tr.workspace, tr.headBeforeProjectConfig, tr.projectConfigSHA256)
+	if commit := tr.baselineCommit(); commit != "" {
+		tr.projectConfigCommitSHA, err = projectconfig.ConfirmReadCommitAt(*tr.workspace, commit, tr.projectConfigSHA256)
+	} else {
+		tr.projectConfigCommitSHA, err = projectconfig.ConfirmReadCommit(*tr.workspace, tr.headBeforeProjectConfig, tr.projectConfigSHA256)
+	}
 	if err != nil {
 		return fmt.Errorf("load %s: %w", projectconfig.FileName, err)
 	}

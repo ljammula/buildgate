@@ -432,42 +432,6 @@ func TestLoadWarnsAgainAfterTheFileIsEdited(t *testing.T) {
 	}
 }
 
-// TestNoteReminderShownSuppressesNotCommittedWarning is the other half:
-// `factoryd quickstart` writes a fresh .factory.yml and prints its
-// own commit reminder, then calls NoteReminderShown so the very next Load
-// (submitRequest, moments later) doesn't repeat the same information as
-// projectconfig's own warning.
-func TestNoteReminderShownSuppressesNotCommittedWarning(t *testing.T) {
-	root := t.TempDir()
-	initGitRepo(t, root)
-	commitFile(t, root, "README.md", "placeholder\n")
-	path := filepath.Join(root, ".factory.yml")
-	if err := os.WriteFile(path, []byte("verify_command: \"make verify\"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	// warnIfWorktreeDiverges builds its own path from `git rev-parse
-	// --show-toplevel`'s output, which resolves symlinks (e.g. macOS's
-	// /var -> /private/var) that t.TempDir()'s own path may not have
-	// resolved yet -- match that so the (path, reason) key actually
-	// coincides, the same way quickstart's real factoryYMLPath (already
-	// git-toplevel-relative) would.
-	resolvedRoot, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	NoteReminderShown(filepath.Join(resolvedRoot, ".factory.yml"))
-
-	output := captureLog(t, func() {
-		if _, _, err := Load(root); err != nil {
-			t.Fatalf("Load: %v", err)
-		}
-	})
-	if strings.Contains(output, "is not committed") {
-		t.Errorf("expected the warning to be suppressed after NoteReminderShown, got: %q", output)
-	}
-}
-
 // TestLoadRepoWithNoCommitsFallsBackToWorktreeFile covers a freshly
 // `git init`ed repo with no HEAD yet: there is no committed tree to
 // prefer, so the worktree file is read directly. TestLoadValidConfig
@@ -701,5 +665,42 @@ func TestPROrderLoadsAndIsValidatedLikeAllowedPaths(t *testing.T) {
 		if _, err := load(yml); err == nil || !strings.Contains(err.Error(), "pr_order group") {
 			t.Errorf("%q: err = %v, want a refusal naming the pr_order group", yml, err)
 		}
+	}
+}
+
+// LoadAt reads the file as a given commit holds it: a commit that adds
+// .factory.yml is read while HEAD, which has none, is not.
+func TestLoadAtReadsTheCommitNotHEAD(t *testing.T) {
+	root := t.TempDir()
+	initGitRepo(t, root)
+	commitFile(t, root, "README.md", "x\n")
+	head := HeadCommit(root)
+	if out, err := exec.Command("git", "-C", root, "checkout", "-q", "-b", "other").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	commitFile(t, root, ".factory.yml", "verify_command: \"make other\"\n")
+	other := HeadCommit(root)
+	if out, err := exec.Command("git", "-C", root, "checkout", "-q", "-").CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+
+	if cfg, found, err := Load(root); err != nil || found || cfg != nil {
+		t.Fatalf("Load = %v, %v, %v; want no file at HEAD", cfg, found, err)
+	}
+	if cfg, found, err := LoadAt(root, head); err != nil || found || cfg != nil {
+		t.Fatalf("LoadAt(HEAD's commit) = %v, %v, %v; want no file", cfg, found, err)
+	}
+	cfg, found, err := LoadAt(root, other)
+	if err != nil || !found || cfg.VerifyCommand != "make other" {
+		t.Fatalf("LoadAt(other) = %+v, %v, %v", cfg, found, err)
+	}
+	if got, err := ConfirmReadCommitAt(root, other, cfg.SHA256); err != nil || got != other {
+		t.Errorf("ConfirmReadCommitAt = %q, %v", got, err)
+	}
+	if _, err := ConfirmReadCommitAt(root, head, cfg.SHA256); err == nil {
+		t.Error("ConfirmReadCommitAt accepted a hash the commit's file does not have")
+	}
+	if _, _, err := LoadAt(root, strings.Repeat("a", 40)); err == nil {
+		t.Error("LoadAt of a commit that is not in the repository did not fail")
 	}
 }

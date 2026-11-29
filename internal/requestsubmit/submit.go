@@ -89,11 +89,22 @@ func (r *Refusal) Unwrap() error { return r.Kind }
 // subdirectory). submit, quickstart, doctor -target-repo and the single-ticket
 // run share it; no flag or config key turns it off.
 func RequireAgentsFile(workspaceAbs string) error {
+	return RequireAgentsFileAt(workspaceAbs, "")
+}
+
+// RequireAgentsFileAt is RequireAgentsFile of the tree of commit, an empty
+// commit meaning HEAD: the check of a baseline run on a commit that is not
+// HEAD (the onboarding branch's).
+func RequireAgentsFileAt(workspaceAbs, commit string) error {
+	rev, where := "HEAD", "HEAD"
+	if commit != "" {
+		rev, where = commit, "commit "+commit
+	}
 	const fix = "have your coding agent write one at the repository root, review it and commit it. Prompt: \"" + AgentsFilePrompt + "\""
 	git := func(args ...string) ([]byte, error) {
 		return exec.Command("git", append([]string{"-C", workspaceAbs}, args...)...).Output()
 	}
-	if _, err := git("rev-parse", "--verify", "--quiet", "HEAD^{commit}"); err != nil {
+	if _, err := git("rev-parse", "--verify", "--quiet", rev+"^{commit}"); err != nil {
 		// git's own first line when it has one (a repository it refuses to
 		// read says why there); a checkout with no commit prints nothing.
 		reason := ""
@@ -104,27 +115,27 @@ func RequireAgentsFile(workspaceAbs string) error {
 		if reason != "" {
 			reason = " (git: " + reason + ")"
 		}
-		return fmt.Errorf("%s is not a git checkout with a commit at HEAD%s, so it has no committed %s: %s", workspaceAbs, reason, run.RootInstructionFile, fix)
+		return fmt.Errorf("%s is not a git checkout with a commit at %s%s, so it has no committed %s: %s", workspaceAbs, where, reason, run.RootInstructionFile, fix)
 	}
-	out, err := git("ls-tree", "--full-tree", "-z", "HEAD", "--", run.RootInstructionFile)
+	out, err := git("ls-tree", "--full-tree", "-z", rev, "--", run.RootInstructionFile)
 	if err != nil {
-		return fmt.Errorf("read %s at HEAD of %s: %w", run.RootInstructionFile, workspaceAbs, err)
+		return fmt.Errorf("read %s at %s of %s: %w", run.RootInstructionFile, where, workspaceAbs, err)
 	}
 	meta, name, _ := strings.Cut(strings.TrimSuffix(string(out), "\x00"), "\t")
 	fields := strings.Fields(meta) // mode type object
 	if name != run.RootInstructionFile || len(fields) != 3 {
-		return fmt.Errorf("%s has no %s committed at its root (read from git at HEAD, not the working tree): %s", workspaceAbs, run.RootInstructionFile, fix)
+		return fmt.Errorf("%s has no %s committed at its root (read from git at %s, not the working tree): %s", workspaceAbs, run.RootInstructionFile, where, fix)
 	}
 	if fields[0] != "100644" && fields[0] != "100755" {
-		return fmt.Errorf("%s at HEAD of %s is not a regular file: %s", run.RootInstructionFile, workspaceAbs, fix)
+		return fmt.Errorf("%s at %s of %s is not a regular file: %s", run.RootInstructionFile, where, workspaceAbs, fix)
 	}
 	blob, err := git("cat-file", "blob", fields[2])
 	if err != nil {
-		return fmt.Errorf("read %s at HEAD of %s: %w", run.RootInstructionFile, workspaceAbs, err)
+		return fmt.Errorf("read %s at %s of %s: %w", run.RootInstructionFile, where, workspaceAbs, err)
 	}
 	// A byte-order mark is all some editors save for an empty file.
 	if strings.TrimSpace(strings.TrimPrefix(string(blob), "\ufeff")) == "" {
-		return fmt.Errorf("%s at HEAD of %s is empty: %s", run.RootInstructionFile, workspaceAbs, fix)
+		return fmt.Errorf("%s at %s of %s is empty: %s", run.RootInstructionFile, where, workspaceAbs, fix)
 	}
 	return nil
 }
@@ -294,7 +305,14 @@ func addRepoGates(gateCommands map[string]*string, cfg *projectconfig.Config) []
 // uninterested in their values (requestsubmit's own Submit) passes an empty
 // map. nil takes none.
 func ApplyProjectConfigDefaults(explicit map[string]bool, workspaceDir string, verifyCommand, fastCheckCommand *string, gateCommands map[string]*string, releaseProtectedPaths *string, testPatterns *[]string, meterTokenCeiling *int, meterCostCeilingMicroUSD *int64, meterTokenBudget int, meterCostBudget int64) error {
-	cfg, found, err := projectconfig.Load(workspaceDir)
+	return ApplyProjectConfigDefaultsAt("", explicit, workspaceDir, verifyCommand, fastCheckCommand, gateCommands, releaseProtectedPaths, testPatterns, meterTokenCeiling, meterCostCeilingMicroUSD, meterTokenBudget, meterCostBudget)
+}
+
+// ApplyProjectConfigDefaultsAt is ApplyProjectConfigDefaults with the
+// .factory.yml of commit (HEAD when empty): a baseline run on a commit that
+// is not HEAD.
+func ApplyProjectConfigDefaultsAt(commit string, explicit map[string]bool, workspaceDir string, verifyCommand, fastCheckCommand *string, gateCommands map[string]*string, releaseProtectedPaths *string, testPatterns *[]string, meterTokenCeiling *int, meterCostCeilingMicroUSD *int64, meterTokenBudget int, meterCostBudget int64) error {
+	cfg, found, err := projectconfig.LoadAt(workspaceDir, commit)
 	if err != nil {
 		return fmt.Errorf("load %s: %w", projectconfig.FileName, err)
 	}

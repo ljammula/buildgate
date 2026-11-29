@@ -34,7 +34,29 @@ type baselineRecord struct {
 	AgentsBlob       string `json:"agents_blob"`
 	VerifyCommand    string `json:"verify_command"`
 	FullSuiteCommand string `json:"full_suite_command"`
-	CheckedAt        string `json:"checked_at"`
+	// VerifyResult and FullSuiteResult are what the check printed for each
+	// command: "passed in 1m2s". The onboarding pull request quotes them.
+	VerifyResult    string `json:"verify_result,omitempty"`
+	FullSuiteResult string `json:"full_suite_result,omitempty"`
+	CheckedAt       string `json:"checked_at"`
+}
+
+// baselineResults is what a passed baseline check leaves in its marker file
+// (baselineCheckPassedMarker) for the record: each command's outcome and wall
+// time as printed.
+type baselineResults struct {
+	Verify    string `json:"verify,omitempty"`
+	FullSuite string `json:"full_suite,omitempty"`
+}
+
+// readBaselineResults reads the marker's results; an empty or unreadable
+// marker has none.
+func readBaselineResults(path string) baselineResults {
+	var res baselineResults
+	if body, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(body, &res)
+	}
+	return res
 }
 
 // baselineRecordPath is the record's file for the repository rooted at root.
@@ -103,12 +125,13 @@ func gitBlobID(content []byte) string {
 // recordPassedBaseline records that the baseline check passed at commit, the
 // one the check read .factory.yml from (HEAD when empty: no committed
 // .factory.yml was read), not whatever HEAD is when it ends.
-func recordPassedBaseline(dp *deps, dataDir, root, commit, verifyCommand, fullSuiteCommand string, now time.Time) error {
+func recordPassedBaseline(dp *deps, dataDir, root, commit, verifyCommand, fullSuiteCommand string, results baselineResults, now time.Time) error {
 	rec, err := baselineRecordAt(context.Background(), dp, root, commit)
 	if err != nil {
 		return err
 	}
 	rec.VerifyCommand, rec.FullSuiteCommand, rec.CheckedAt = verifyCommand, fullSuiteCommand, now.UTC().Format(time.RFC3339)
+	rec.VerifyResult, rec.FullSuiteResult = results.Verify, results.FullSuite
 	return writeBaselineRecord(dataDir, root, rec)
 }
 

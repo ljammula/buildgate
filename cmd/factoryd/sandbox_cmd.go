@@ -183,23 +183,46 @@ func resolveSandboxCmd(flags sandboxFlags, out io.Writer) (*sandboxCmd, error) {
 // committedBlock is the sandbox block of the committed .factory.yml and the
 // commit it was read from; never the worktree copy.
 func (sc *sandboxCmd) committedBlock() (*projectconfig.Sandbox, string, error) {
-	head := projectconfig.HeadCommit(sc.repoRoot)
-	cfg, found, err := projectconfig.Load(sc.repoRoot)
-	if err != nil {
-		return nil, "", fmt.Errorf("load %s: %w", projectconfig.FileName, err)
+	return sc.blockAt("")
+}
+
+// blockAt is committedBlock for commit, HEAD when empty: the sandbox block of
+// .factory.yml as that commit holds it and the full id of the commit.
+func (sc *sandboxCmd) blockAt(commit string) (*projectconfig.Sandbox, string, error) {
+	var (
+		cfg      *projectconfig.Config
+		found    bool
+		err      error
+		readFrom string
+	)
+	if commit == "" {
+		head := projectconfig.HeadCommit(sc.repoRoot)
+		if cfg, found, err = projectconfig.Load(sc.repoRoot); err != nil {
+			return nil, "", fmt.Errorf("load %s: %w", projectconfig.FileName, err)
+		}
+		readFrom, err = projectconfig.ConfirmReadCommit(sc.repoRoot, head, configSHA(cfg, found))
+	} else {
+		if cfg, found, err = projectconfig.LoadAt(sc.repoRoot, commit); err != nil {
+			return nil, "", fmt.Errorf("load %s: %w", projectconfig.FileName, err)
+		}
+		readFrom, err = projectconfig.ConfirmReadCommitAt(sc.repoRoot, commit, configSHA(cfg, found))
 	}
-	sum := ""
-	if found {
-		sum = cfg.SHA256
-	}
-	commit, err := projectconfig.ConfirmReadCommit(sc.repoRoot, head, sum)
 	if err != nil {
 		return nil, "", err
 	}
 	if !found || cfg.Sandbox == nil {
-		return nil, commit, nil
+		return nil, readFrom, nil
 	}
-	return cfg.Sandbox, commit, nil
+	return cfg.Sandbox, readFrom, nil
+}
+
+// configSHA is the hash ConfirmReadCommit proves: the file's, or "" when
+// there was none.
+func configSHA(cfg *projectconfig.Config, found bool) string {
+	if found {
+		return cfg.SHA256
+	}
+	return ""
 }
 
 func (sc *sandboxCmd) print(block *projectconfig.Sandbox, commit string) {
@@ -253,6 +276,14 @@ func (sc *sandboxCmd) approve(in io.Reader, wantHash string) error {
 	default:
 		return fmt.Errorf("there is no terminal to ask on: read the block above and pass -sha256 %s", hash)
 	}
+	return sc.recordApproval(block, commit)
+}
+
+// recordApproval records the operator's approval of block, read from commit,
+// in the approvals store. Whatever asked for the approval has already shown the
+// operator the block.
+func (sc *sandboxCmd) recordApproval(block *projectconfig.Sandbox, commit string) error {
+	hash := block.SHA256()
 	approver := "unknown"
 	if u, err := user.Current(); err == nil {
 		approver = u.Username

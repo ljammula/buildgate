@@ -199,7 +199,7 @@ request sits in a queue nobody drains.
 
 1. **Preflight.** Run `factoryd doctor -target-repo <repo-path>`. On a
    failure, relay its printed fix and stop. A failed `AGENTS.md for <repo>`
-   row has no override: run `factoryd doctor -target-repo <repo-path> -fix` to draft the file in the planning-role sandbox, show the uncommitted draft to the operator, and leave the commit to them. When the only failures are Docker being unreachable
+   row has no override: the operator runs `factoryd doctor -target-repo <repo-path> -fix`, which drafts the missing `AGENTS.md` and `.factory.yml` in the planning-role sandbox, shows the diff and, on their approval, opens a pull request that adds them. Merging that pull request is theirs. When the only failures are Docker being unreachable
    and you run inside an agent sandbox (Codex's default sandbox blocks the
    Docker socket), the sandbox is the likely cause: ask the operator to run
    the same command in their own terminal and tell you the result.
@@ -245,9 +245,9 @@ request sits in a queue nobody drains.
      verify_command: "<cmd>"
      ```
 
-     (`factoryd doctor -target-repo <repo-path> -fix` writes one;
-     that `-fix` is the operator's command). Committing it is the
-     operator's; an uncommitted `.factory.yml` is ignored.
+     (`factoryd doctor -target-repo <repo-path> -fix` opens a pull request
+     that adds one; that `-fix` is the operator's command, and so is merging
+     the pull request). An uncommitted `.factory.yml` is ignored.
 5. **Follow.** `factoryd watch <id>` returns as soon as the
    request reaches a gate. Report per the table below. Once a ticket is
    `building`, its run runs as a Temporal workflow; give the operator the
@@ -309,9 +309,12 @@ commit instead, for when the operator says the attempt's work should be dropped.
 ## Get a repo ready
 
 Run `factoryd doctor -target-repo <repo-path>` and relay each
-fix; when the root `AGENTS.md` row fails, offer
-`factoryd doctor -target-repo <repo-path> -fix`, then show the uncommitted
-draft and ask the operator to review and commit it. `-target-repo` also checks what `submit` would refuse (no verify
+fix; when the root `AGENTS.md` row fails (or the repo has no `.factory.yml`), offer
+`factoryd doctor -target-repo <repo-path> -fix`: the operator runs it, reads the
+diff it prints and approves it (a `y`, or `-approve-onboarding <sha256>` with the
+hash it printed; `-yes` does not approve), and it opens an onboarding pull request.
+The operator merges that pull request, then runs `quickstart` or `submit` again.
+You never approve it or merge it. `-target-repo` also checks what `submit` would refuse (no verify
 command, no `AGENTS.md` committed at the repo root) and validates that repo's
 `docker-compose.yml` service dependencies exactly as a run would (a service
 outside the allow-list halts every run before it builds). For a first-time setup, point the

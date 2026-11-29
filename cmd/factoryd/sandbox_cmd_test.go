@@ -308,9 +308,6 @@ func TestSandboxBlockDraftComesFromTheLanguageProfile(t *testing.T) {
 	if !reflect.DeepEqual(*cfg.Sandbox, want) {
 		t.Errorf("node draft = %+v, want %+v", *cfg.Sandbox, want)
 	}
-	if note := sandboxDraftNote(node); !strings.Contains(note, "factoryd sandbox approve -repo") {
-		t.Errorf("note = %q", note)
-	}
 	if got := factoryYMLWithSandbox(node, "npm test"); !strings.HasPrefix(got, factoryYMLContent("npm test")) || !strings.HasSuffix(got, draft) {
 		t.Errorf("factoryYMLWithSandbox = %q", got)
 	}

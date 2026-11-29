@@ -140,6 +140,7 @@ func doctorMain(dp *deps, args []string) error {
 	yes := doctorRegisterYesFlag(flags)
 	listModels := doctorRegisterListModelsFlag(flags)
 	targetRepo := doctorRegisterTargetRepoFlag(flags)
+	approveOnboarding := doctorRegisterApproveOnboardingFlag(flags)
 	removeSandbox := doctorRegisterRemoveSandboxFlag(flags)
 	verbose := doctorRegisterVerboseFlag(flags)
 	finishFlags(flags)
@@ -264,6 +265,7 @@ func doctorMain(dp *deps, args []string) error {
 		egressCABundle:         *egressCABundle,
 		composeServices:        *composeServices,
 		targetRepo:             *targetRepo,
+		onboardingPending:      doctorOnboardingPending(dp, *fix, doctorFixRepository(*workspace, *targetRepo)),
 		removeSandbox:          *removeSandbox,
 		releaseMaxFilesChanged: settings.ReleaseMaxFilesChanged,
 		releaseMaxChangedLines: settings.ReleaseMaxChangedLines,
@@ -338,7 +340,7 @@ func doctorMain(dp *deps, args []string) error {
 		// caller, so without this `in` here still names the unbuilt
 		// canonical ref.
 		in = doctorApplyBuiltImageRefs(in, checks)
-		checks = doctorDraftTargetRepoAgentsFileIfNeeded(dp, in, checks, os.Stdout)
+		checks = doctorOnboardTargetRepo(dp, in, doctorFixRepository(*workspace, *targetRepo), *approveOnboarding, checks, os.Stdin, os.Stdout)
 		doctorApplyFixes(checks, doctorFixRepository(*workspace, *targetRepo), *dataDir, dataDirExplicit, *yes, os.Stdin, os.Stdout, *configPath)
 		// -target-repo's compose images under a registry the operator has
 		// not allowed: named, and added to the config only on a yes.
@@ -822,6 +824,10 @@ type doctorInputs struct {
 	// baselineCheck runs `factoryd -baseline-check` on a repository (see
 	// doctorCheckBaseline); nil skips the check.
 	baselineCheck func(repo string) error
+	// onboardingPending is -fix on a target repository whose HEAD lacks
+	// AGENTS.md or .factory.yml: the onboarding flow checks its own commit,
+	// so the baseline row does not check HEAD.
+	onboardingPending bool
 	// profileImages is each profile's sandbox_image, keyed by image, the
 	// profiles in order (doctorProfileImages); empty checks none.
 	profileImages []doctorProfileImage

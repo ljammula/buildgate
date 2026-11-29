@@ -37,7 +37,10 @@ const (
 // sandbox runtime, image, route settings and meter ledger root rather than
 // giving this path a host-side model or command fallback.
 type agentsDraftJobInput struct {
-	Workspace       string
+	Workspace string
+	// InstallDir is where a successful draft is installed: a directory the
+	// caller owns, never the repository.
+	InstallDir      string
 	DataDir         string
 	SandboxImage    string
 	MeterLedgerRoot string
@@ -48,13 +51,6 @@ type agentsDraftJobInput struct {
 
 type agentsDraftJobResult struct {
 	Drafted bool
-}
-
-func doctorDraftTargetRepoAgentsFileIfNeeded(dp *deps, in doctorInputs, checks []doctorCheck, w io.Writer) []doctorCheck {
-	if in.targetRepo == "" {
-		return checks
-	}
-	return doctorDraftTargetRepoAgentsFile(dp, in, checks, w)
 }
 
 // agentsDraftRepoRoot is the git top level of the -target-repo path, the
@@ -68,55 +64,9 @@ func agentsDraftRepoRoot(dp *deps, targetRepo string) (string, error) {
 	return filepath.EvalSymlinks(top)
 }
 
-// doctorDraftTargetRepoAgentsFile runs the one doctor -fix repair that is
-// allowed to call a model. The original submit-style check stays in place;
-// only its AGENTS.md row is replaced, and a successful draft deliberately
-// remains a failure until the operator reviews and commits it.
-func doctorDraftTargetRepoAgentsFile(dp *deps, in doctorInputs, checks []doctorCheck, w io.Writer) []doctorCheck {
-	name := run.RootInstructionFile + " for " + in.targetRepo
-	for _, check := range checks {
-		if check.Name == name && check.Err == nil {
-			return checks
-		}
-	}
-	repoRoot, err := agentsDraftRepoRoot(dp, in.targetRepo)
-	if err != nil {
-		return doctorReplaceCheck(checks, doctorCheck{
-			Name: name,
-			Err:  errors.New(oneLineAgentsDraftError(err)),
-			Fix:  "pass the root of a git checkout with a commit at HEAD to -target-repo",
-		})
-	}
-	result, err := runAgentsDraftJob(context.Background(), agentsDraftJobInput{
-		Workspace:       repoRoot,
-		DataDir:         in.dataDir,
-		SandboxImage:    in.sandboxImage,
-		MeterLedgerRoot: meterLedgerRoot(),
-		EgressCABundle:  in.egressCABundle,
-		Settings:        in.settings,
-		Sandboxes:       dp.sandbox.runtime(),
-	})
-	if err != nil {
-		return doctorReplaceCheck(checks, doctorCheck{
-			Name: name,
-			Err:  errors.New(oneLineAgentsDraftError(err)),
-			Fix:  "fix the named sandbox/model-job reason, then rerun `factoryd doctor -target-repo <repo> -fix`",
-		})
-	}
-	if !result.Drafted {
-		return checks
-	}
-	fmt.Fprintf(w, "drafted %s at the repository root; review it and commit it before running a request\n", run.RootInstructionFile)
-	return doctorReplaceCheck(checks, doctorCheck{
-		Name: name,
-		Err:  errors.New("drafted, not committed"),
-		Fix:  "review the uncommitted AGENTS.md, commit it at the repository root, then run doctor again; runs read committed HEAD",
-	})
-}
-
 // runAgentsDraftJob drafts the root AGENTS.md of the repository at
 // in.Workspace (its git top level) in the sandbox and installs only a
-// successful, non-empty draft there. The model works in a detached worktree
+// successful, non-empty draft in in.InstallDir. The model works in a detached worktree
 // at HEAD, as the spec draft job does: the committed tree a run reads, with
 // no ignored or untracked file (an .env, node_modules) and no write to the
 // operator's checkout. It writes to a scratch path in that worktree; the root
@@ -127,7 +77,13 @@ func runAgentsDraftJob(ctx context.Context, in agentsDraftJobInput) (agentsDraft
 	if err != nil {
 		return agentsDraftJobResult{}, fmt.Errorf("resolve target repository: %w", err)
 	}
-	root := filepath.Join(workspace, run.RootInstructionFile)
+	if in.InstallDir == "" {
+		return agentsDraftJobResult{}, errors.New("no directory to install the AGENTS.md draft in")
+	}
+	if err := os.MkdirAll(in.InstallDir, 0o750); err != nil {
+		return agentsDraftJobResult{}, fmt.Errorf("create %s: %w", in.InstallDir, err)
+	}
+	root := filepath.Join(in.InstallDir, run.RootInstructionFile)
 	if _, err := os.Lstat(root); err == nil {
 		return agentsDraftJobResult{}, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -224,7 +180,7 @@ func runAgentsDraftJob(ctx context.Context, in agentsDraftJobInput) (agentsDraft
 		if errors.Is(err, os.ErrExist) {
 			return agentsDraftJobResult{}, nil
 		}
-		return agentsDraftJobResult{}, fmt.Errorf("install uncommitted AGENTS.md draft: %w", err)
+		return agentsDraftJobResult{}, fmt.Errorf("install the AGENTS.md draft: %w", err)
 	}
 	return agentsDraftJobResult{Drafted: true}, nil
 }
