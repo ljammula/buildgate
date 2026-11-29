@@ -36,6 +36,11 @@ type WorkerRuntime struct {
 	// calls (the last repeats once the list is used); empty means Docker's
 	// disk cannot be read.
 	DiskFree []uint64
+	// Run, when set, is called with each launch's request while its command
+	// runs, before it writes its lines and exits: a test that reads or
+	// writes the launch's mounts does it here, not racing the step's
+	// cleanup after the exit.
+	Run func(sandbox.SandboxRequest)
 
 	mu       sync.Mutex
 	requests []sandbox.SandboxRequest
@@ -114,6 +119,9 @@ func (w *WorkerRuntime) command(req sandbox.SandboxRequest, exited chan struct{}
 		return
 	}
 	defer out.Close()
+	if w.Run != nil {
+		w.Run(req)
+	}
 	for _, line := range w.Lines {
 		_, _ = out.WriteString(line + "\n")
 	}

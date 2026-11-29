@@ -64,6 +64,10 @@ type doctorCheck struct {
 	// rather than a verifiable pass/fail, where guessing wrong would be
 	// worse than staying silent, but silence entirely would lose the hint.
 	Advisory bool
+	// ModelRoute marks a row about a model route (its credential, upstream
+	// or models). The baseline check calls no model, so such a failure does
+	// not block it (doctorChecksFailedOutsideRoutes).
+	ModelRoute bool
 	// Detail, when set, is printed after an ok check's name -- a passing
 	// check that has something worth naming (which harness each role runs).
 	Detail string
@@ -989,7 +993,7 @@ func doctorChecksFor(ctx context.Context, in doctorInputs) []doctorCheck {
 	// route is broken", so neither should probe it at all.
 	checks = append(checks, doctorPriceChecks(in.settings)...)
 	if !in.presenceOnly && !in.noRelay {
-		checks = append(checks, doctorRoutesModeChecks(ctx, in, image)...)
+		checks = append(checks, doctorMarkedRouteChecks(ctx, in, image)...)
 	}
 	if in.sandboxTmpfsSize != "" {
 		checks = append(checks, doctorCheckTmpfsSize(in.sandboxTmpfsSize))
@@ -1045,7 +1049,7 @@ func doctorChecksFor(ctx context.Context, in doctorInputs) []doctorCheck {
 		checks = append(checks, doctorCheckProjectToolchains(ctx, in)...)
 		checks = append(checks, doctorCheckRequiredBinaries(ctx, in)...)
 		checks = append(checks, doctorCheckSandboxBlock(in)...)
-		checks = append(checks, doctorCheckBaseline(in, doctorChecksFailed(checks)))
+		checks = append(checks, doctorCheckBaseline(in, doctorChecksFailedOutsideRoutes(checks)))
 	}
 	return checks
 }
@@ -1580,6 +1584,28 @@ func doctorChecksFailed(checks []doctorCheck) int {
 	var failed int
 	for _, c := range checks {
 		if c.Err != nil && !c.Advisory {
+			failed++
+		}
+	}
+	return failed
+}
+
+// doctorMarkedRouteChecks is doctorRoutesModeChecks with each row marked
+// ModelRoute.
+func doctorMarkedRouteChecks(ctx context.Context, in doctorInputs, image string) []doctorCheck {
+	checks := doctorRoutesModeChecks(ctx, in, image)
+	for i := range checks {
+		checks[i].ModelRoute = true
+	}
+	return checks
+}
+
+// doctorChecksFailedOutsideRoutes is doctorChecksFailed without the rows
+// about a model route.
+func doctorChecksFailedOutsideRoutes(checks []doctorCheck) int {
+	var failed int
+	for _, c := range checks {
+		if c.Err != nil && !c.Advisory && !c.ModelRoute {
 			failed++
 		}
 	}

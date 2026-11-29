@@ -407,7 +407,8 @@ func removeRequiredBinaryProbeContainer(dockerBinary, containerName string) erro
 // through a real run that stops after its baseline (factoryd
 // -baseline-check): the check a build would otherwise reach only after its
 // spec and plan had spent model calls. It runs only when no earlier row
-// failed, since a check on a broken stack would only repeat that failure.
+// other than a model route's failed (failedBefore excludes those: the check
+// calls no model), since a check on a broken stack would only repeat that failure.
 func doctorCheckBaseline(in doctorInputs, failedBefore int) doctorCheck {
 	name := "baseline check: the verify and full-suite commands pass in the sandbox on " + in.targetRepo
 	if in.baselineCheck == nil {
