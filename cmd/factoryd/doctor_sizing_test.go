@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"buildgate/internal/sessionconfig"
+	"buildgate/internal/stats"
 )
 
 // sizingFake describes a fake docker: what `info --format` answers per
@@ -95,7 +96,7 @@ func TestDoctorCheckParallelMemory(t *testing.T) {
 			s.MaxParallelJobs, s.SandboxMemory, s.ComposeServicesMemory = tc.jobs, tc.memory, tc.compose
 			s.ComposeServices = tc.compose != ""
 			docker, argv := sizingFake{memTotal: tc.memTotal}.install(t)
-			c := doctorCheckParallelMemory(realMemDeps(t), context.Background(), docker, s, quickTimeouts)
+			c := doctorCheckParallelMemory(realMemDeps(t), context.Background(), docker, s, stats.MemoryPeaks{}, quickTimeouts)
 			checkSizingRow(t, c, tc.wantErr)
 			if !strings.Contains(c.Fix, tc.wantFix) {
 				t.Errorf("fix = %q, want it to contain %q", c.Fix, tc.wantFix)
@@ -113,7 +114,7 @@ func TestDoctorCheckParallelMemory(t *testing.T) {
 		s.MaxParallelJobs, s.SandboxMemory = 2, "4g"
 		s.Roles = &sessionconfig.Roles{Challenger: &sessionconfig.RoleConfig{Model: "m"}}
 		docker, _ := sizingFake{memTotal: "19327352832"}.install(t)
-		c := doctorCheckParallelMemory(realMemDeps(t), context.Background(), docker, s, quickTimeouts)
+		c := doctorCheckParallelMemory(realMemDeps(t), context.Background(), docker, s, stats.MemoryPeaks{}, quickTimeouts)
 		checkSizingRow(t, c, "")
 		if c.Detail != "" {
 			t.Errorf("detail = %q, want none when both run together within memory", c.Detail)
@@ -122,21 +123,21 @@ func TestDoctorCheckParallelMemory(t *testing.T) {
 		// serial count (4 × 4 GiB) still warns.
 		s.MaxParallelJobs = 4
 		docker, _ = sizingFake{memTotal: "12884901888"}.install(t)
-		checkSizingRow(t, doctorCheckParallelMemory(realMemDeps(t), context.Background(), docker, s, quickTimeouts), "limits add up to 17.5 GiB (4 × 4.0 GiB, 1.5 GiB for Temporal")
+		checkSizingRow(t, doctorCheckParallelMemory(realMemDeps(t), context.Background(), docker, s, stats.MemoryPeaks{}, quickTimeouts), "limits add up to 17.5 GiB (4 × 4.0 GiB, 1.5 GiB for Temporal")
 	})
 	t.Run("a challenger runs after the review where Docker's memory is under jobs x 2 x sandbox_memory", func(t *testing.T) {
 		s := sessionconfig.DefaultSettings()
 		s.MaxParallelJobs, s.SandboxMemory = 2, "4g"
 		s.Roles = &sessionconfig.Roles{Challenger: &sessionconfig.RoleConfig{Model: "m"}}
 		docker, _ := sizingFake{memTotal: "12884901888"}.install(t)
-		c := doctorCheckParallelMemory(realMemDeps(t), context.Background(), docker, s, quickTimeouts)
+		c := doctorCheckParallelMemory(realMemDeps(t), context.Background(), docker, s, stats.MemoryPeaks{}, quickTimeouts)
 		checkSizingRow(t, c, "")
 		if !strings.Contains(c.Detail, "one after the other") {
 			t.Errorf("detail = %q, want it to say the review and challenger run one after the other", c.Detail)
 		}
 		s.MaxParallelJobs = 1
 		docker, _ = sizingFake{memTotal: "6442450944"}.install(t)
-		c = doctorCheckParallelMemory(realMemDeps(t), context.Background(), docker, s, quickTimeouts)
+		c = doctorCheckParallelMemory(realMemDeps(t), context.Background(), docker, s, stats.MemoryPeaks{}, quickTimeouts)
 		checkSizingRow(t, c, "")
 		if !strings.Contains(c.Detail, "one after the other") {
 			t.Errorf("one job: detail = %q", c.Detail)
@@ -146,7 +147,7 @@ func TestDoctorCheckParallelMemory(t *testing.T) {
 		s := sessionconfig.DefaultSettings()
 		s.MaxParallelJobs, s.SandboxMemory, s.DockerContext = 4, "4g", "colima-buildgate"
 		docker, _ := sizingFake{memTotal: "8589934592"}.install(t)
-		c := doctorCheckParallelMemory(realMemDeps(t), context.Background(), docker, s, quickTimeouts)
+		c := doctorCheckParallelMemory(realMemDeps(t), context.Background(), docker, s, stats.MemoryPeaks{}, quickTimeouts)
 		if !strings.Contains(c.Fix, "buildgate's VM colima-buildgate") || !strings.Contains(c.Fix, "colima start -p buildgate --memory <GiB> --activate=false") {
 			t.Errorf("fix = %q", c.Fix)
 		}
@@ -154,14 +155,14 @@ func TestDoctorCheckParallelMemory(t *testing.T) {
 	t.Run("docker failure", func(t *testing.T) {
 		s := sessionconfig.DefaultSettings()
 		s.MaxParallelJobs, s.SandboxMemory = 4, "4g"
-		checkSizingRow(t, doctorCheckParallelMemory(realMemDeps(t), context.Background(), filepath.Join(t.TempDir(), "absent"), s, quickTimeouts), " info: ")
+		checkSizingRow(t, doctorCheckParallelMemory(realMemDeps(t), context.Background(), filepath.Join(t.TempDir(), "absent"), s, stats.MemoryPeaks{}, quickTimeouts), " info: ")
 	})
 	t.Run("hanging docker", func(t *testing.T) {
 		s := sessionconfig.DefaultSettings()
 		s.MaxParallelJobs, s.SandboxMemory = 4, "4g"
 		docker, _ := sizingFake{hang: true}.install(t)
 		start := time.Now()
-		checkSizingRow(t, doctorCheckParallelMemory(realMemDeps(t), context.Background(), docker, s, sizingTimeouts{info: 100 * time.Millisecond}), "did not answer within 100ms")
+		checkSizingRow(t, doctorCheckParallelMemory(realMemDeps(t), context.Background(), docker, s, stats.MemoryPeaks{}, sizingTimeouts{info: 100 * time.Millisecond}), "did not answer within 100ms")
 		if time.Since(start) > 10*time.Second {
 			t.Errorf("took %s", time.Since(start))
 		}
@@ -298,4 +299,49 @@ func TestReviewAndChallengerTogetherRule(t *testing.T) {
 	if reviewAndChallengerTogether(s, 1<<40) {
 		t.Error("unparseable sandbox_memory: want false")
 	}
+}
+
+// The memory row shows what buildgate measured beside the limits, and
+// suggests a smaller sandbox_memory only from 20 readings that leave it room.
+func TestDoctorCheckParallelMemoryShowsMeasuredSandboxes(t *testing.T) {
+	const gib = 1 << 30
+	tests := []struct {
+		name       string
+		peaks      stats.MemoryPeaks
+		memory     string
+		wantDetail string
+	}{
+		{"no readings", stats.MemoryPeaks{}, "4g", ""},
+		{"five readings, no suggestion", stats.MemoryPeaks{Launches: 5, P90Bytes: gib, MaxBytes: 1.5 * gib}, "4g", "measured: max 1.5 GiB, p90 1.0 GiB over 5 sandboxes (page cache included)"},
+		// 1.48 GiB × 5/4 = 1.85 GiB, rounded up to 2 GiB.
+		{"twenty-five readings suggest 2g", stats.MemoryPeaks{Launches: 25, P90Bytes: gib, MaxBytes: 1589137900}, "4g", "measured: max 1.5 GiB, p90 1.0 GiB over 25 sandboxes (page cache included); sandbox_memory: 2g covers every measured sandbox with a quarter to spare"},
+		// 3.9 GiB × 5/4 is above the configured 4 GiB.
+		{"near the limit, no suggestion", stats.MemoryPeaks{Launches: 25, P90Bytes: 3 * gib, MaxBytes: 4187593114}, "4g", "measured: max 3.9 GiB, p90 3.0 GiB over 25 sandboxes (page cache included)"},
+		// 0.1 GiB × 5/4 rounds up to 512 MiB, floored at 1 GiB; 1536m configured.
+		{"floor of 1g", stats.MemoryPeaks{Launches: 30, P90Bytes: 100 << 20, MaxBytes: 100 << 20}, "1536m", "measured: max 0.1 GiB, p90 0.1 GiB over 30 sandboxes (page cache included); sandbox_memory: 1g covers every measured sandbox with a quarter to spare"},
+		// 1.2 GiB × 5/4 = 1.5 GiB, which is a whole number of 512 MiB steps.
+		{"half-gig step", stats.MemoryPeaks{Launches: 30, P90Bytes: gib, MaxBytes: 1288490189}, "4g", "measured: max 1.2 GiB, p90 1.0 GiB over 30 sandboxes (page cache included); sandbox_memory: 1536m covers every measured sandbox with a quarter to spare"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			s := sessionconfig.DefaultSettings()
+			s.MaxParallelJobs, s.SandboxMemory = 2, tc.memory
+			docker, _ := sizingFake{memTotal: "34359738368"}.install(t)
+			c := doctorCheckParallelMemory(realMemDeps(t), context.Background(), docker, s, tc.peaks, quickTimeouts)
+			checkSizingRow(t, c, "")
+			if c.Detail != tc.wantDetail {
+				t.Errorf("detail = %q, want %q", c.Detail, tc.wantDetail)
+			}
+		})
+	}
+	t.Run("a warning carries the clause and the suggestion", func(t *testing.T) {
+		s := sessionconfig.DefaultSettings()
+		s.MaxParallelJobs, s.SandboxMemory = 4, "4g"
+		docker, _ := sizingFake{memTotal: "8589934592"}.install(t)
+		c := doctorCheckParallelMemory(realMemDeps(t), context.Background(), docker, s, stats.MemoryPeaks{Launches: 25, P90Bytes: gib, MaxBytes: 1589137900}, quickTimeouts)
+		checkSizingRow(t, c, "kernel would OOM-kill one; measured: max 1.5 GiB, p90 1.0 GiB over 25 sandboxes (page cache included)")
+		if !strings.HasSuffix(c.Fix, "; sandbox_memory: 2g covers every measured sandbox with a quarter to spare") {
+			t.Errorf("fix = %q", c.Fix)
+		}
+	})
 }

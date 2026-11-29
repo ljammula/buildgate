@@ -12,6 +12,7 @@ import (
 
 	"buildgate/internal/memory"
 	"buildgate/internal/release"
+	"buildgate/internal/sandbox"
 )
 
 // baselineCheckPassedMarker is the file a passed -baseline-check leaves in
@@ -39,6 +40,9 @@ type baselineRecord struct {
 	VerifyResult    string `json:"verify_result,omitempty"`
 	FullSuiteResult string `json:"full_suite_result,omitempty"`
 	CheckedAt       string `json:"checked_at"`
+	// PeakMemoryBytes is the largest sandbox memory reading over the check's
+	// runs (page cache included); 0 when none was recorded.
+	PeakMemoryBytes uint64 `json:"peak_memory_bytes,omitempty"`
 }
 
 // baselineResults is what a passed baseline check leaves in its marker file
@@ -47,6 +51,31 @@ type baselineRecord struct {
 type baselineResults struct {
 	Verify    string `json:"verify,omitempty"`
 	FullSuite string `json:"full_suite,omitempty"`
+	// PeakMemoryBytes is read from the check's data dir by the caller, never
+	// from the marker file.
+	PeakMemoryBytes uint64 `json:"-"`
+}
+
+// baselineCheckPeakMemory is the largest sandbox memory reading over every
+// run under dataDir/runs; a run whose readings cannot be read counts none.
+func baselineCheckPeakMemory(dataDir string) uint64 {
+	var peak uint64
+	dirs, _ := filepath.Glob(filepath.Join(dataDir, "runs", "*"))
+	for _, d := range dirs {
+		readings, _ := sandbox.RecordedWorkerMemory(dataDir, filepath.Base(d))
+		for _, m := range readings {
+			peak = max(peak, m.PeakBytes)
+		}
+	}
+	return peak
+}
+
+// peakMemoryText is ", peak 1.5 GiB" for a reading, "" for none.
+func peakMemoryText(peak uint64) string {
+	if peak == 0 {
+		return ""
+	}
+	return ", peak " + formatGiB(int64(peak))
 }
 
 // readBaselineResults reads the marker's results; an empty or unreadable
@@ -132,6 +161,7 @@ func recordPassedBaseline(dp *deps, dataDir, root, commit, verifyCommand, fullSu
 	}
 	rec.VerifyCommand, rec.FullSuiteCommand, rec.CheckedAt = verifyCommand, fullSuiteCommand, now.UTC().Format(time.RFC3339)
 	rec.VerifyResult, rec.FullSuiteResult = results.Verify, results.FullSuite
+	rec.PeakMemoryBytes = results.PeakMemoryBytes
 	return writeBaselineRecord(dataDir, root, rec)
 }
 

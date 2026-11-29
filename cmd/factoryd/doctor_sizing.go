@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"buildgate/internal/composeservices"
+	"buildgate/internal/run"
 	"buildgate/internal/sandbox"
 	"buildgate/internal/sessionconfig"
+	"buildgate/internal/stats"
 )
 
 // scratchVolumeNeed is the Docker disk one build is assumed to need: a large
@@ -36,7 +38,7 @@ func doctorDockerSizingChecks(dp *deps, ctx context.Context, in doctorInputs) []
 
 func doctorDockerSizingChecksWith(dp *deps, ctx context.Context, in doctorInputs, to sizingTimeouts) []doctorCheck {
 	return []doctorCheck{
-		doctorCheckParallelMemory(dp, ctx, in.sandboxDocker, in.settings, to),
+		doctorCheckParallelMemory(dp, ctx, in.sandboxDocker, in.settings, in.measuredMemory, to),
 		doctorCheckDockerDisk(ctx, in.sandboxDocker, in.sandboxImage, in.settings, to),
 	}
 }
@@ -99,7 +101,7 @@ func composeServicesNeed(settings sessionconfig.Settings) (int64, string) {
 // where reviewAndChallengerTogether holds, else one: with roles.challenger
 // set and Docker's memory under that, the row says the two run one after the
 // other.
-func doctorCheckParallelMemory(dp *deps, ctx context.Context, dockerBinary string, settings sessionconfig.Settings, to sizingTimeouts) doctorCheck {
+func doctorCheckParallelMemory(dp *deps, ctx context.Context, dockerBinary string, settings sessionconfig.Settings, measured stats.MemoryPeaks, to sizingTimeouts) doctorCheck {
 	name := fmt.Sprintf("memory limits: max_parallel_jobs %d × sandbox_memory %s within Docker's memory", settings.MaxParallelJobs, settings.SandboxMemory)
 	challenger := hasChallenger(settings)
 	each, problem := sandboxMemoryBytes(settings.SandboxMemory)
@@ -119,11 +121,71 @@ func doctorCheckParallelMemory(dp *deps, ctx context.Context, dockerBinary strin
 	}
 	sidecars, sidecarsText := composeServicesNeed(settings)
 	if need := each*int64(sandboxes) + dockerInfraReserve + sidecars; need > total {
+		fix := parallelMemoryFix(settings)
+		if s := measuredSuggestion(measured, each); s != "" {
+			fix += "; " + s
+		}
 		return doctorCheck{Name: name, Advisory: true,
-			Err: fmt.Errorf("limits add up to %s (%d × %s, %s for Temporal, the gateway, the meter and the registry proxy%s), Docker has %s -- limits, not measured use: builds can still fit, but if they all grew to their limits the kernel would OOM-kill one", formatGiB(need), sandboxes, formatGiB(each), formatGiB(dockerInfraReserve), sidecarsText, formatGiB(total)),
-			Fix: parallelMemoryFix(settings)}
+			Err: fmt.Errorf("limits add up to %s (%d × %s, %s for Temporal, the gateway, the meter and the registry proxy%s), Docker has %s -- limits, not measured use: builds can still fit, but if they all grew to their limits the kernel would OOM-kill one%s", formatGiB(need), sandboxes, formatGiB(each), formatGiB(dockerInfraReserve), sidecarsText, formatGiB(total), measuredClause(measured)),
+			Fix: fix}
 	}
-	return doctorCheck{Name: name, Detail: detail}
+	detail += measuredClause(measured)
+	if s := measuredSuggestion(measured, each); s != "" {
+		detail += "; " + s
+	}
+	return doctorCheck{Name: name, Detail: strings.TrimPrefix(detail, "; ")}
+}
+
+// measuredSuggestionMinLaunches is how many recorded sandboxes it takes
+// before a smaller sandbox_memory is suggested.
+const measuredSuggestionMinLaunches = 20
+
+// measuredHeadroomNum and measuredHeadroomDen are the 5/4 margin over the
+// largest measured sandbox that a suggested sandbox_memory keeps.
+const (
+	measuredHeadroomNum = 5
+	measuredHeadroomDen = 4
+)
+
+// measuredSandboxMemory summarises the recorded sandbox memory of dataDir's
+// runs as `factoryd stats` does; a failure to read gives none.
+func measuredSandboxMemory(dataDir string) stats.MemoryPeaks {
+	if dataDir == "" {
+		return stats.MemoryPeaks{}
+	}
+	runs, err := run.LoadAll(dataDir)
+	if err != nil {
+		return stats.MemoryPeaks{}
+	}
+	return stats.Compute(runs, stats.Options{Now: time.Now(), SandboxMemory: sandbox.WorkerMemoryOf(dataDir)}).SandboxPeakMemory
+}
+
+// measuredClause is the measured readings as a sentence tail, "" for none.
+func measuredClause(m stats.MemoryPeaks) string {
+	if m.Launches == 0 {
+		return ""
+	}
+	return fmt.Sprintf("; measured: max %s, p90 %s over %d sandboxes (page cache included)", formatGiB(int64(m.MaxBytes)), formatGiB(int64(m.P90Bytes)), m.Launches)
+}
+
+// measuredSuggestion names a sandbox_memory below the configured one that
+// covers every measured sandbox with a quarter to spare; "" when there are
+// too few readings or the configured value is already that small.
+func measuredSuggestion(m stats.MemoryPeaks, configured int64) string {
+	if m.Launches < measuredSuggestionMinLaunches {
+		return ""
+	}
+	const step = 512 << 20
+	want := int64(m.MaxBytes) * measuredHeadroomNum / measuredHeadroomDen
+	want = max((want+step-1)/step*step, 1<<30)
+	if want >= configured {
+		return ""
+	}
+	text := fmt.Sprintf("%dm", want>>20)
+	if want%(1<<30) == 0 {
+		text = fmt.Sprintf("%dg", want>>30)
+	}
+	return fmt.Sprintf("sandbox_memory: %s covers every measured sandbox with a quarter to spare", text)
 }
 
 // memTotal reads Docker's total memory, the VM's on a Mac, within timeout.
