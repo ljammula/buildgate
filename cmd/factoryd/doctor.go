@@ -265,6 +265,7 @@ func doctorMain(dp *deps, args []string) error {
 		egressCABundle:         *egressCABundle,
 		composeServices:        *composeServices,
 		targetRepo:             *targetRepo,
+		onboardingPending:      *fix && doctorOnboardingPending(dp, doctorFixRepository(*workspace, *targetRepo)),
 		removeSandbox:          *removeSandbox,
 		releaseMaxFilesChanged: settings.ReleaseMaxFilesChanged,
 		releaseMaxChangedLines: settings.ReleaseMaxChangedLines,
@@ -823,6 +824,10 @@ type doctorInputs struct {
 	// baselineCheck runs `factoryd -baseline-check` on a repository (see
 	// doctorCheckBaseline); nil skips the check.
 	baselineCheck func(repo string) error
+	// onboardingPending is -fix on a target repository whose HEAD lacks
+	// AGENTS.md or .factory.yml: the onboarding flow checks its own commit,
+	// so the baseline row does not check HEAD.
+	onboardingPending bool
 	// profileImages is each profile's sandbox_image, keyed by image, the
 	// profiles in order (doctorProfileImages); empty checks none.
 	profileImages []doctorProfileImage

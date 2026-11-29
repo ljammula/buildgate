@@ -191,6 +191,14 @@ func TestDoctorCheckBaseline(t *testing.T) {
 	if c.Err == nil || c.Advisory || c.Err.Error() != "baseline verify failed: exit 3. No model call was made" {
 		t.Fatalf("failed check row = %+v", c)
 	}
+	// -fix on a HEAD the onboarding flow will add files to checks the
+	// onboarding commit instead: HEAD is not run.
+	ran = false
+	in.baselineCheck = func(string) error { ran = true; return nil }
+	in.onboardingPending = true
+	if c := doctorCheckBaseline(in, 0); ran || c.Err == nil || !c.Advisory || !strings.Contains(c.Err.Error(), "onboarding commit") {
+		t.Fatalf("onboarding pending: ran=%v row=%+v, want skipped for the onboarding commit", ran, c)
+	}
 }
 
 // quickstart runs the check unless a passed check on this exact HEAD

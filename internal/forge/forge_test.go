@@ -423,3 +423,24 @@ func TestOpenDraftPullRequestStopsRetryingWhenContextEnds(t *testing.T) {
 		t.Errorf("pushes = %s, want 1", got)
 	}
 }
+
+// An origin that names no GitHub repository is refused before the push, so
+// no branch is left on it for a pull request that can never open.
+func TestOpenPullRequestPushesNothingToANonGitHubOrigin(t *testing.T) {
+	dir := t.TempDir()
+	pushLog := filepath.Join(dir, "push.log")
+	gitBinary := writeFakeExecutable(t, dir, "fake-local-origin-git", `case "$*" in
+*push*) echo "$@" >> `+pushLog+` ;;
+*) echo "/srv/git/widgets.git" ;;
+esac
+`)
+	ghBinary := writeFakeExecutable(t, dir, "fake-gh", "exit 0\n")
+	opener := GHPullRequestOpener{GitBinary: gitBinary, GHBinary: ghBinary}
+	if _, err := opener.OpenPullRequest(context.Background(), dir, "buildgate/onboarding", "", "deadbeef", "title", "body"); err == nil || !strings.Contains(err.Error(), "does not name a GitHub repository") {
+		t.Fatalf("OpenPullRequest = %v, want the origin refused", err)
+	}
+	if _, err := os.Stat(pushLog); !os.IsNotExist(err) {
+		pushed, _ := os.ReadFile(pushLog)
+		t.Fatalf("pushed before the origin was checked: %s", pushed)
+	}
+}

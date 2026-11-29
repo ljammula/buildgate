@@ -141,6 +141,8 @@ type onboardingOutcome struct {
 	Approved bool
 	// PRURL is the pull request that was opened.
 	PRURL string
+	// Commit is the onboarding commit whose baseline check passed.
+	Commit string
 }
 
 // onboarding is one run of the flow that ends in a pull request adding the
@@ -159,6 +161,8 @@ type onboarding struct {
 	dir     string
 	base    string
 	headSHA string
+	// passedCommit is the onboarding commit once its baseline check passed.
+	passedCommit string
 }
 
 func newOnboarding(dp *deps, cfg onboardingConfig, p *quickstartPrompter, w io.Writer) *onboarding {
@@ -360,6 +364,7 @@ func (o *onboarding) run(ctx context.Context) (onboardingOutcome, error) {
 		o.afterApproval(o.candidateDir())
 	}
 	out.PRURL, err = o.commitAndPropose(ctx, missing, hash)
+	out.Commit = o.passedCommit
 	return out, err
 }
 
@@ -384,6 +389,7 @@ func (o *onboarding) commitAndPropose(ctx context.Context, missing []string, has
 	if err != nil || rec.Commit != sha {
 		return "", fmt.Errorf("the baseline check passed but left no record for %s: %v", sha, err)
 	}
+	o.passedCommit = sha
 	url, err := o.dp.forge.pullRequestOpener().OpenPullRequest(ctx, o.repo, onboardingBranch, o.base, sha, onboardingPRTitle, o.prBody(missing, hash, block, rec))
 	if err != nil {
 		fmt.Fprintf(o.w, "\nThe pull request was not opened; the branch %s stays in %s.\n", onboardingBranch, o.repo)
@@ -586,7 +592,12 @@ func doctorOnboardTargetRepo(dp *deps, in doctorInputs, repo, approveHash string
 	if err != nil {
 		fmt.Fprintf(w, "%v\n", err)
 	}
-	return doctorOnboardingRow(checks, in.targetRepo, out, err)
+	checks = doctorOnboardingRow(checks, in.targetRepo, out, err)
+	if out.Commit != "" && err == nil {
+		// The same row name, so it replaces the skipped HEAD row.
+		checks = doctorReplaceCheck(checks, doctorCheck{Name: "baseline check: the verify and full-suite commands pass in the sandbox on " + in.targetRepo})
+	}
+	return checks
 }
 
 // doctorOnboardingRow updates the AGENTS.md row of a -target-repo's checks to
@@ -612,6 +623,16 @@ func doctorOnboardingRow(checks []doctorCheck, targetRepo string, out onboarding
 			Fix: "read the files above and rerun with the -approve-onboarding command printed with them"})
 	}
 	return checks
+}
+
+// doctorOnboardingPending reports whether repo's HEAD lacks AGENTS.md or
+// .factory.yml, so doctor -fix will onboard it; an unreadable HEAD is false.
+func doctorOnboardingPending(dp *deps, repo string) bool {
+	if repo == "" {
+		return false
+	}
+	missing, err := onboardingMissingFiles(dp, release.RepositoryRoot(repo))
+	return err == nil && len(missing) > 0
 }
 
 // onboardingMissingFiles is the files of .factory.yml and AGENTS.md that HEAD of

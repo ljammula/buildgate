@@ -188,11 +188,14 @@ func (o GHPullRequestOpener) open(ctx context.Context, draft bool, workspaceDir,
 	if waits == nil {
 		waits = defaultPushRetryWaits()
 	}
-	if err := push(ctx, gitBinary, workspaceDir, refspec, waits); err != nil {
-		return "", err
-	}
+	// The origin must name a GitHub repository before anything is pushed:
+	// a push to an origin no pull request can be opened on leaves a branch
+	// there for nothing.
 	repository, err := originRepository(ctx, gitBinary, workspaceDir)
 	if err != nil {
+		return "", err
+	}
+	if err := push(ctx, gitBinary, workspaceDir, refspec, waits); err != nil {
 		return "", err
 	}
 

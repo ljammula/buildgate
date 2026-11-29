@@ -416,6 +416,9 @@ func doctorCheckBaseline(in doctorInputs, failedBefore int) doctorCheck {
 	if failedBefore > 0 {
 		return doctorCheck{Name: name, Err: errors.New("skipped: fix the failures above first"), Advisory: true}
 	}
+	if in.onboardingPending {
+		return doctorCheck{Name: name, Err: errors.New("skipped: HEAD lacks AGENTS.md or .factory.yml; -fix checks the onboarding commit instead"), Advisory: true}
+	}
 	if err := in.baselineCheck(in.targetRepo); err != nil {
 		return doctorCheck{Name: name, Err: errors.New(baselineCheckSentence(err)),
 			Fix: "fix verify_command or full_suite_command in the repository's .factory.yml (the line above names the logs), then run doctor -target-repo again"}
