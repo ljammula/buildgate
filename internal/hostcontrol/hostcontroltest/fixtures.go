@@ -79,7 +79,7 @@ func NewColima(t *testing.T, ctxName string, infoDown bool, ps ...string) *Colim
 	write(f.DockerBinary(), `#!/bin/sh
 echo "$@" >> `+f.DockerLog+`
 case "$1" in
-  context) if [ -e `+f.StoppedState+` ]; then echo default; else cat `+f.CtxFile+`; fi ;;
+  context) if [ "$2" = use ]; then echo "$3" > `+f.CtxFile+`; rm -f `+f.StoppedState+`; elif [ -e `+f.StoppedState+` ]; then echo default; else cat `+f.CtxFile+`; fi ;;
   info) [ -e `+f.InfoFail+` ] && { echo daemon down >&2; exit 1; } ;;
   ps) cat `+f.PsFile+` ;;
 esac
