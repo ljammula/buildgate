@@ -18,8 +18,9 @@ import (
 // per InstallImageKey, in an install sandbox on a scratch worktree of the
 // trusted commit, and what it wrote under the block's cache_paths is carried
 // to every later repository-command sandbox in an install image: the worker
-// image plus that tree under InstallDir. The worker wrapper restores the tree
-// into /workspace by copy before the step's command (LaunchSpec.RestoreInstall).
+// image plus that tree under InstallDir. The worker wrapper copies the tree
+// to the launch's own scratch volume and links each cache path in /workspace
+// to the copy before the step's command (LaunchSpec.RestoreInstall).
 
 // InstallImageRepo is where an install image is pushed, in the local registry
 // `make install` starts; it is launched by digest.
@@ -50,12 +51,19 @@ const (
 //go:embed Dockerfile.install
 var InstallDockerfile []byte
 
+// installScratchDir is where the restore copies the install's tree inside the
+// launch's scratch volume.
+const installScratchDir = WorkerScratchMount + "/install"
+
 // installRestorePrelude is the worker wrapper's step, before the command, of
 // a launch from an install image. For each cache path of the block (every
 // one, captured or not, so what a build planted there is always gone): it
 // refuses a path one of whose parents in /workspace is a link, makes the
 // existing directory writable (a build may have left it 0555) and removes
-// it, then copies the image's tree of it, when the image has one. Then the
+// it, then, when the image has a tree of it, copies that to the launch's
+// scratch volume (WorkerScratchMount/install/<path>, fresh for every launch,
+// off the virtiofs worktree) and links the cache path in /workspace to the
+// copy. The link points nowhere on the host and git ignores the path. Then the
 // key inputs are checked against the commit the image was built from; when
 // one differs (the build changed a lockfile) the install commands run again.
 // A failure exits WorkerExitSetupFailed, as a setup command's does. It needs
@@ -67,7 +75,7 @@ const installRestorePrelude = `d=` + InstallDir + `; if [ -r "$d/paths" ]; then 
 	`q=$(dirname -- "$p"); while [ "$q" != . ]; do if [ -L "./$q" ]; then echo "buildgate: install restore refused: $q, a parent of the cache path $p, is a link"; exit 95; fi; q=$(dirname -- "$q"); done; ` +
 	`if [ -d "./$p" ] && [ ! -L "./$p" ]; then chmod -R u+rwX -- "./$p" 2>/dev/null; fi; ` +
 	`rm -rf -- "./$p" || { echo "buildgate: install restore failed: remove $p"; exit 95; }; ` +
-	`if [ -e "$d/tree/$p" ] || [ -L "$d/tree/$p" ]; then mkdir -p -- "$(dirname -- "./$p")" && cp -RP --preserve=mode,timestamps -- "$d/tree/$p" "./$p" || { echo "buildgate: install restore failed: $p"; exit 95; }; fi; ` +
+	`if [ -e "$d/tree/$p" ] || [ -L "$d/tree/$p" ]; then mkdir -p -- "$(dirname -- "` + installScratchDir + `/$p")" "$(dirname -- "./$p")" && cp -RP --preserve=mode,timestamps -- "$d/tree/$p" "` + installScratchDir + `/$p" && ln -s -- "` + installScratchDir + `/$p" "./$p" || { echo "buildgate: install restore failed: $p"; exit 95; }; fi; ` +
 	`done < "$d/paths"; ` +
 	`echo "buildgate: install restored $(cut -c1-12 "$d/key") $(date -u +%Y-%m-%dT%H:%M:%SZ)"; ` +
 	`if [ -s "$d/inputs.sha256" ] && ! sha256sum -c --status "$d/inputs.sha256" >/dev/null 2>&1; then ` +
