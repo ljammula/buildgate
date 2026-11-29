@@ -979,7 +979,7 @@ at `submit` and at the start of a run until you do.
 |---|---|
 | `version` | Required, `1` |
 | `install` | Required, at least one command. Same limits as `setup:` (at most 8 entries, 2000 bytes, one line each, none blank, none beginning with `-`) |
-| `cache_paths` | Workspace-relative paths the install writes, at most 16: clean, no `..`, not absolute, not beginning with `-`, not `.git` or `.factory` or beneath them, no patterns, no comma |
+| `cache_paths` | Workspace-relative paths the install writes, at most 16: clean, no `..`, not absolute, not beginning with `-`, not `.git` or `.factory` or beneath them, no patterns, no comma, none inside another (list the outer one) |
 | `inputs` | Extra workspace-relative files the install reads (a pattern is allowed), at most 16, under the same path rules. They add to the dependency manifests; they never remove one |
 | `registries` | A subset of `npm`, `pypi`, `go`, `maven`, `rubygems`. The run's registry proxy then serves only those (`npm`: `/npm/`; `pypi`: PyPI and its file host; `go`: the module proxy and the checksum database; `maven`: Maven Central; `rubygems`: rubygems.org). It narrows what you configured and never widens it. Empty leaves the proxy's routes as configured |
 

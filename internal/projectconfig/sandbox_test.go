@@ -49,6 +49,7 @@ func TestSandboxBlockParsesAndValidates(t *testing.T) {
 		"cache leading dash":   {"sandbox:\n  version: 1\n  install: [a]\n  cache_paths: [\"-rf\"]\n", "must not begin with '-'"},
 		"cache pattern":        {"sandbox:\n  version: 1\n  install: [a]\n  cache_paths: [\"node_*\"]\n", "not a pattern"},
 		"cache duplicate":      {"sandbox:\n  version: 1\n  install: [a]\n  cache_paths: [x, x]\n", "listed twice"},
+		"cache nested":         {"sandbox:\n  version: 1\n  install: [a]\n  cache_paths: [web/node_modules, web]\n", "is inside entry \"web\""},
 		"cache unclean":        {"sandbox:\n  version: 1\n  install: [a]\n  cache_paths: [\"a//b\"]\n", "clean workspace-relative path"},
 		"input dotdot":         {"sandbox:\n  version: 1\n  install: [a]\n  inputs: [\"../lock\"]\n", "stay inside the workspace"},
 		"input bad pattern":    {"sandbox:\n  version: 1\n  install: [a]\n  inputs: [\"[\"]\n", "not a valid pattern"},
