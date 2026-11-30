@@ -446,7 +446,8 @@ func baselineCheckSentence(err error) string {
 
 // doctorBaselineCheckRunner is the real doctorInputs.baselineCheck: the
 // single-ticket run in this process, under the same session config and data
-// dir, with extra flags (quickstart's -verify-command) appended.
+// dir, with extra flags appended: the onboarding commit's -on-branch and
+// -baseline-commit, and a -verify-command the operator gave quickstart.
 func doctorBaselineCheckRunner(dp *deps, configPath, dataDir, temporalAddress string, extra ...string) func(string) error {
 	return func(repo string) error {
 		args := []string{"-baseline-check", "-workspace", repo}

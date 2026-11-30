@@ -55,8 +55,9 @@ func sandboxBlockDraft(repoRoot string) string {
 	return b.String()
 }
 
-// factoryYMLWithSandbox is factoryYMLContent plus the drafted sandbox block
-// for repoRoot, when its profile has one.
+// factoryYMLWithSandbox is factoryYMLContent, with repoRoot's profile's lint
+// command as the gates example, plus the drafted sandbox block for repoRoot,
+// when its profile has one.
 func factoryYMLWithSandbox(repoRoot, verifyCommand string) string {
-	return factoryYMLContent(verifyCommand) + sandboxBlockDraft(repoRoot)
+	return factoryYMLContent(verifyCommand, detectedLintCommand(repoRoot)) + sandboxBlockDraft(repoRoot)
 }

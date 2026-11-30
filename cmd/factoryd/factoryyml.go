@@ -12,20 +12,38 @@ import (
 
 // factoryYMLContent builds the .factory.yml quickstart and `doctor -fix`
 // write: a detected verify_command (omitted when the caller's own detection
-// found none) and a commented-out example of the `gates:` list -- so an
-// operator only has to uncomment and adjust rather than look up the key
-// names. Commented out, not written live: unlike verify_command, a gate is
+// found none) and a commented-out example of the `gates:` list running
+// lintCommand (the detected language profile's lint command), or a
+// placeholder when there is none -- so an operator only has to uncomment and
+// adjust rather than look up the key names. Commented out, not written live: unlike verify_command, a gate is
 // never safe to guess as *the* command for an arbitrary repository. Pure
 // content generation, no I/O.
-func factoryYMLContent(verifyCommand string) string {
+func factoryYMLContent(verifyCommand, lintCommand string) string {
 	var body strings.Builder
 	if verifyCommand != "" {
 		fmt.Fprintf(&body, "verify_command: %q\n", verifyCommand)
 	}
+	if lintCommand == "" {
+		lintCommand = lintCommandPlaceholder
+	}
 	body.WriteString("# gates:\n")
 	body.WriteString("#   - id: lint\n")
-	body.WriteString("#     command: \"golangci-lint run ./...\"\n")
+	fmt.Fprintf(&body, "#     command: %q\n", lintCommand)
 	return body.String()
+}
+
+// lintCommandPlaceholder is the gates example's command when the repository's
+// language profile names no lint command.
+const lintCommandPlaceholder = "<your lint command>"
+
+// detectedLintCommand is the lint command of repoRoot's one detected language
+// profile, "" when it matches none, several, or one without a lint command.
+func detectedLintCommand(repoRoot string) string {
+	matches, err := languageprofile.Detect(repoRoot)
+	if err != nil || len(matches) != 1 {
+		return ""
+	}
+	return matches[0].Profile.LintCommand
 }
 
 // detectVerifyCommand is the verify command quickstart and `doctor -fix`
