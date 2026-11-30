@@ -146,6 +146,7 @@ type fakeForge struct {
 	readJobLogFn                  func(ctx context.Context, prURL string, jobID int64) (string, error)
 	userLoginFn                   func() (string, error)
 	fastForwardCheckoutFn         func(ctx context.Context, repoDir string, base string) error
+	originBranchHasFilesFn        func(ctx context.Context, repoDir string, branch string, files []string) (bool, error)
 }
 
 func (f *fakeForge) branchTip(ctx context.Context, workspaceDir string, branch string) (string, error) {
@@ -245,6 +246,9 @@ func (f *fakeForge) labeledIssues(ctx context.Context, workspaceDir string, labe
 }
 func (f *fakeForge) userLogin() (string, error) { return f.userLoginFn() }
 
+func (f *fakeForge) originBranchHasFiles(ctx context.Context, repoDir string, branch string, files []string) (bool, error) {
+	return f.originBranchHasFilesFn(ctx, repoDir, branch, files)
+}
 func (f *fakeForge) fastForwardCheckout(ctx context.Context, repoDir string, base string) error {
 	return f.fastForwardCheckoutFn(ctx, repoDir, base)
 }
@@ -553,6 +557,9 @@ func newTestDeps(t testing.TB) *deps {
 		},
 		userLoginFn: realForge.userLogin,
 		// No test moves a checkout's branch unless it says so.
+		originBranchHasFilesFn: func(context.Context, string, string, []string) (bool, error) {
+			return false, errors.New("test deps: originBranchHasFiles is not set by this test")
+		},
 		fastForwardCheckoutFn: func(context.Context, string, string) error {
 			return errors.New("test deps: fastForwardCheckout is not set by this test")
 		},

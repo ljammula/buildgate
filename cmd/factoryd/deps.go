@@ -173,6 +173,10 @@ type forgeBoundary interface {
 	// base branch after the onboarding pull request merged, refusing (with the
 	// reason as the error) when the tree is dirty or another branch is out.
 	fastForwardCheckout(ctx context.Context, repoDir string, base string) error
+	// originBranchHasFiles fetches branch from origin and reports whether
+	// origin's copy holds every one of files; an error (no origin, no
+	// network) means unknown.
+	originBranchHasFiles(ctx context.Context, repoDir string, branch string, files []string) (bool, error)
 }
 
 // realForge is the real forgeBoundary; its methods are beside the code that uses them.
