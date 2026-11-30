@@ -257,7 +257,8 @@ func Detect(root string) ([]Match, error) {
 }
 
 // UsesWorkspaces reports whether the repository at root declares workspaces:
-// the profile's WorkspacesKey is present, and not null, in package.json.
+// the profile's WorkspacesKey in package.json is a non-empty array, or an
+// object with a non-empty "packages" array.
 // An unreadable or malformed manifest reports false.
 func (p Profile) UsesWorkspaces(root string) bool {
 	if p.WorkspacesKey == "" {
@@ -271,6 +272,12 @@ func (p Profile) UsesWorkspaces(root string) bool {
 	if json.Unmarshal(data, &manifest) != nil {
 		return false
 	}
-	v, ok := manifest[p.WorkspacesKey]
-	return ok && string(v) != "null"
+	var packages []json.RawMessage
+	if json.Unmarshal(manifest[p.WorkspacesKey], &packages) == nil {
+		return len(packages) > 0
+	}
+	var object struct {
+		Packages []json.RawMessage `json:"packages"`
+	}
+	return json.Unmarshal(manifest[p.WorkspacesKey], &object) == nil && len(object.Packages) > 0
 }

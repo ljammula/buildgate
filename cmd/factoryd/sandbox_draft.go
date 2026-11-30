@@ -33,17 +33,25 @@ func sandboxBlockDraft(repoRoot string) string {
 	if info, err := os.Lstat(filepath.Join(repoRoot, profile.InstallRequires)); err != nil || !info.Mode().IsRegular() {
 		return ""
 	}
-	if profile.UsesWorkspaces(repoRoot) {
-		// Workspace links leave the cache path, which the install capture
-		// refuses, so the install is a setup command run in each step.
-		return fmt.Sprintf("# setup: the workspaces' links leave node_modules, which a sandbox install cannot cache, so each step installs itself.\nsetup: [%s]\n", quotedYAMLList([]string{profile.InstallCommand}))
-	}
 	for _, p := range profile.CachePaths {
 		// A cache path the repository tracks would have the install write
 		// over committed files.
 		if out, err := exec.Command("git", "-C", repoRoot, "ls-files", "--", p).Output(); err != nil || len(strings.TrimSpace(string(out))) > 0 {
 			return ""
 		}
+	}
+	if profile.UsesWorkspaces(repoRoot) {
+		// Workspace links leave the cache path, which the install capture
+		// refuses, so the install is a setup command run in each step. It
+		// writes the cache paths into the checkout, so each must be ignored:
+		// a path git would show as changed ends the run outside its
+		// allowed files.
+		for _, p := range profile.CachePaths {
+			if err := exec.Command("git", "-C", repoRoot, "check-ignore", "-q", "--", p+"/").Run(); err != nil {
+				return ""
+			}
+		}
+		return fmt.Sprintf("# setup: the workspaces' links leave node_modules, which a sandbox install cannot cache, so each step installs itself.\nsetup: [%s]\n", quotedYAMLList([]string{profile.InstallCommand}))
 	}
 	var registries []string
 	for _, eco := range profile.RegistryProxyEcosystems {

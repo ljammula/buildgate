@@ -127,7 +127,7 @@ func TestPythonInstallUsesCopiesAndNodeWorkspacesAreDetected(t *testing.T) {
 		t.Errorf("python install = %q, want a --copies venv (absolute symlinks are refused by the install capture)", py.InstallCommand)
 	}
 	node := MustByID("node")
-	for body, want := range map[string]bool{`{"workspaces":["a/*"]}`: true, `{"workspaces":{"packages":["a"]}}`: true, `{"workspaces":null}`: false, `{}`: false, `not json`: false} {
+	for body, want := range map[string]bool{`{"workspaces":["a/*"]}`: true, `{"workspaces":{"packages":["a"]}}`: true, `{"workspaces":null}`: false, `{"workspaces":[]}`: false, `{"workspaces":false}`: false, `{"workspaces":{}}`: false, `{"workspaces":{"packages":[]}}`: false, `{}`: false, `not json`: false} {
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
