@@ -11,6 +11,11 @@ const pomWithRelease = `<?xml version="1.0"?>
 </project>
 `
 
+const pomWithRelease8 = `<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <properties><maven.compiler.release>8</maven.compiler.release></properties>
+</project>
+`
+
 const pomWithCompilerPluginRelease = `<project xmlns="http://maven.apache.org/POM/4.0.0">
   <properties><maven.compiler.release>${java.release}</maven.compiler.release></properties>
   <build><pluginManagement><plugins><plugin>
@@ -45,18 +50,22 @@ func TestDetectJavaAndRuby(t *testing.T) {
 			[]string{"15", "17.0.1"}, []string{"14", "11.0.20"}},
 		{"a pin above the newest LTS installs itself", map[string]string{"pom.xml": "<project/>", ".java-version": "26\n"}, Java, ".java-version", "26",
 			[]string{"26"}, []string{"25"}},
-		{"a major 0 in .java-version is no pin", map[string]string{"pom.xml": pomWithRelease, ".java-version": "0\n"}, Java, "pom.xml", "11",
+		{"a major 0 in .java-version is no pin", map[string]string{"pom.xml": pomWithRelease, ".java-version": "0\n"}, Java, "pom.xml", "21",
 			[]string{"11.0.1"}, []string{"8"}},
 		{"an unparseable maven.compiler.release is no pin", map[string]string{"pom.xml": "<project><properties><maven.compiler.release>99999999999999999999</maven.compiler.release></properties></project>"}, Java, "pom.xml", DefaultJava.String(),
 			[]string{"8"}, nil},
 		{".sdkmanrc when there is no .java-version", map[string]string{"pom.xml": pomWithRelease, ".sdkmanrc": "# sdk env\nmaven=3.9.9\njava=17.0.9-tem\n"}, Java, ".sdkmanrc", "17",
 			[]string{"17.0.1"}, []string{"11.0.20"}},
-		{"an alias in .java-version falls through to the pom", map[string]string{"pom.xml": pomWithRelease, ".java-version": "system\n"}, Java, "pom.xml", "11",
+		{"an alias in .java-version falls through to the pom", map[string]string{"pom.xml": pomWithRelease, ".java-version": "system\n"}, Java, "pom.xml", "21",
 			[]string{"11.0.1", "21"}, []string{"8"}},
-		{"maven.compiler.release", map[string]string{"pom.xml": pomWithRelease}, Java, "pom.xml", "11",
+		{"a pom release of 8 is a floor, not a pin: the default LTS is installed", map[string]string{"pom.xml": pomWithRelease8}, Java, "pom.xml", DefaultJava.String(),
+			[]string{"8", "11.0.1", "21"}, nil},
+		{"a pom release above the default installs its LTS", map[string]string{"pom.xml": strings.Replace(pomWithRelease, "11", "22", 1)}, Java, "pom.xml", "25",
+			[]string{"22", "25"}, []string{"21"}},
+		{"maven.compiler.release", map[string]string{"pom.xml": pomWithRelease}, Java, "pom.xml", "21",
 			[]string{"11.0.1"}, []string{"8"}},
-		{"the compiler plugin's release when the property is a reference", map[string]string{"pom.xml": pomWithCompilerPluginRelease}, Java, "pom.xml", "17",
-			[]string{"21"}, []string{"11.0.1"}},
+		{"the compiler plugin's release when the property is a reference", map[string]string{"pom.xml": pomWithCompilerPluginRelease}, Java, "pom.xml", "21",
+			[]string{"17", "21"}, []string{"11.0.1"}},
 		{"a Gemfile with no pin takes any Ruby and installs the default", map[string]string{"Gemfile": "source 'https://rubygems.org'\n"}, Ruby, "Gemfile", DefaultRuby.String(),
 			[]string{"3.1.4", "4.0.1"}, nil},
 		{".ruby-version with a ruby- prefix wins over the Gemfile", map[string]string{"Gemfile": "ruby '3.2.0'\n", ".ruby-version": "ruby-3.3\n"}, Ruby, ".ruby-version", "3.3",
