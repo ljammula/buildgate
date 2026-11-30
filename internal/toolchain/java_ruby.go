@@ -13,11 +13,14 @@ import (
 // version is .java-version, else .sdkmanrc's java= line, else the pom's
 // maven.compiler.release (or the compiler plugin's <release>) when it is a
 // plain number; with none of them any JDK satisfies it. A JDK compiles every
-// older --release target, so an image's Java satisfies a pin when its major
-// is at least the pinned one, and the JDK installed for a pin is the oldest
-// LTS at or above it (JavaInstallMajor). A value that does not read as a Java
-// major (an alias such as "system", "0") pins nothing, and the next source is
-// read.
+// older --release target, so an image's Java satisfies a declaration when its
+// major is at least the declared one. .java-version and .sdkmanrc choose the
+// JDK to install exactly: the oldest LTS at or above it (JavaInstallMajor).
+// The pom's release is a bytecode target, so only a floor: the JDK installed
+// for it is the newer of DefaultJava and that LTS, because the build tools
+// around the compiler (Maven's .mvn/jvm.config, plugins) can need a newer
+// JDK than the target. A value that does not read as a Java major (an alias
+// such as "system", "0") declares nothing, and the next source is read.
 func detectJava(dir string) ([]Requirement, error) {
 	if _, err := os.Stat(filepath.Join(dir, "pom.xml")); os.IsNotExist(err) {
 		return nil, nil
@@ -67,7 +70,11 @@ func javaPin(dir string) (*Requirement, error) {
 	if !ok {
 		return nil, nil
 	}
-	return javaRequirement("pom.xml", "release "+release, major), nil
+	req := javaRequirement("pom.xml", "release "+release, major)
+	if req.Install.part(0) < DefaultJava.part(0) {
+		req.Install = DefaultJava
+	}
+	return req, nil
 }
 
 func javaRequirement(source, spec string, major int) *Requirement {
