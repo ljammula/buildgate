@@ -908,3 +908,195 @@ func TestBaselineCommitIsAnInternalFlag(t *testing.T) {
 		t.Errorf("usage %q must start with internal: and stay under 200 characters", usage)
 	}
 }
+
+// pythonRepoFiles is a repository whose verify command buildgate cannot
+// detect: a Python manifest names no test runner.
+var pythonRepoFiles = map[string]string{"pyproject.toml": "[project]\nname = \"x\"\n", "x.py": "\n"}
+
+// proposalOnboarding is a fixture on files whose drafting model writes each
+// of drafts, with no verify command given or detected.
+func proposalOnboarding(t *testing.T, files, drafts map[string]string) (*onboardingFixture, onboardingConfig) {
+	t.Helper()
+	f := newOnboardingFixture(t, files)
+	setTestRouteKey(t, "REQUEST_JOB_ROLE_TEST_KEY", "sk-test")
+	f.runtime.Run = draftJobWrites(t, drafts)
+	cfg := f.config()
+	cfg.VerifyCommand = ""
+	return f, cfg
+}
+
+// TestOnboardingProposalReachesFactoryYMLOnlyThroughTheApprovedCandidate: the
+// drafting model's verify command and setup are written into the .factory.yml
+// candidate, shown in the diff the operator approves by hash, and committed
+// only by the run given that hash; the run without it commits, builds and
+// runs nothing.
+func TestOnboardingProposalReachesFactoryYMLOnlyThroughTheApprovedCandidate(t *testing.T) {
+	f, cfg := proposalOnboarding(t, pythonRepoFiles, map[string]string{"AGENTS.md": onboardingTestAgents, agentsDraftProposalName: testProposal})
+	head := f.git("rev-parse", "HEAD")
+	if out, err := f.run(cfg); err != nil || out.Approved {
+		t.Fatalf("outcome %+v, err %v; want a candidate waiting for approval", out, err)
+	}
+	if n := len(f.runtime.Requests()); n != 1 || !strings.Contains(strings.Join(f.runtime.Requests()[0].Command, " "), "--proposal-out") {
+		t.Fatalf("%d model jobs, want one asked for a proposal", n)
+	}
+	for _, want := range []string{`+verify_command: "python3 -m pytest -q"`, "+setup:", `+  - "pip install -e .[tests]"`} {
+		if !strings.Contains(f.out.String(), want) {
+			t.Errorf("the diff the operator approves lacks %q:\n%s", want, f.out)
+		}
+	}
+	if f.branchExists() || f.opener.called || len(f.baseline) != 0 {
+		t.Fatal("a proposal was committed, checked or opened without approval")
+	}
+	f.requireUntouched(head)
+
+	cfg.ApproveHash = strings.Repeat("0", 64)
+	if _, err := f.run(cfg); err == nil || f.branchExists() || len(f.baseline) != 0 {
+		t.Fatalf("a wrong hash committed the proposal: %v", err)
+	}
+	cfg.ApproveHash = f.printedHash()
+	out, err := f.run(cfg)
+	if err != nil || out.PRURL == "" {
+		t.Fatalf("approving run: outcome %+v, err %v", out, err)
+	}
+	if n := len(f.runtime.Requests()); n != 1 {
+		t.Errorf("%d model jobs in all, want the first run's only: the approved candidate is reused", n)
+	}
+	committed, found, err := projectconfig.LoadAt(f.repo, out.Commit)
+	if err != nil || !found || committed.VerifyCommand != "python3 -m pytest -q" || !slices.Equal(committed.Setup, []string{"pip install -e .[tests]"}) {
+		t.Fatalf("committed .factory.yml = %+v, found %v, err %v", committed, found, err)
+	}
+	if args := f.baseline[0]; slices.Contains(args, "-verify-command") || argAfter(args, "-baseline-commit") != out.Commit {
+		t.Errorf("baseline args = %v; want the committed file's verify_command, on the onboarding commit", args)
+	}
+}
+
+// TestOnboardingRunsAProposedCommandOnlyInTheBaselineCheck: commands that would
+// leave a file behind if anything ran them on the host leave none through the
+// whole flow; the only place they reach is the commit the baseline check, a
+// sandboxed run, is given, and the model job's request never carries them.
+func TestOnboardingRunsAProposedCommandOnlyInTheBaselineCheck(t *testing.T) {
+	markers := t.TempDir()
+	verifyMarker, setupMarker := filepath.Join(markers, "verify-ran"), filepath.Join(markers, "setup-ran")
+	proposal := `{"verify_command": "touch ` + verifyMarker + `", "setup": ["touch ` + setupMarker + `"]}`
+	f, cfg := proposalOnboarding(t, pythonRepoFiles, map[string]string{"AGENTS.md": onboardingTestAgents, agentsDraftProposalName: proposal})
+	if _, err := f.run(cfg); err != nil {
+		t.Fatal(err)
+	}
+	cfg.ApproveHash = f.printedHash()
+	out, err := f.run(cfg)
+	if err != nil || out.PRURL == "" {
+		t.Fatalf("outcome %+v, err %v", out, err)
+	}
+	for _, marker := range []string{verifyMarker, setupMarker} {
+		if _, err := os.Lstat(marker); !os.IsNotExist(err) {
+			t.Errorf("%s exists: a proposed command ran outside the baseline sandbox", marker)
+		}
+	}
+	if len(f.baseline) != 1 || argAfter(f.baseline[0], "-baseline-commit") != out.Commit {
+		t.Fatalf("baseline checks = %v, want one on the onboarding commit", f.baseline)
+	}
+	if got := f.git("show", out.Commit+":"+projectconfig.FileName); !strings.Contains(got, "touch "+verifyMarker) || !strings.Contains(got, "touch "+setupMarker) {
+		t.Errorf("the commit the baseline check runs lacks the proposal:\n%s", got)
+	}
+	for _, req := range f.runtime.Requests() {
+		if strings.Contains(strings.Join(append(slices.Clone(req.Command), req.Environment...), " "), markers) {
+			t.Errorf("a proposed command reached a sandbox request other than the baseline: %v", req.Command)
+		}
+	}
+}
+
+// TestOnboardingProposesAVerifyCommandWhenAgentsFileIsAtHEAD: with AGENTS.md
+// committed and no verify command detected, the job runs for the proposal
+// alone, and the candidate is the .factory.yml only.
+func TestOnboardingProposesAVerifyCommandWhenAgentsFileIsAtHEAD(t *testing.T) {
+	files := map[string]string{"AGENTS.md": "# AGENTS.md\n\n- Test: `tox -e py`\n"}
+	for k, v := range pythonRepoFiles {
+		files[k] = v
+	}
+	f, cfg := proposalOnboarding(t, files, map[string]string{agentsDraftProposalName: `{"verify_command": "tox -e py"}`})
+	if _, err := f.run(cfg); err != nil {
+		t.Fatal(err)
+	}
+	reqs := f.runtime.Requests()
+	if len(reqs) != 1 {
+		t.Fatalf("%d model jobs, want one", len(reqs))
+	}
+	if command := strings.Join(reqs[0].Command, " "); strings.Contains(command, "--out ") || !strings.Contains(command, "--proposal-out ") {
+		t.Errorf("model job command = %s, want the proposal alone", command)
+	}
+	if !strings.Contains(f.out.String(), `+verify_command: "tox -e py"`) || strings.Contains(f.out.String(), "+++ b/AGENTS.md") {
+		t.Errorf("candidate diff:\n%s\nwant .factory.yml with the proposal and no AGENTS.md", f.out)
+	}
+}
+
+// TestOnboardingAsksNoProposalWhenAVerifyCommandIsKnown: a detected or given
+// verify command is drafted as before, and the model is not asked for one.
+func TestOnboardingAsksNoProposalWhenAVerifyCommandIsKnown(t *testing.T) {
+	f := newOnboardingFixture(t, goRepoFiles)
+	setTestRouteKey(t, "REQUEST_JOB_ROLE_TEST_KEY", "sk-test")
+	f.runtime.Run = draftJobWrites(t, map[string]string{"AGENTS.md": onboardingTestAgents, agentsDraftProposalName: testProposal})
+	if _, err := f.run(f.config()); err != nil {
+		t.Fatal(err)
+	}
+	if command := strings.Join(f.runtime.Requests()[0].Command, " "); strings.Contains(command, "--proposal-out") {
+		t.Errorf("model job command = %s, want no proposal asked for", command)
+	}
+	if !strings.Contains(f.out.String(), `+verify_command: "go test ./..."`) || strings.Contains(f.out.String(), "pytest") {
+		t.Errorf("candidate diff:\n%s", f.out)
+	}
+}
+
+// TestOnboardingRefusesACandidateWithNoVerifyCommand: a .factory.yml candidate
+// that names no verify_command, in a repository with no Makefile verify
+// target, or that does not parse, is refused before the approval: one
+// sentence, the candidate kept for the operator to edit, nothing committed.
+func TestOnboardingRefusesACandidateWithNoVerifyCommand(t *testing.T) {
+	makefile := map[string]string{"Makefile": "verify:\n\tpython3 -m pytest\n"}
+	for k, v := range pythonRepoFiles {
+		makefile[k] = v
+	}
+	for name, tc := range map[string]struct {
+		files     map[string]string
+		candidate string // a kept .factory.yml candidate; "" drafts one with the model's (missing) proposal
+		refusal   string // "" when the flow reaches the approval
+	}{
+		"no proposal":           {pythonRepoFiles, "", "names no verify_command and the repository has no Makefile verify target"},
+		"edited out":            {pythonRepoFiles, "full_suite_command: \"pytest\"\n", "names no verify_command and the repository has no Makefile verify target"},
+		"makefile verify":       {makefile, "full_suite_command: \"pytest\"\n", ""},
+		"candidate not parsing": {pythonRepoFiles, "verify_command: [\n", "does not parse"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, cfg := proposalOnboarding(t, tc.files, map[string]string{"AGENTS.md": onboardingTestAgents})
+			if tc.candidate != "" {
+				f.seedAgents(onboardingTestAgents)
+				if err := os.WriteFile(filepath.Join(f.candidateDir(), projectconfig.FileName), []byte(tc.candidate), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			head := f.git("rev-parse", "HEAD")
+			out, err := f.run(cfg)
+			if tc.refusal == "" {
+				if err != nil || !strings.Contains(f.out.String(), "candidate sha256: ") {
+					t.Fatalf("outcome %+v, err %v; want the approval", out, err)
+				}
+				return
+			}
+			if err == nil || !strings.HasPrefix(err.Error(), "onboarding refused: ") || !strings.Contains(err.Error(), tc.refusal) || strings.ContainsAny(err.Error(), "\n\r") {
+				t.Fatalf("err = %v, want the one-line refusal %q", err, tc.refusal)
+			}
+			if strings.Contains(f.out.String(), "candidate sha256: ") || out.Approved {
+				t.Errorf("the refused candidate was offered for approval:\n%s", f.out)
+			}
+			if tc.candidate == "" && !strings.Contains(f.out.String(), "No verify command was proposed for .factory.yml: the drafting model proposed no verify command") {
+				t.Errorf("output does not say why there is no proposal:\n%s", f.out)
+			}
+			if _, statErr := os.Stat(filepath.Join(f.candidateDir(), projectconfig.FileName)); statErr != nil {
+				t.Errorf("the candidate to edit was not kept: %v", statErr)
+			}
+			if f.branchExists() || len(f.baseline) != 0 {
+				t.Error("a refused candidate was committed or checked")
+			}
+			f.requireUntouched(head)
+		})
+	}
+}

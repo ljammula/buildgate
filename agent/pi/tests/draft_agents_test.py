@@ -64,3 +64,92 @@ def _run_fake_agent(command: list[str], workspace: Path, calls: list[list[str]])
 		draft.parent.mkdir(parents=True, exist_ok=True)
 		draft.write_text("# AGENTS.md\n", encoding="utf-8")
 	return subprocess.CompletedProcess(command, 0, "", "")
+
+
+class _Adapter:
+	stderr_noise = ()
+
+	def invocation(self, workspace, **kwargs):
+		return ["fake-agent", kwargs["prompt"]]
+
+	def parse(self, _text):
+		return SimpleNamespace()
+
+
+PROPOSAL = '{"verify_command": "python3 -m pytest -q", "setup": ["pip install -e .[tests]"]}\n'
+
+
+def _fake_agent_writing(workspace: Path, files: dict[Path, str], calls: list[list[str]]):
+	def sh(command, **kwargs):
+		calls.append(command)
+		if command[0] == "fake-agent":
+			for relative, content in files.items():
+				path = workspace / relative
+				path.parent.mkdir(parents=True, exist_ok=True)
+				path.write_text(content, encoding="utf-8")
+		return subprocess.CompletedProcess(command, 0, "", "")
+	return sh
+
+
+def _instructions(tmp_path: Path) -> Path:
+	path = tmp_path / "instructions.txt"
+	path.write_text("Write AGENTS.md from evidence.\n", encoding="utf-8")
+	return path
+
+
+def test_build_prompt_asks_for_the_proposal_only_when_given_its_path(tmp_path: Path) -> None:
+	without = draft_agents.build_prompt("Write AGENTS.md.", tmp_path, draft_agents.DRAFT_RELATIVE_PATH)
+	assert "verify_command" not in without
+	both = draft_agents.build_prompt("Write AGENTS.md.", tmp_path, draft_agents.DRAFT_RELATIVE_PATH, draft_agents.PROPOSAL_RELATIVE_PATH)
+	assert str(draft_agents.DRAFT_RELATIVE_PATH) in both
+	assert str(draft_agents.PROPOSAL_RELATIVE_PATH) in both
+	assert '{"verify_command": "<one command>", "setup": ["<command>", "..."]}' in both
+
+
+def test_build_prompt_for_the_proposal_alone_reads_the_existing_agents_file(tmp_path: Path) -> None:
+	(tmp_path / "AGENTS.md").write_text("Run `tox -e py`.\n", encoding="utf-8")
+	prompt = draft_agents.build_prompt("Write AGENTS.md.", tmp_path, None, draft_agents.PROPOSAL_RELATIVE_PATH)
+	assert "Write AGENTS.md." not in prompt
+	assert str(draft_agents.DRAFT_RELATIVE_PATH) not in prompt
+	assert str(draft_agents.PROPOSAL_RELATIVE_PATH) in prompt
+	assert "Run `tox -e py`." in prompt
+
+
+def test_run_draft_writes_the_draft_and_the_proposal(tmp_path: Path, monkeypatch) -> None:
+	workspace = tmp_path / "repo"
+	workspace.mkdir()
+	out, proposal_out = tmp_path / "out" / "AGENTS.md", tmp_path / "out" / "factory-proposal.json"
+	calls: list[list[str]] = []
+	files = {draft_agents.DRAFT_RELATIVE_PATH: "# AGENTS.md\n", draft_agents.PROPOSAL_RELATIVE_PATH: PROPOSAL}
+	monkeypatch.setattr(draft_agents.build_app, "sh", _fake_agent_writing(workspace, files, calls))
+	assert draft_agents.run_draft(workspace, _instructions(tmp_path), out, 1, adapter=_Adapter(), proposal_out=proposal_out) == 0
+	assert out.read_text(encoding="utf-8") == "# AGENTS.md\n"
+	assert proposal_out.read_text(encoding="utf-8") == PROPOSAL
+
+
+def test_run_draft_without_a_proposal_still_installs_the_draft(tmp_path: Path, monkeypatch) -> None:
+	workspace = tmp_path / "repo"
+	workspace.mkdir()
+	out, proposal_out = tmp_path / "out" / "AGENTS.md", tmp_path / "out" / "factory-proposal.json"
+	monkeypatch.setattr(draft_agents.build_app, "sh", _fake_agent_writing(workspace, {draft_agents.DRAFT_RELATIVE_PATH: "# AGENTS.md\n"}, []))
+	assert draft_agents.run_draft(workspace, _instructions(tmp_path), out, 1, adapter=_Adapter(), proposal_out=proposal_out) == 0
+	assert out.is_file()
+	assert not proposal_out.exists()
+
+
+def test_run_draft_for_the_proposal_alone_writes_no_agents_file(tmp_path: Path, monkeypatch) -> None:
+	workspace = tmp_path / "repo"
+	workspace.mkdir()
+	proposal_out = tmp_path / "out" / "factory-proposal.json"
+	monkeypatch.setattr(draft_agents.build_app, "sh", _fake_agent_writing(workspace, {draft_agents.PROPOSAL_RELATIVE_PATH: PROPOSAL}, []))
+	assert draft_agents.run_draft(workspace, _instructions(tmp_path), None, 1, adapter=_Adapter(), proposal_out=proposal_out) == 0
+	assert proposal_out.read_text(encoding="utf-8") == PROPOSAL
+	assert not (workspace / draft_agents.DRAFT_RELATIVE_PATH).exists()
+
+
+def test_run_draft_for_the_proposal_alone_fails_when_none_is_written(tmp_path: Path, monkeypatch, capsys) -> None:
+	workspace = tmp_path / "repo"
+	workspace.mkdir()
+	monkeypatch.setattr(draft_agents.build_app, "sh", _fake_agent_writing(workspace, {}, []))
+	assert draft_agents.run_draft(workspace, _instructions(tmp_path), None, 1, adapter=_Adapter(), proposal_out=tmp_path / "p.json") == 2
+	assert "wrote no verify command proposal" in capsys.readouterr().err

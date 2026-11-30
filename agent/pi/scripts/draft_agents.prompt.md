@@ -9,7 +9,7 @@ The factory's exact instructions are below. Treat them as the task contract; rep
 Use the repository workspace containing {draft_path} as your source. Read the named documentation and build files, inspect the tracked file inventory, and run relevant setup, test, build, lint, or formatter commands inside this sandbox when that helps confirm a command. Never commit, push, or change any repository file other than the draft at exactly {draft_path}.
 
 Write the finished AGENTS.md to exactly {draft_path}. Do not print it as your response text. Keep claims grounded in files you read or commands that succeeded, and keep the file short and exact.
-
+{proposal}
 ## Repository context
 
 {context}

@@ -564,7 +564,7 @@ func runQuickstart(dp *deps, opts *quickstartOptions, repoPathArg string, stdin 
 		return err
 	}
 
-	verifyCommand, verifyExplicit, err := quickstartEnsureRepoReady(opts, p, w, repoRoot)
+	verifyCommand, verifyExplicit, err := quickstartEnsureRepoReady(opts, p, w, repoRoot, slices.Contains(missing, projectconfig.FileName))
 	if err != nil {
 		return err
 	}
@@ -2898,9 +2898,12 @@ func quickstartCopilotContextWindowFor(models []meter.CopilotModel, modelID stri
 // ---- step 3: repo readiness (verify command) ----
 
 // quickstartEnsureRepoReady resolves the verify command the submission will
-// use (and the onboarding pull request's .factory.yml carries). It writes
-// nothing into the repository.
-func quickstartEnsureRepoReady(opts *quickstartOptions, p *quickstartPrompter, w io.Writer, repoRoot string) (verifyCommand string, verifyExplicit bool, err error) {
+// use (and the onboarding pull request's .factory.yml carries). When none
+// resolves and onboarding drafts .factory.yml (onboardsConfig), it is left
+// empty and neither asked for nor refused: the drafting model proposes one,
+// which the operator approves in the candidate and the submission then reads
+// from the committed file. It writes nothing into the repository.
+func quickstartEnsureRepoReady(opts *quickstartOptions, p *quickstartPrompter, w io.Writer, repoRoot string, onboardsConfig bool) (verifyCommand string, verifyExplicit bool, err error) {
 	verifyCommand = opts.VerifyCommand
 	verifyExplicit = opts.VerifyCommandExplicit
 	source := "flag"
@@ -2923,6 +2926,8 @@ func quickstartEnsureRepoReady(opts *quickstartOptions, p *quickstartPrompter, w
 	switch {
 	case verifyCommand != "":
 		fmt.Fprintf(w, "Verify command (%s): %s\n", source, verifyCommand)
+	case onboardsConfig:
+		fmt.Fprintf(w, "No verify command detected: onboarding asks the model that drafts AGENTS.md to propose one for %s, for you to approve.\n", projectconfig.FileName)
 	case opts.NonInteractive:
 		return "", false, fmt.Errorf("no verify command could be detected in %s; pass -verify-command under -non-interactive", repoRoot)
 	default:

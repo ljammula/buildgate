@@ -265,3 +265,90 @@ func TestInstallAgentsDraftNeverReplacesAFile(t *testing.T) {
 		t.Fatalf("directory holds %d entries, want only AGENTS.md (no temporary file left)", len(entries))
 	}
 }
+
+// committedRuntimeJobWorkspace is runtimeJobWorkspace with one commit, so the
+// job has a HEAD to put its worktree at.
+func committedRuntimeJobWorkspace(t *testing.T) (workspace, dataDir string) {
+	t.Helper()
+	setTestRouteKey(t, "REQUEST_JOB_ROLE_TEST_KEY", "sk-test")
+	workspace, dataDir, _ = runtimeJobWorkspace(t)
+	if out, err := exec.Command("git", "-C", workspace, "-c", "user.name=buildgate-test", "-c", "user.email=buildgate-test@example.com", "commit", "--allow-empty", "-m", "initial").CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v: %s", err, out)
+	}
+	return workspace, dataDir
+}
+
+const testProposal = `{"verify_command": "python3 -m pytest -q", "setup": ["pip install -e .[tests]"]}`
+
+func TestRunAgentsDraftJobReturnsTheModelsProposal(t *testing.T) {
+	workspace, dataDir := committedRuntimeJobWorkspace(t)
+	rt := &sandboxtest.WorkerRuntime{DiskFree: []uint64{1 << 40}}
+	rt.Run = draftJobWrites(t, map[string]string{"AGENTS.md": "# AGENTS.md\n", agentsDraftProposalName: testProposal})
+	in := agentsDraftTestInput(workspace, dataDir, filepath.Join(dataDir, "meter-ledgers"), rt)
+	in.Propose = true
+	result, err := runAgentsDraftJob(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.Drafted || result.Proposal == nil || result.Proposal.VerifyCommand != "python3 -m pytest -q" || len(result.Proposal.Setup) != 1 || result.ProposalProblem != "" {
+		t.Fatalf("result = %+v", result)
+	}
+	command := strings.Join(rt.Requests()[0].Command, " ")
+	for _, want := range []string{"--out " + agentsDraftContainerOutputPath, "--proposal-out " + agentsDraftContainerProposalPath} {
+		if !strings.Contains(command, want) {
+			t.Errorf("sandbox command missing %q: %s", want, command)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(dataDir, "candidate", agentsDraftProposalName)); !os.IsNotExist(err) {
+		t.Errorf("the proposal was installed as a file: %v; it is returned, parsed, and nothing else", err)
+	}
+}
+
+// TestRunAgentsDraftJobForAProposalAloneDraftsNoAgentsFile: with
+// ProposalOnly the script is not asked for a draft, and one the model writes
+// anyway is not installed.
+func TestRunAgentsDraftJobForAProposalAloneDraftsNoAgentsFile(t *testing.T) {
+	workspace, dataDir := committedRuntimeJobWorkspace(t)
+	rt := &sandboxtest.WorkerRuntime{DiskFree: []uint64{1 << 40}}
+	rt.Run = draftJobWrites(t, map[string]string{"AGENTS.md": "# not asked for\n", agentsDraftProposalName: testProposal})
+	in := agentsDraftTestInput(workspace, dataDir, filepath.Join(dataDir, "meter-ledgers"), rt)
+	in.Propose, in.ProposalOnly = true, true
+	result, err := runAgentsDraftJob(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Drafted || result.Proposal == nil {
+		t.Fatalf("result = %+v, want a proposal and no draft", result)
+	}
+	if command := strings.Join(rt.Requests()[0].Command, " "); strings.Contains(command, "--out ") || !strings.Contains(command, "--proposal-out ") {
+		t.Errorf("sandbox command = %s, want --proposal-out alone", command)
+	}
+	if _, err := os.Lstat(filepath.Join(dataDir, "candidate", "AGENTS.md")); !os.IsNotExist(err) {
+		t.Errorf("an AGENTS.md was installed for a proposal-only job: %v", err)
+	}
+}
+
+func TestRunAgentsDraftJobNamesWhyAProposalIsNotUsed(t *testing.T) {
+	for name, tc := range map[string]struct {
+		files map[string]string
+		want  string
+	}{
+		"none written": {map[string]string{"AGENTS.md": "# AGENTS.md\n"}, "the drafting model proposed no verify command"},
+		"unusable":     {map[string]string{"AGENTS.md": "# AGENTS.md\n", agentsDraftProposalName: `{"verify_command": "make test\nrm -rf /"}`}, "the drafting model's proposal is not used: verify_command must be one line"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			workspace, dataDir := committedRuntimeJobWorkspace(t)
+			rt := &sandboxtest.WorkerRuntime{DiskFree: []uint64{1 << 40}}
+			rt.Run = draftJobWrites(t, tc.files)
+			in := agentsDraftTestInput(workspace, dataDir, filepath.Join(dataDir, "meter-ledgers"), rt)
+			in.Propose = true
+			result, err := runAgentsDraftJob(context.Background(), in)
+			if err != nil || !result.Drafted {
+				t.Fatalf("result %+v, err %v; the draft stands without a proposal", result, err)
+			}
+			if result.Proposal != nil || !strings.HasPrefix(result.ProposalProblem, tc.want) {
+				t.Errorf("proposal %+v, problem %q; want %q", result.Proposal, result.ProposalProblem, tc.want)
+			}
+		})
+	}
+}

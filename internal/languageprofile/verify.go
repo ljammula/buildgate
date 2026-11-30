@@ -18,6 +18,14 @@ var (
 	makefileTest   = makefileTarget("test")
 )
 
+// HasMakefileVerifyTarget reports whether root's Makefile declares a verify:
+// target, the command a run falls back to when .factory.yml names no
+// verify_command.
+func HasMakefileVerifyTarget(root string) bool {
+	b, err := os.ReadFile(filepath.Join(root, "Makefile"))
+	return err == nil && makefileVerify.Match(b)
+}
+
 // packageScript reports whether root's package.json parses and declares the
 // script name.
 func packageScript(root, name string) bool {

@@ -309,13 +309,18 @@ func doctorFixRepository(workspace, targetRepo string) string {
 // gates example and the language profile's sandbox draft, detected from
 // detectRoot (the repository) and created in installDir (the candidate
 // directory, never the repository), exclusively (writeFactoryYMLExclusive)
-// and never through a symlinked directory.
-func writeDraftedFactoryYML(detectRoot, installDir, verifyCommand string) error {
+// and never through a symlinked directory. With no verifyCommand, a
+// proposal's verify_command and setup lines head the file.
+func writeDraftedFactoryYML(detectRoot, installDir, verifyCommand string, proposal *factoryProposal) error {
 	path := filepath.Join(installDir, projectconfig.FileName)
 	if err := rejectSymlinkedAncestor(installDir, path); err != nil {
 		return err
 	}
-	return writeFactoryYMLExclusive(path, factoryYMLWithSandbox(detectRoot, verifyCommand))
+	content := factoryYMLWithSandbox(detectRoot, verifyCommand)
+	if verifyCommand == "" && proposal != nil {
+		content = proposal.yaml() + content
+	}
+	return writeFactoryYMLExclusive(path, content)
 }
 
 // doctorRefreshFactoryYMLCheck re-evaluates the .factory.yml row after -fix

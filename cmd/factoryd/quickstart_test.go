@@ -1765,7 +1765,7 @@ func TestQuickstartEnsureRepoReadyExplicitFlagStaysExplicit(t *testing.T) {
 		VerifyCommandExplicit: true,
 		NonInteractive:        true,
 	}
-	verifyCommand, verifyExplicit, err := quickstartEnsureRepoReady(opts, newQuickstartPrompter(strings.NewReader("")), &bytes.Buffer{}, dir)
+	verifyCommand, verifyExplicit, err := quickstartEnsureRepoReady(opts, newQuickstartPrompter(strings.NewReader("")), &bytes.Buffer{}, dir, false)
 	if err != nil {
 		t.Fatalf("quickstartEnsureRepoReady: %v", err)
 	}
@@ -1790,7 +1790,7 @@ func TestQuickstartEnsureRepoReadyPrefersFactoryYmlOverDetection(t *testing.T) {
 	}
 	opts := &quickstartOptions{NonInteractive: true}
 	var out bytes.Buffer
-	verifyCommand, verifyExplicit, err := quickstartEnsureRepoReady(opts, newQuickstartPrompter(strings.NewReader("")), &out, dir)
+	verifyCommand, verifyExplicit, err := quickstartEnsureRepoReady(opts, newQuickstartPrompter(strings.NewReader("")), &out, dir, false)
 	if err != nil {
 		t.Fatalf("quickstartEnsureRepoReady: %v", err)
 	}
@@ -1840,7 +1840,7 @@ func TestQuickstartEnsureRepoReadyResolvesTheVerifyCommandAndWritesNothing(t *te
 
 	opts := &quickstartOptions{NonInteractive: true}
 	var out bytes.Buffer
-	verifyCommand, _, err := quickstartEnsureRepoReady(opts, newQuickstartPrompter(strings.NewReader("")), &out, dir)
+	verifyCommand, _, err := quickstartEnsureRepoReady(opts, newQuickstartPrompter(strings.NewReader("")), &out, dir, false)
 	if err != nil {
 		t.Fatalf("quickstartEnsureRepoReady: %v", err)
 	}
@@ -1866,12 +1866,35 @@ func TestQuickstartEnsureRepoReadyWritesNoFactoryYMLWithoutCommits(t *testing.T)
 
 	opts := &quickstartOptions{NonInteractive: false, VerifyCommand: "make test", VerifyCommandExplicit: true}
 	var out bytes.Buffer
-	_, _, err := quickstartEnsureRepoReady(opts, newQuickstartPrompter(strings.NewReader("")), &out, dir)
+	_, _, err := quickstartEnsureRepoReady(opts, newQuickstartPrompter(strings.NewReader("")), &out, dir, false)
 	if err != nil {
 		t.Fatalf("quickstartEnsureRepoReady: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, ".factory.yml")); !os.IsNotExist(err) {
 		t.Errorf(".factory.yml should not be auto-written for a no-commits repo, stat err = %v", err)
+	}
+}
+
+// TestQuickstartEnsureRepoReadyLeavesTheVerifyCommandToTheOnboardingProposal:
+// with nothing detected and .factory.yml to be onboarded, quickstart neither
+// refuses under -non-interactive nor asks: the drafting model proposes the
+// command in the candidate the operator approves.
+func TestQuickstartEnsureRepoReadyLeavesTheVerifyCommandToTheOnboardingProposal(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "pyproject.toml"), []byte("[project]\nname = \"x\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opts := &quickstartOptions{NonInteractive: true}
+	if _, _, err := quickstartEnsureRepoReady(opts, newQuickstartPrompter(strings.NewReader("")), &bytes.Buffer{}, dir, false); err == nil {
+		t.Fatal("with .factory.yml not onboarded, no verify command under -non-interactive must still refuse")
+	}
+	var out bytes.Buffer
+	verifyCommand, verifyExplicit, err := quickstartEnsureRepoReady(opts, newQuickstartPrompter(strings.NewReader("")), &out, dir, true)
+	if err != nil || verifyCommand != "" || verifyExplicit {
+		t.Fatalf("verify %q, explicit %v, err %v; want none, left to the proposal", verifyCommand, verifyExplicit, err)
+	}
+	if !strings.Contains(out.String(), "onboarding asks the model that drafts AGENTS.md to propose one for .factory.yml") {
+		t.Errorf("output = %q", out.String())
 	}
 }
 
