@@ -256,7 +256,10 @@ func (o *onboarding) requireNoBranch(ctx context.Context) error {
 // AGENTS.md from the sandboxed model job, the .factory.yml from the shared
 // writer detecting from the repository. A candidate an earlier, unapproved run
 // left there is the one the operator is asked about, so the hash it printed
-// stays valid; a file that is not missing any more is removed.
+// stays valid, except a .factory.yml candidate whose verify_command is not the
+// operator's explicit one, which is drafted again
+// (dropCandidateWithOtherVerify); a file that is not missing any more is
+// removed.
 func (o *onboarding) draft(ctx context.Context, missing []string) error {
 	dir := o.candidateDir()
 	if err := os.MkdirAll(dir, 0o750); err != nil {
@@ -310,7 +313,7 @@ func (o *onboarding) dropCandidateWithOtherVerify() error {
 	if err != nil || cfg.VerifyCommand == o.cfg.VerifyOverride {
 		return nil
 	}
-	fmt.Fprintf(o.w, "The kept %s candidate runs %q, not %q; drafting it again.\n", projectconfig.FileName, cfg.VerifyCommand, o.cfg.VerifyOverride)
+	fmt.Fprintf(o.w, "The kept %s candidate runs %q, not %q; drafting it again (other edits to that file are discarded).\n", projectconfig.FileName, cfg.VerifyCommand, o.cfg.VerifyOverride)
 	if err := os.Remove(filepath.Join(o.candidateDir(), projectconfig.FileName)); err != nil {
 		return fmt.Errorf("remove the %s candidate: %w", projectconfig.FileName, err)
 	}
@@ -449,7 +452,9 @@ func (o *onboarding) removeFailedBranch(ctx context.Context, sha string) string 
 		return keep
 	}
 	if err := wsisolation.DeleteBranch(ctx, o.repo, onboardingBranch); err != nil {
-		if wt := o.worktreeOfBranch(ctx); wt != "" {
+		if wt := o.worktreeOfBranch(ctx); wt == o.repo {
+			return fmt.Sprintf("The branch %s stays in %s: it is checked out there. Check out another branch, then delete it with `git -C %s branch -D %s`, before running this again.", onboardingBranch, o.repo, o.repo, onboardingBranch)
+		} else if wt != "" {
 			return fmt.Sprintf("The branch %s stays in %s: it is checked out in the worktree %s. Remove that with `git -C %s worktree remove --force %s` (`git -C %s worktree prune` if the directory is gone), then delete the branch with `git -C %s branch -D %s`, before running this again.", onboardingBranch, o.repo, wt, o.repo, wt, o.repo, o.repo, onboardingBranch)
 		}
 		return keep
