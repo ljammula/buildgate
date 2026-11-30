@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -208,11 +209,31 @@ func StopTemporal(dp Deps, w io.Writer) (stopped bool, err error) {
 			fmt.Fprintf(w, "temporal: skipped, %s not found\n", dp.DockerBinary())
 			return false, nil
 		}
+		if name, ok := MissingDockerContext(string(out)); ok {
+			fmt.Fprintf(w, "temporal: not running (docker context %q no longer exists)\n", name)
+			return false, nil
+		}
 		fmt.Fprintf(w, "temporal: `docker compose stop` failed: %v: %s\n", err, sanitize.Line(LastLine(string(out))))
 		return false, err
 	}
 	fmt.Fprintf(w, "temporal: stopped (`docker compose -f %s stop`)\n", composePath)
 	return true, nil
+}
+
+// missingContextRE matches the docker CLI's refusal when its selected
+// context (DOCKER_CONTEXT or the config's currentContext) has no metadata:
+// `context "colima-buildgate": context not found`.
+var missingContextRE = regexp.MustCompile(`context "([^"]+)": context not found`)
+
+// MissingDockerContext reports the context name when docker's output says
+// the selected context does not exist. Nothing can be running through a
+// context that is gone, so a stop treats it as already stopped.
+func MissingDockerContext(out string) (string, bool) {
+	m := missingContextRE.FindStringSubmatch(out)
+	if m == nil {
+		return "", false
+	}
+	return m[1], true
 }
 
 func LastLine(s string) string {

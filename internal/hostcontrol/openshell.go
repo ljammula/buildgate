@@ -360,25 +360,35 @@ func StopOpenShell(dp Deps, ctx context.Context, w io.Writer, dataDirs []string,
 		return false, errors.New("OpenShell left running: cannot list its sandboxes")
 	}
 	for _, service := range []string{"gateway", "meter"} {
-		if err := composeStop(dp, ctx, w, service, timeout); err != nil {
+		gone, err := composeStop(dp, ctx, w, service, timeout)
+		if err != nil {
 			return false, err
+		}
+		if gone {
+			return false, nil
 		}
 	}
 	fmt.Fprintf(w, "openshell: stopped (`docker compose -p %s stop gateway meter`)\n", OpenShellProject)
 	return true, nil
 }
 
-func composeStop(dp Deps, ctx context.Context, w io.Writer, service string, timeout time.Duration) error {
+// composeStop stops one service. gone reports that docker's selected
+// context no longer exists, so nothing can be running through it.
+func composeStop(dp Deps, ctx context.Context, w io.Writer, service string, timeout time.Duration) (gone bool, err error) {
 	stopCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	out, err := exec.CommandContext(stopCtx, dp.DockerBinary(), "compose", "-p", OpenShellProject, "stop", service).CombinedOutput()
 	if err == nil {
-		return nil
+		return false, nil
 	}
 	if errors.Is(err, exec.ErrNotFound) {
 		fmt.Fprintf(w, "openshell: skipped, %s not found\n", dp.DockerBinary())
-		return err
+		return false, err
+	}
+	if name, ok := MissingDockerContext(string(out)); ok {
+		fmt.Fprintf(w, "openshell: not running (docker context %q no longer exists)\n", name)
+		return true, nil
 	}
 	fmt.Fprintf(w, "openshell: `docker compose stop %s` failed: %v: %s\n", service, err, sanitize.Line(LastLine(string(out))))
-	return err
+	return false, err
 }
