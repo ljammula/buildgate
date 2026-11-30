@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"buildgate/internal/daemonheartbeat"
+	"buildgate/internal/languageprofile"
 	"buildgate/internal/memory"
 	"buildgate/internal/projectconfig"
 	"buildgate/internal/release"
@@ -134,6 +135,10 @@ type onboardingConfig struct {
 	// ConfigPath and TemporalAddress are the baseline check's.
 	ConfigPath      string
 	TemporalAddress string
+	// VerifyFlag is whether the command running the onboarding takes
+	// -verify-command (quickstart does, doctor does not), so a refusal names
+	// it as a way out only there.
+	VerifyFlag bool
 	// CommandName is the command the operator reruns with -approve-onboarding,
 	// as printed ("factoryd doctor -target-repo <repo> -fix").
 	CommandName string
@@ -170,6 +175,9 @@ type onboarding struct {
 	headSHA string
 	// passedCommit is the onboarding commit once its baseline check passed.
 	passedCommit string
+	// draftedConfig is whether this run drafted the .factory.yml candidate,
+	// rather than reusing one an earlier run left.
+	draftedConfig bool
 }
 
 func newOnboarding(dp *deps, cfg onboardingConfig, p *quickstartPrompter, w io.Writer) *onboarding {
@@ -254,7 +262,10 @@ func (o *onboarding) requireNoBranch(ctx context.Context) error {
 
 // draft puts a candidate of each missing file in the candidate directory: the
 // AGENTS.md from the sandboxed model job, the .factory.yml from the shared
-// writer detecting from the repository. A candidate an earlier, unapproved run
+// writer detecting from the repository. When that .factory.yml has no verify
+// command to write (none given or detected), the same job, run for that alone
+// when AGENTS.md is not missing, also proposes one and its setup commands
+// (draftJob), which head the candidate. A candidate an earlier, unapproved run
 // left there is the one the operator is asked about, so the hash it printed
 // stays valid, except a .factory.yml candidate whose verify_command is not the
 // operator's explicit one, which is drafted again
@@ -276,22 +287,82 @@ func (o *onboarding) draft(ctx context.Context, missing []string) error {
 			}
 		}
 	}
-	if want[run.RootInstructionFile] {
-		in := o.cfg.Agents
-		in.Workspace, in.InstallDir = o.repo, dir
-		if _, err := runAgentsDraftJob(ctx, in); err != nil {
-			return fmt.Errorf("draft %s: %s", run.RootInstructionFile, oneLineAgentsDraftError(err))
-		}
-	}
+	draftConfig := false
 	if want[projectconfig.FileName] {
 		if err := o.dropCandidateWithOtherVerify(); err != nil {
 			return err
 		}
-		if _, err := os.Lstat(filepath.Join(dir, projectconfig.FileName)); os.IsNotExist(err) {
-			if err := writeDraftedFactoryYML(o.repo, dir, o.cfg.VerifyCommand); err != nil {
-				return fmt.Errorf("draft %s: %w", projectconfig.FileName, err)
-			}
+		_, err := os.Lstat(filepath.Join(dir, projectconfig.FileName))
+		draftConfig = os.IsNotExist(err)
+	}
+	_, err := os.Lstat(filepath.Join(dir, run.RootInstructionFile))
+	draftAgents := want[run.RootInstructionFile] && os.IsNotExist(err)
+	proposal, err := o.draftJob(ctx, draftAgents, draftConfig && o.cfg.VerifyCommand == "")
+	if err != nil || !draftConfig {
+		return err
+	}
+	if err := writeDraftedFactoryYML(o.repo, dir, o.cfg.VerifyCommand, proposal); err != nil {
+		return fmt.Errorf("draft %s: %w", projectconfig.FileName, err)
+	}
+	o.draftedConfig = true
+	return nil
+}
+
+// draftJob runs the AGENTS.md drafting job when agents (the job drafts
+// AGENTS.md: missing at HEAD, with no candidate kept) or propose (the .factory.yml to draft has no verify command), and returns
+// the model's proposal, nil when none was asked for or none is usable. A
+// failed job is an error only when it was to draft AGENTS.md; for a proposal
+// alone it is said, and the candidate is drafted without one.
+func (o *onboarding) draftJob(ctx context.Context, agents, propose bool) (*factoryProposal, error) {
+	if !agents && !propose {
+		return nil, nil
+	}
+	in := o.cfg.Agents
+	in.Workspace, in.InstallDir = o.repo, o.candidateDir()
+	in.Propose, in.ProposalOnly = propose, !agents
+	res, err := runAgentsDraftJob(ctx, in)
+	switch {
+	case err != nil && agents:
+		return nil, fmt.Errorf("draft %s: %s", run.RootInstructionFile, oneLineAgentsDraftError(err))
+	case err != nil:
+		fmt.Fprintf(o.w, "No verify command was proposed for %s: %s\n", projectconfig.FileName, oneLineAgentsDraftError(err))
+	case propose && res.Proposal == nil:
+		fmt.Fprintf(o.w, "No verify command was proposed for %s: %s\n", projectconfig.FileName, res.ProposalProblem)
+	}
+	return res.Proposal, nil
+}
+
+// requireVerifyCommand refuses, before anything is committed, a .factory.yml
+// candidate that does not parse, or that names no verify_command in a
+// repository with no Makefile verify target, the command a run falls back
+// to. It reads the candidate's keys and the Makefile's targets, never prose.
+// A candidate this run drafted is removed when refused, so the next run asks
+// the drafting model again; one an earlier run left is kept for the operator
+// to edit.
+func (o *onboarding) requireVerifyCommand(files []onboardingFile) error {
+	for _, f := range files {
+		if f.Path != projectconfig.FileName {
+			continue
 		}
+		path := filepath.Join(o.candidateDir(), f.Path)
+		cfg, err := projectconfig.Parse(f.Content)
+		if err != nil {
+			return fmt.Errorf("onboarding refused: the candidate %s does not parse (%s); fix it there, or delete it to draft it again, and run this again", path, oneLineAgentsDraftError(err))
+		}
+		if cfg.VerifyCommand != "" || languageprofile.HasMakefileVerifyTarget(o.repo) {
+			return nil
+		}
+		flag := ""
+		if o.cfg.VerifyFlag {
+			flag = ", or pass the command with -verify-command"
+		}
+		if !o.draftedConfig {
+			return fmt.Errorf("onboarding refused: the candidate %s names no verify_command and the repository has no Makefile verify target, so a run could not test it; add a verify_command line (the command that runs its tests) to that file, or delete it to ask the drafting model again%s", path, flag)
+		}
+		if err := os.Remove(path); err != nil {
+			return fmt.Errorf("remove the refused candidate %s: %w", path, err)
+		}
+		return fmt.Errorf("onboarding refused: no verify command was given or detected, the drafting model proposed none that can be used, and the repository has no Makefile verify target, so a run could not test it; run this again to ask the model again, or commit a %s that names one%s", projectconfig.FileName, flag)
 	}
 	return nil
 }
@@ -387,6 +458,9 @@ func (o *onboarding) run(ctx context.Context) (onboardingOutcome, error) {
 	}
 	files, err := o.readCandidate(missing)
 	if err != nil {
+		return out, err
+	}
+	if err := o.requireVerifyCommand(files); err != nil {
 		return out, err
 	}
 	approved, hash, err := o.approve(files)
@@ -767,7 +841,7 @@ func quickstartOnboard(dp *deps, opts *quickstartOptions, p *quickstartPrompter,
 		override = verifyCommand
 	}
 	flow := newOnboarding(dp, onboardingConfig{
-		Repo: repoRoot, DataDir: dataDir, VerifyCommand: verifyCommand, VerifyOverride: override, Interactive: interactive,
+		Repo: repoRoot, DataDir: dataDir, VerifyCommand: verifyCommand, VerifyOverride: override, VerifyFlag: true, Interactive: interactive,
 		Agents: agentsDraftJobInput{
 			DataDir: dataDir, SandboxImage: firstNonEmptyString(opts.SandboxImage, settings.SandboxImage), MeterLedgerRoot: meterLedgerRoot(),
 			EgressCABundle: egress, Settings: settings, Sandboxes: dp.sandbox.runtime(),

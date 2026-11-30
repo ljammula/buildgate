@@ -3,8 +3,15 @@
 
 The factory supplies the operator-facing instructions in a staged input file.
 The model may inspect the repository and run its own commands inside the
-sandbox, but it writes only the fixed scratch output below. The Go caller
-copies that output to the repository root after the job exits successfully.
+sandbox, but it writes only the fixed scratch outputs below. The Go caller
+copies the AGENTS.md draft to its candidate directory after the job exits
+successfully.
+
+With --proposal-out the model also writes a proposal for a .factory.yml with
+no verify command: a JSON object of `verify_command` and optional `setup`.
+Without --out it writes only that proposal (the repository has its
+AGENTS.md). This script checks only that the file exists; the Go caller
+parses it, and runs nothing from it outside the baseline check's sandbox.
 """
 
 from __future__ import annotations
@@ -21,10 +28,13 @@ import harness_adapters  # noqa: E402
 import prompt_templates  # noqa: E402
 
 DRAFT_RELATIVE_PATH = Path(".factory-agents-draft") / "AGENTS.md"
+PROPOSAL_RELATIVE_PATH = Path(".factory-agents-draft") / "factory-proposal.json"
 CONTEXT_MAX_BYTES = 16 * 1024
 INVENTORY_MAX_LINES = 300
 
-DRAFT_INSTRUCTIONS = prompt_templates.load("draft_agents", ("instructions", "draft_path", "context"))
+DRAFT_INSTRUCTIONS = prompt_templates.load("draft_agents", ("instructions", "draft_path", "context", "proposal"))
+PROPOSAL_INSTRUCTIONS = prompt_templates.load("draft_agents.proposal", ("proposal_path",))
+PROPOSAL_ONLY_INSTRUCTIONS = prompt_templates.load("draft_agents.proposal_only", ("proposal", "context"))
 
 
 def read_capped(path: Path) -> str | None:
@@ -41,7 +51,7 @@ def read_capped(path: Path) -> str | None:
 
 def repository_context(workspace: Path) -> str:
 	sections: list[str] = []
-	for name in ("README.md", "CONTRIBUTING.md", "Makefile", "go.mod", "package.json", "pyproject.toml"):
+	for name in ("AGENTS.md", "README.md", "CONTRIBUTING.md", "Makefile", "go.mod", "package.json", "pyproject.toml"):
 		text = read_capped(workspace / name)
 		if text:
 			sections.append(f"### {name}\n\n{text}")
@@ -66,25 +76,44 @@ def repository_context(workspace: Path) -> str:
 	return "\n\n".join(sections) or "No repository context was available; inspect the workspace directly."
 
 
-def build_prompt(instructions: str, workspace: Path, draft_path: Path) -> str:
+def build_prompt(instructions: str, workspace: Path, draft_path: Path | None, proposal_path: Path | None = None) -> str:
+	"""The model's prompt: draft AGENTS.md at draft_path, and the proposal at
+	proposal_path when given; with no draft_path, the proposal alone."""
+	proposal = PROPOSAL_INSTRUCTIONS.format(proposal_path=str(proposal_path)) if proposal_path else ""
+	context = repository_context(workspace)
+	if draft_path is None:
+		return PROPOSAL_ONLY_INSTRUCTIONS.format(proposal=proposal, context=context)
 	return DRAFT_INSTRUCTIONS.format(
 		instructions=instructions.strip(),
 		draft_path=str(draft_path),
-		context=repository_context(workspace),
+		context=context,
+		proposal=proposal,
 	)
+
+
+def copy_output(source: Path, out_path: Path) -> None:
+	if out_path != source:
+		out_path.parent.mkdir(parents=True, exist_ok=True)
+		out_path.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
 
 
 def run_draft(
 	workspace: Path,
 	instructions_path: Path,
-	out_path: Path,
+	out_path: Path | None,
 	timeout_minutes: int,
 	thinking: str | None = None,
 	adapter=build_app.DEFAULT_ADAPTER,
+	proposal_out: Path | None = None,
 ) -> int:
 	instructions = instructions_path.read_text(encoding="utf-8")
 	draft_path = workspace / DRAFT_RELATIVE_PATH
-	prompt = build_prompt(instructions, workspace, DRAFT_RELATIVE_PATH)
+	proposal_path = workspace / PROPOSAL_RELATIVE_PATH
+	prompt = build_prompt(
+		instructions, workspace,
+		DRAFT_RELATIVE_PATH if out_path is not None else None,
+		PROPOSAL_RELATIVE_PATH if proposal_out is not None else None,
+	)
 	session_dir = workspace / ".factory-agents-draft" / "session"
 	session_dir.mkdir(parents=True, exist_ok=True)
 	build_app.saved_prompts.save_prompt(session_dir, "draft-agents", prompt)
@@ -114,12 +143,17 @@ def run_draft(
 			message += f": {hint}"
 		print(message, file=sys.stderr)
 		return 2
-	if not draft_path.is_file() or not draft_path.read_text(encoding="utf-8").strip():
-		print("draft_agents: agent exited 0 but wrote no AGENTS.md draft", file=sys.stderr)
-		return 2
-	if out_path != draft_path:
-		out_path.parent.mkdir(parents=True, exist_ok=True)
-		out_path.write_text(draft_path.read_text(encoding="utf-8"), encoding="utf-8")
+	if out_path is not None:
+		if not draft_path.is_file() or not draft_path.read_text(encoding="utf-8").strip():
+			print("draft_agents: agent exited 0 but wrote no AGENTS.md draft", file=sys.stderr)
+			return 2
+		copy_output(draft_path, out_path)
+	if proposal_out is not None:
+		if proposal_path.is_file() and proposal_path.read_text(encoding="utf-8").strip():
+			copy_output(proposal_path, proposal_out)
+		elif out_path is None:
+			print("draft_agents: agent exited 0 but wrote no verify command proposal", file=sys.stderr)
+			return 2
 	return 0
 
 
@@ -127,16 +161,20 @@ def main() -> int:
 	parser = argparse.ArgumentParser(description=__doc__)
 	parser.add_argument("--workspace", required=True, type=Path)
 	parser.add_argument("--instructions", required=True, type=Path)
-	parser.add_argument("--out", required=True, type=Path)
+	parser.add_argument("--out", type=Path, default=None, help="where the AGENTS.md draft goes; omitted, none is drafted")
+	parser.add_argument("--proposal-out", type=Path, default=None, help="where the verify command proposal goes; omitted, none is asked for")
 	parser.add_argument("--timeout-minutes", type=int, default=10)
 	parser.add_argument("--thinking", choices=build_app.THINKING_LEVELS, default=None)
 	parser.add_argument("--harness", choices=sorted(harness_adapters.ADAPTERS), default="pi")
 	args = parser.parse_args()
+	if args.out is None and args.proposal_out is None:
+		parser.error("one of --out and --proposal-out is required")
 	adapter = harness_adapters.get(args.harness)
 	adapter.prepare()
 	return run_draft(
 		args.workspace.resolve(), args.instructions.resolve(), args.out,
 		args.timeout_minutes, thinking=args.thinking, adapter=adapter,
+		proposal_out=args.proposal_out,
 	)
 
 

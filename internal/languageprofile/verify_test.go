@@ -48,3 +48,27 @@ func TestDetectVerifyCommandOrder(t *testing.T) {
 		}
 	}
 }
+
+// TestHasMakefileVerifyTarget: only a verify: target at the start of a line
+// counts; a test: target, a mention elsewhere or no Makefile does not.
+func TestHasMakefileVerifyTarget(t *testing.T) {
+	for name, tc := range map[string]struct {
+		files map[string]string
+		want  bool
+	}{
+		"verify target":       {map[string]string{"Makefile": "verify:\n\tgo test ./...\n"}, true},
+		"test target":         {map[string]string{"Makefile": "test:\n\tgo test ./...\n"}, false},
+		"indented verify":     {map[string]string{"Makefile": "all:\n\techo verify:\n"}, false},
+		"space before colon":  {map[string]string{"Makefile": "verify : test\n"}, true},
+		"double colon":        {map[string]string{"Makefile": "verify::\n\tgo test ./...\n"}, true},
+		"assignment":          {map[string]string{"Makefile": "verify:=yes\n"}, false},
+		"posix assignment":    {map[string]string{"Makefile": "verify ::= yes\n"}, false},
+		"GNUmakefile":         {map[string]string{"GNUmakefile": "verify:\n\techo\n"}, true},
+		"lower-case makefile": {map[string]string{"makefile": "verify:\n\techo\n"}, true},
+		"no Makefile":         {map[string]string{"go.mod": "module x\n"}, false},
+	} {
+		if got := HasMakefileVerifyTarget(writeFiles(t, tc.files)); got != tc.want {
+			t.Errorf("%s: HasMakefileVerifyTarget = %v, want %v", name, got, tc.want)
+		}
+	}
+}

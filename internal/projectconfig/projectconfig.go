@@ -152,24 +152,34 @@ func validateRequiredBinaries(names []string) error {
 // maxSetupCommandBytes bounds one Setup or Autofix entry.
 const maxSetupCommandBytes = 2000
 
-// validateCommandList checks one of Config.Setup or Config.Autofix.
-func validateCommandList(key string, commands []string) error {
+// ValidateCommandList checks one of Config.Setup or Config.Autofix, or a
+// list of commands proposed for one, with key naming it in the error.
+func ValidateCommandList(key string, commands []string) error {
 	if len(commands) > MaxSetupCommands {
 		return fmt.Errorf("%s has %d entries, at most %d are allowed", key, len(commands), MaxSetupCommands)
 	}
 	for i, c := range commands {
-		n := i + 1
-		switch {
-		case strings.TrimSpace(c) == "":
-			return fmt.Errorf("%s entry %d is blank", key, n)
-		case len(c) > maxSetupCommandBytes:
-			return fmt.Errorf("%s entry %d is %d bytes, at most %d are allowed", key, n, len(c), maxSetupCommandBytes)
-		case strings.ContainsAny(c, "\x00\n\r"):
-			return fmt.Errorf("%s entry %d must be one line without a NUL byte (one command per entry)", key, n)
-		case strings.HasPrefix(strings.TrimSpace(c), "-"):
-			// sh -c would read it as an option, not a command.
-			return fmt.Errorf("%s entry %d must not begin with '-' (the shell would read it as an option)", key, n)
+		if err := ValidateCommand(fmt.Sprintf("%s entry %d", key, i+1), c); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+// ValidateCommand checks one command under the rules of a setup or autofix
+// entry: not blank, at most 2000 bytes, one line without a NUL byte, and not
+// beginning with '-'. name is how the error names it.
+func ValidateCommand(name, c string) error {
+	switch {
+	case strings.TrimSpace(c) == "":
+		return fmt.Errorf("%s is blank", name)
+	case len(c) > maxSetupCommandBytes:
+		return fmt.Errorf("%s is %d bytes, at most %d are allowed", name, len(c), maxSetupCommandBytes)
+	case strings.ContainsAny(c, "\x00\n\r"):
+		return fmt.Errorf("%s must be one line without a NUL byte (one command per entry)", name)
+	case strings.HasPrefix(strings.TrimSpace(c), "-"):
+		// sh -c would read it as an option, not a command.
+		return fmt.Errorf("%s must not begin with '-' (the shell would read it as an option)", name)
 	}
 	return nil
 }
@@ -259,10 +269,10 @@ func (c *Config) Validate() error {
 	if err := validatePROrder(c.PROrder); err != nil {
 		return err
 	}
-	if err := validateCommandList("setup", c.Setup); err != nil {
+	if err := ValidateCommandList("setup", c.Setup); err != nil {
 		return err
 	}
-	if err := validateCommandList("autofix", c.Autofix); err != nil {
+	if err := ValidateCommandList("autofix", c.Autofix); err != nil {
 		return err
 	}
 	if err := validateRequiredBinaries(c.RequiredBinaries); err != nil {

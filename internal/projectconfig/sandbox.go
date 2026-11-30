@@ -118,7 +118,7 @@ func (s *Sandbox) validate() error {
 	if len(s.Install) == 0 {
 		return fmt.Errorf("sandbox.install must list at least one command")
 	}
-	if err := validateCommandList("sandbox.install", s.Install); err != nil {
+	if err := ValidateCommandList("sandbox.install", s.Install); err != nil {
 		return err
 	}
 	if err := validateInstallWhitespace(s.Install); err != nil {

@@ -7,16 +7,37 @@ import (
 	"regexp"
 )
 
-// makefileTarget matches a Makefile line declaring target name (at the start
-// of a line, followed by a colon).
+// makefileTarget matches a Makefile line declaring target name: at the start
+// of a line, then spaces or tabs and one or two colons, not a variable
+// assignment (name := ..., name ::= ...).
 func makefileTarget(name string) *regexp.Regexp {
-	return regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(name) + `:`)
+	return regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(name) + `[ \t]*::?([^=:]|$)`)
+}
+
+// makefileNames are the files make reads when given none, in its order.
+var makefileNames = []string{"GNUmakefile", "makefile", "Makefile"}
+
+// readMakefile is the makefile make would read in root, nil when none.
+func readMakefile(root string) []byte {
+	for _, name := range makefileNames {
+		if b, err := os.ReadFile(filepath.Join(root, name)); err == nil {
+			return b
+		}
+	}
+	return nil
 }
 
 var (
 	makefileVerify = makefileTarget("verify")
 	makefileTest   = makefileTarget("test")
 )
+
+// HasMakefileVerifyTarget reports whether root's Makefile declares a verify:
+// target, the command a run falls back to when .factory.yml names no
+// verify_command.
+func HasMakefileVerifyTarget(root string) bool {
+	return makefileVerify.Match(readMakefile(root))
+}
 
 // packageScript reports whether root's package.json parses and declares the
 // script name.
@@ -45,7 +66,7 @@ func packageScript(root, name string) bool {
 // runner; a package.json with no test script) neither suggests nor blocks. It is a suggestion the
 // operator reviews; the run uses only the committed .factory.yml.
 func DetectVerifyCommand(root string) (command, source string) {
-	if b, err := os.ReadFile(filepath.Join(root, "Makefile")); err == nil {
+	if b := readMakefile(root); b != nil {
 		switch {
 		case makefileVerify.Match(b):
 			return "make verify", "Makefile"

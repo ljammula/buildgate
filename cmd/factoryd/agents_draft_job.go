@@ -27,9 +27,12 @@ const (
 	agentsDraftScriptName          = "draft_agents.py"
 	agentsDraftScratchDirName      = ".factory-agents-draft"
 	agentsDraftContainerOutputPath = "/workspace/" + agentsDraftScratchDirName + "/AGENTS.md"
-	agentsDraftTimeoutMinutes      = 10
-	agentsDraftMaxBytes            = 1 << 20
-	agentsDraftInterpreter         = "python3"
+	// agentsDraftContainerProposalPath is where the model writes its
+	// factoryProposal, when one is asked for.
+	agentsDraftContainerProposalPath = "/workspace/" + agentsDraftScratchDirName + "/" + agentsDraftProposalName
+	agentsDraftTimeoutMinutes        = 10
+	agentsDraftMaxBytes              = 1 << 20
+	agentsDraftInterpreter           = "python3"
 )
 
 // agentsDraftJobInput is the doctor-specific subset of WorkerConfig. The
@@ -47,10 +50,21 @@ type agentsDraftJobInput struct {
 	EgressCABundle  string
 	Settings        sessionconfig.Settings
 	Sandboxes       sandbox.Runtime
+	// Propose also asks the model for a factoryProposal: the verify command
+	// and setup commands of a .factory.yml that has no detected one.
+	Propose bool
+	// ProposalOnly drafts no AGENTS.md (the repository has one): the job is
+	// run for its proposal alone.
+	ProposalOnly bool
 }
 
 type agentsDraftJobResult struct {
 	Drafted bool
+	// Proposal is the model's validated proposal, nil when none was asked
+	// for or none is usable.
+	Proposal *factoryProposal
+	// ProposalProblem says, in one line, why a proposal asked for is nil.
+	ProposalProblem string
 }
 
 // agentsDraftRepoRoot is the git top level of the -target-repo path, the
@@ -66,7 +80,9 @@ func agentsDraftRepoRoot(dp *deps, targetRepo string) (string, error) {
 
 // runAgentsDraftJob drafts the root AGENTS.md of the repository at
 // in.Workspace (its git top level) in the sandbox and installs only a
-// successful, non-empty draft in in.InstallDir. The model works in a detached worktree
+// successful, non-empty draft in in.InstallDir; with in.Propose it also reads
+// the model's factoryProposal, which it only parses and returns: nothing
+// here runs a proposed command. The model works in a detached worktree
 // at HEAD, as the spec draft job does: the committed tree a run reads, with
 // no ignored or untracked file (an .env, node_modules) and no write to the
 // operator's checkout. It writes to a scratch path in that worktree; the root
@@ -84,19 +100,12 @@ func runAgentsDraftJob(ctx context.Context, in agentsDraftJobInput) (agentsDraft
 		return agentsDraftJobResult{}, fmt.Errorf("create %s: %w", in.InstallDir, err)
 	}
 	root := filepath.Join(in.InstallDir, run.RootInstructionFile)
-	if _, err := os.Lstat(root); err == nil {
-		return agentsDraftJobResult{}, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return agentsDraftJobResult{}, fmt.Errorf("inspect %s: %w", run.RootInstructionFile, err)
+	draftAgents, err := agentsDraftWanted(root, in.ProposalOnly)
+	if err != nil || (!draftAgents && !in.Propose) {
+		return agentsDraftJobResult{}, err
 	}
-	if in.SandboxImage == "" {
-		return agentsDraftJobResult{}, errors.New("no sandbox image configured for the AGENTS.md draft job")
-	}
-	if in.Sandboxes == nil {
-		return agentsDraftJobResult{}, errors.New("no sandbox runtime configured for the AGENTS.md draft job")
-	}
-	if err := os.MkdirAll(in.DataDir, 0o750); err != nil {
-		return agentsDraftJobResult{}, fmt.Errorf("create doctor data directory: %w", err)
+	if err := agentsDraftJobReady(in); err != nil {
+		return agentsDraftJobResult{}, err
 	}
 	script, err := resolveHarnessScript("", agentsDraftScriptName)
 	if err != nil {
@@ -135,10 +144,8 @@ func runAgentsDraftJob(ctx context.Context, in agentsDraftJobInput) (agentsDraft
 	defer os.RemoveAll(jobDir)
 	defer os.RemoveAll(run.Dir(in.DataDir, runID))
 	draftWorkspace := filepath.Join(jobDir, "worktree")
-	// Through the workspace mutators, not bare git: worktree add/remove write
-	// shared Git metadata that the git metadata lock serializes.
-	if err := wsisolation.AddDetachedWorktree(workspace, draftWorkspace, "HEAD"); err != nil {
-		return agentsDraftJobResult{}, fmt.Errorf("create AGENTS.md draft worktree at HEAD: %w", err)
+	if err := addAgentsDraftWorktree(workspace, draftWorkspace); err != nil {
+		return agentsDraftJobResult{}, err
 	}
 	defer func() { _ = wsisolation.RemoveWorktreeOnly(workspace, draftWorkspace) }()
 	promptPath := filepath.Join(jobDir, "instructions.txt")
@@ -152,7 +159,14 @@ func runAgentsDraftJob(ctx context.Context, in agentsDraftJobInput) (agentsDraft
 		}
 		return filepath.Join(in.DataDir, "logs", runID+"-"+name)
 	}
-	args := agentsDraftArgs(script, draftWorkspace, promptPath, agentsDraftContainerOutputPath, agentsDraftTimeoutMinutes, roleOverride.Thinking, roleOverride.Harness)
+	outPath, proposalPath := "", ""
+	if draftAgents {
+		outPath = agentsDraftContainerOutputPath
+	}
+	if in.Propose {
+		proposalPath = agentsDraftContainerProposalPath
+	}
+	args := agentsDraftArgs(script, draftWorkspace, promptPath, outPath, proposalPath, agentsDraftTimeoutMinutes, roleOverride.Thinking, roleOverride.Harness)
 	sandboxCtx, cancel := context.WithTimeout(ctx, requestJobContainerDeadline(time.Duration(agentsDraftTimeoutMinutes)*time.Minute, false, 0))
 	defer cancel()
 	sandboxUser, workerUID := requestJobSandboxIdentity(cfg)
@@ -169,29 +183,115 @@ func runAgentsDraftJob(ctx context.Context, in agentsDraftJobInput) (agentsDraft
 	if res.ExitCode != 0 {
 		return agentsDraftJobResult{}, fmt.Errorf("%s", requestJobExitReason(agentsDraftScriptName, res.ExitCode, "", res.LogPath))
 	}
-	draft, err := readAgentsDraft(draftWorkspace, filepath.Join(agentsDraftScratchDirName, run.RootInstructionFile))
+	var result agentsDraftJobResult
+	if draftAgents {
+		if result.Drafted, err = installAgentsDraftFrom(draftWorkspace, root, res.LogPath); err != nil {
+			return agentsDraftJobResult{}, err
+		}
+	}
+	if in.Propose {
+		result.Proposal, result.ProposalProblem = readFactoryProposal(draftWorkspace)
+	}
+	return result, nil
+}
+
+// addAgentsDraftWorktree adds the job's detached worktree of workspace at HEAD
+// and empties its scratch directory: the model's outputs are read from there,
+// and a file the repository tracks there must not stand in for one the model
+// wrote. On an error after the add the worktree is removed.
+func addAgentsDraftWorktree(workspace, worktree string) error {
+	// Through the workspace mutators, not bare git: worktree add/remove write
+	// shared Git metadata that the git metadata lock serializes.
+	if err := wsisolation.AddDetachedWorktree(workspace, worktree, "HEAD"); err != nil {
+		return fmt.Errorf("create AGENTS.md draft worktree at HEAD: %w", err)
+	}
+	if err := os.RemoveAll(filepath.Join(worktree, agentsDraftScratchDirName)); err != nil {
+		_ = wsisolation.RemoveWorktreeOnly(workspace, worktree)
+		return fmt.Errorf("empty the AGENTS.md draft scratch directory: %w", err)
+	}
+	return nil
+}
+
+// agentsDraftJobReady refuses a job with no sandbox image or runtime, and
+// creates its data directory.
+func agentsDraftJobReady(in agentsDraftJobInput) error {
+	if in.SandboxImage == "" {
+		return errors.New("no sandbox image configured for the AGENTS.md draft job")
+	}
+	if in.Sandboxes == nil {
+		return errors.New("no sandbox runtime configured for the AGENTS.md draft job")
+	}
+	if err := os.MkdirAll(in.DataDir, 0o750); err != nil {
+		return fmt.Errorf("create doctor data directory: %w", err)
+	}
+	return nil
+}
+
+// agentsDraftWanted reports whether the job drafts AGENTS.md: not when
+// proposalOnly, nor when root, the installed draft, already exists.
+func agentsDraftWanted(root string, proposalOnly bool) (bool, error) {
+	if proposalOnly {
+		return false, nil
+	}
+	if _, err := os.Lstat(root); err == nil {
+		return false, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false, fmt.Errorf("inspect %s: %w", run.RootInstructionFile, err)
+	}
+	return true, nil
+}
+
+// installAgentsDraftFrom installs the AGENTS.md draft the job left in its
+// worktree at root, reporting false when a file appeared at root meanwhile.
+func installAgentsDraftFrom(worktree, root, logPath string) (bool, error) {
+	draft, err := readAgentsDraft(worktree, filepath.Join(agentsDraftScratchDirName, run.RootInstructionFile))
 	if err != nil {
-		return agentsDraftJobResult{}, fmt.Errorf("%s", requestJobExitReason(agentsDraftScriptName, 0, "but wrote no readable AGENTS.md draft: "+oneLineAgentsDraftError(err), res.LogPath))
+		return false, fmt.Errorf("%s", requestJobExitReason(agentsDraftScriptName, 0, "but wrote no readable AGENTS.md draft: "+oneLineAgentsDraftError(err), logPath))
 	}
 	if strings.TrimSpace(string(draft)) == "" {
-		return agentsDraftJobResult{}, fmt.Errorf("%s", requestJobExitReason(agentsDraftScriptName, 0, "but wrote an empty AGENTS.md draft", res.LogPath))
+		return false, fmt.Errorf("%s", requestJobExitReason(agentsDraftScriptName, 0, "but wrote an empty AGENTS.md draft", logPath))
 	}
 	if err := installAgentsDraft(root, draft); err != nil {
 		if errors.Is(err, os.ErrExist) {
-			return agentsDraftJobResult{}, nil
+			return false, nil
 		}
-		return agentsDraftJobResult{}, fmt.Errorf("install the AGENTS.md draft: %w", err)
+		return false, fmt.Errorf("install the AGENTS.md draft: %w", err)
 	}
-	return agentsDraftJobResult{Drafted: true}, nil
+	return true, nil
 }
 
-func agentsDraftArgs(script, workspace, instructionsPath, outputPath string, timeoutMinutes int, thinking, harness string) []string {
+// readFactoryProposal reads and parses the proposal the job left in its
+// worktree, through readAgentsDraft (no link out, a regular file, no
+// blocking). A missing or unusable one is nil with the reason in one line.
+func readFactoryProposal(worktree string) (*factoryProposal, string) {
+	data, err := readAgentsDraft(worktree, filepath.Join(agentsDraftScratchDirName, agentsDraftProposalName))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, "the drafting model proposed no verify command"
+	}
+	if err != nil {
+		return nil, "the drafting model's proposal could not be read: " + oneLineAgentsDraftError(err)
+	}
+	p, err := parseFactoryProposal(data)
+	if err != nil {
+		return nil, "the drafting model's proposal is not used: " + oneLineAgentsDraftError(err)
+	}
+	return p, ""
+}
+
+// agentsDraftArgs is the drafting script's command line: --out when it drafts
+// AGENTS.md, --proposal-out when it writes a proposal.
+func agentsDraftArgs(script, workspace, instructionsPath, outputPath, proposalPath string, timeoutMinutes int, thinking, harness string) []string {
 	args := []string{
 		script,
 		"--workspace", workspace,
 		"--instructions", instructionsPath,
-		"--out", outputPath,
 		"--timeout-minutes", fmt.Sprint(timeoutMinutes),
+	}
+	if outputPath != "" {
+		args = append(args, "--out", outputPath)
+	}
+	if proposalPath != "" {
+		args = append(args, "--proposal-out", proposalPath)
 	}
 	if thinking != "" {
 		args = append(args, "--thinking", thinking)

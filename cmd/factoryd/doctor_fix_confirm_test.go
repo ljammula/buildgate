@@ -58,14 +58,14 @@ func TestDoctorApplyFixesWritesFactoryYMLWithYes(t *testing.T) {
 
 	candidate := t.TempDir()
 	verify, _ := detectVerifyCommand(dir)
-	if err := writeDraftedFactoryYML(dir, candidate, verify); err != nil {
+	if err := writeDraftedFactoryYML(dir, candidate, verify, nil); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(candidate, projectconfig.FileName))
 	if err != nil || !strings.Contains(string(data), `verify_command: "go test ./..."`) {
 		t.Fatalf("candidate = %q, %v; want the detected verify_command", data, err)
 	}
-	if err := writeDraftedFactoryYML(dir, candidate, verify); err == nil {
+	if err := writeDraftedFactoryYML(dir, candidate, verify, nil); err == nil {
 		t.Error("the writer replaced an existing candidate")
 	}
 }
