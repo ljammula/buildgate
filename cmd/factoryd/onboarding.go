@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -118,6 +119,12 @@ type onboardingConfig struct {
 	DataDir string
 	// VerifyCommand is the verify_command of the drafted .factory.yml ("" omits it).
 	VerifyCommand string
+	// VerifyOverride is a verify command the operator gave explicitly. A
+	// .factory.yml this flow drafts carries it (a candidate naming another
+	// command is drafted again); with .factory.yml already at HEAD the
+	// baseline check runs it over that file's verify_command, as the later
+	// runs do.
+	VerifyOverride string
 	// ApproveHash is -approve-onboarding: the candidate hash the operator approves.
 	ApproveHash string
 	// Interactive is whether the operator can be asked.
@@ -249,7 +256,10 @@ func (o *onboarding) requireNoBranch(ctx context.Context) error {
 // AGENTS.md from the sandboxed model job, the .factory.yml from the shared
 // writer detecting from the repository. A candidate an earlier, unapproved run
 // left there is the one the operator is asked about, so the hash it printed
-// stays valid; a file that is not missing any more is removed.
+// stays valid, except a .factory.yml candidate whose verify_command is not the
+// operator's explicit one, which is drafted again
+// (dropCandidateWithOtherVerify); a file that is not missing any more is
+// removed.
 func (o *onboarding) draft(ctx context.Context, missing []string) error {
 	dir := o.candidateDir()
 	if err := os.MkdirAll(dir, 0o750); err != nil {
@@ -274,11 +284,38 @@ func (o *onboarding) draft(ctx context.Context, missing []string) error {
 		}
 	}
 	if want[projectconfig.FileName] {
+		if err := o.dropCandidateWithOtherVerify(); err != nil {
+			return err
+		}
 		if _, err := os.Lstat(filepath.Join(dir, projectconfig.FileName)); os.IsNotExist(err) {
 			if err := writeDraftedFactoryYML(o.repo, dir, o.cfg.VerifyCommand); err != nil {
 				return fmt.Errorf("draft %s: %w", projectconfig.FileName, err)
 			}
 		}
+	}
+	return nil
+}
+
+// dropCandidateWithOtherVerify removes a .factory.yml candidate an earlier run
+// left whose verify_command is not the operator's explicit one, so it is
+// drafted again with theirs: the committed file is what the baseline check
+// and every later run read. A candidate that does not parse is kept for the
+// operator to read.
+func (o *onboarding) dropCandidateWithOtherVerify() error {
+	if o.cfg.VerifyOverride == "" {
+		return nil
+	}
+	content, err := readAgentsDraft(o.candidateDir(), projectconfig.FileName)
+	if err != nil {
+		return nil // none, or not a file the flow would read: drafting decides
+	}
+	cfg, err := projectconfig.Parse(content)
+	if err != nil || cfg.VerifyCommand == o.cfg.VerifyOverride {
+		return nil
+	}
+	fmt.Fprintf(o.w, "The kept %s candidate runs %q, not %q; drafting it again (other edits to that file are discarded).\n", projectconfig.FileName, cfg.VerifyCommand, o.cfg.VerifyOverride)
+	if err := os.Remove(filepath.Join(o.candidateDir(), projectconfig.FileName)); err != nil {
+		return fmt.Errorf("remove the %s candidate: %w", projectconfig.FileName, err)
 	}
 	return nil
 }
@@ -381,8 +418,8 @@ func (o *onboarding) commitAndPropose(ctx context.Context, missing []string, has
 		return "", err
 	}
 	fmt.Fprintf(o.w, "\nChecking that the repository's verify and full-suite commands pass in the sandbox on %s (no model call)...\n", sha[:12])
-	if err := o.baseline(sha); err != nil {
-		fmt.Fprintf(o.w, "\nThe baseline check failed on the onboarding commit, so nothing was pushed and no pull request was opened. Its logs are in the directory it names above, under %s. The branch %s stays in %s.\n", filepath.Join(o.cfg.DataDir, baselineChecksDir), onboardingBranch, o.repo)
+	if err := o.baseline(sha, missing); err != nil {
+		fmt.Fprintf(o.w, "\nThe baseline check failed on the onboarding commit, so nothing was pushed and no pull request was opened. Its logs are in the directory it names above, under %s. %s\n", filepath.Join(o.cfg.DataDir, baselineChecksDir), o.removeFailedBranch(ctx, sha))
 		return "", fmt.Errorf("%s", baselineCheckSentence(err))
 	}
 	rec, err := readBaselineRecord(o.cfg.DataDir, o.repo)
@@ -402,6 +439,46 @@ func (o *onboarding) commitAndPropose(ctx context.Context, missing []string, has
 	}
 	fmt.Fprintf(o.w, "\nOpened %s\nMerging it is yours: merge it, then run quickstart (or submit) again.\n", url)
 	return url, nil
+}
+
+// removeFailedBranch deletes the local onboarding branch after its commit
+// failed the baseline check, so the next run can commit again, and says what
+// it did. Only a branch still at sha, the commit this run made, is deleted:
+// one the operator moved or checked out is kept and named.
+func (o *onboarding) removeFailedBranch(ctx context.Context, sha string) string {
+	keep := fmt.Sprintf("The branch %s stays in %s; delete it with `git -C %s branch -D %s` before running this again.", onboardingBranch, o.repo, o.repo, onboardingBranch)
+	tip, err := o.git(ctx, o.repo, "rev-parse", "--verify", "-q", "refs/heads/"+onboardingBranch)
+	if err != nil || tip != sha {
+		return keep
+	}
+	if err := wsisolation.DeleteBranch(ctx, o.repo, onboardingBranch); err != nil {
+		if wt := o.worktreeOfBranch(ctx); wt == o.repo {
+			return fmt.Sprintf("The branch %s stays in %s: it is checked out there. Check out another branch, then delete it with `git -C %s branch -D %s`, before running this again.", onboardingBranch, o.repo, o.repo, onboardingBranch)
+		} else if wt != "" {
+			return fmt.Sprintf("The branch %s stays in %s: it is checked out in the worktree %s. Remove that with `git -C %s worktree remove --force %s` (`git -C %s worktree prune` if the directory is gone), then delete the branch with `git -C %s branch -D %s`, before running this again.", onboardingBranch, o.repo, wt, o.repo, wt, o.repo, o.repo, onboardingBranch)
+		}
+		return keep
+	}
+	return fmt.Sprintf("The branch %s it made is removed; the candidate stays in %s for the next run.", onboardingBranch, o.candidateDir())
+}
+
+// worktreeOfBranch is the worktree of repo that has the onboarding branch
+// checked out, "" when none does or the list cannot be read.
+func (o *onboarding) worktreeOfBranch(ctx context.Context) string {
+	list, err := o.git(ctx, o.repo, "worktree", "list", "--porcelain")
+	if err != nil {
+		return ""
+	}
+	var path string
+	for _, line := range strings.Split(list, "\n") {
+		if p, ok := strings.CutPrefix(line, "worktree "); ok {
+			path = p
+		}
+		if line == "branch refs/heads/"+onboardingBranch {
+			return path
+		}
+	}
+	return ""
 }
 
 // committerIdentity is the operator's git identity in repo, which a hardened
@@ -540,13 +617,31 @@ func (o *onboarding) approveSandboxBlock(sha string) (*projectconfig.Sandbox, er
 }
 
 // baseline runs the baseline check on the onboarding commit: in the repository,
-// on the branch that is at the commit, reading its files from the commit.
-func (o *onboarding) baseline(sha string) error {
+// on the branch that is at the commit, reading its files from the commit,
+// with the verify command of baselineVerifyFlag.
+func (o *onboarding) baseline(sha string, missing []string) error {
 	extra := []string{"-on-branch", onboardingBranch, "-baseline-commit", sha}
-	if o.cfg.VerifyCommand != "" {
-		extra = append(extra, "-verify-command", o.cfg.VerifyCommand)
+	if verify := o.baselineVerifyFlag(sha, missing); verify != "" {
+		extra = append(extra, "-verify-command", verify)
 	}
 	return doctorBaselineCheckRunner(o.dp, o.cfg.ConfigPath, o.cfg.DataDir, o.cfg.TemporalAddress, extra...)(o.repo)
+}
+
+// baselineVerifyFlag is the -verify-command the baseline check on commit sha
+// is given, "" for none: the operator's explicit command when .factory.yml was
+// already at HEAD (as the later runs give it); none when the commit's
+// .factory.yml names a verify_command, which the check then reads (a file this
+// flow committed is the contract the operator approved); else the drafted or
+// detected one, so a file without verify_command does not fall back to the
+// run's built-in default.
+func (o *onboarding) baselineVerifyFlag(sha string, missing []string) string {
+	if o.cfg.VerifyOverride != "" && !slices.Contains(missing, projectconfig.FileName) {
+		return o.cfg.VerifyOverride
+	}
+	if cfg, found, err := projectconfig.LoadAt(o.repo, sha); err == nil && found && cfg.VerifyCommand != "" {
+		return ""
+	}
+	return o.cfg.VerifyCommand
 }
 
 // prBody is the pull request's description: the files, the approved hash, the
@@ -653,7 +748,10 @@ func onboardingMissingFiles(dp *deps, repoRoot string) ([]string, error) {
 // and reports true: the caller goes on to the request on the updated checkout.
 // Otherwise it prints the stop and reports false (the operator merges the pull
 // request and runs quickstart again); it never goes on on the unmerged files.
-func quickstartOnboard(dp *deps, opts *quickstartOptions, p *quickstartPrompter, stdin io.Reader, w io.Writer, settings sessionconfig.Settings, configPath, dataDir, temporalAddress, repoRoot, verifyCommand string) (bool, error) {
+// verifyCommand is drafted into .factory.yml; an explicit one (verifyExplicit)
+// also replaces a kept candidate's, and overrides a .factory.yml already at
+// HEAD in the baseline check.
+func quickstartOnboard(dp *deps, opts *quickstartOptions, p *quickstartPrompter, stdin io.Reader, w io.Writer, settings sessionconfig.Settings, configPath, dataDir, temporalAddress, repoRoot, verifyCommand string, verifyExplicit bool) (bool, error) {
 	egress := opts.EgressCABundle
 	defaultEgressCABundle(&egress)
 	command := "factoryd doctor -target-repo " + strconv.Quote(repoRoot) + " -fix"
@@ -664,8 +762,12 @@ func quickstartOnboard(dp *deps, opts *quickstartOptions, p *quickstartPrompter,
 	if f, ok := stdin.(*os.File); ok {
 		interactive = !opts.NonInteractive && quickstartStdinIsInteractive(f)
 	}
+	override := ""
+	if verifyExplicit {
+		override = verifyCommand
+	}
 	flow := newOnboarding(dp, onboardingConfig{
-		Repo: repoRoot, DataDir: dataDir, VerifyCommand: verifyCommand, Interactive: interactive,
+		Repo: repoRoot, DataDir: dataDir, VerifyCommand: verifyCommand, VerifyOverride: override, Interactive: interactive,
 		Agents: agentsDraftJobInput{
 			DataDir: dataDir, SandboxImage: firstNonEmptyString(opts.SandboxImage, settings.SandboxImage), MeterLedgerRoot: meterLedgerRoot(),
 			EgressCABundle: egress, Settings: settings, Sandboxes: dp.sandbox.runtime(),

@@ -308,7 +308,7 @@ func TestSandboxBlockDraftComesFromTheLanguageProfile(t *testing.T) {
 	if !reflect.DeepEqual(*cfg.Sandbox, want) {
 		t.Errorf("node draft = %+v, want %+v", *cfg.Sandbox, want)
 	}
-	if got := factoryYMLWithSandbox(node, "npm test"); !strings.HasPrefix(got, factoryYMLContent("npm test")) || !strings.HasSuffix(got, draft) {
+	if got := factoryYMLWithSandbox(node, "npm test"); !strings.HasPrefix(got, factoryYMLContent("npm test", "")) || !strings.HasSuffix(got, draft) {
 		t.Errorf("factoryYMLWithSandbox = %q", got)
 	}
 	py := commitFiles(t, map[string]string{"requirements.txt": "flask\n"})
@@ -321,10 +321,11 @@ func TestSandboxBlockDraftComesFromTheLanguageProfile(t *testing.T) {
 		"no profile":   {"README.md": "x\n"},
 		"two profiles": {"package.json": "{}\n", "package-lock.json": "{}\n", "go.mod": "module m\n"},
 	} {
-		if got := sandboxBlockDraft(commitFiles(t, files)); got != "" {
+		dir := commitFiles(t, files)
+		if got := sandboxBlockDraft(dir); got != "" {
 			t.Errorf("%s: draft = %q, want none", name, got)
 		}
-		if got := factoryYMLWithSandbox(commitFiles(t, files), "x"); got != factoryYMLContent("x") {
+		if got := factoryYMLWithSandbox(dir, "x"); got != factoryYMLContent("x", detectedLintCommand(dir)) {
 			t.Errorf("%s: .factory.yml changed", name)
 		}
 	}

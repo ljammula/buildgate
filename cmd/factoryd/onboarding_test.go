@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -38,8 +39,10 @@ type onboardingFixture struct {
 	baseline [][]string
 	// baselineErr, when set, is what the baseline check returns.
 	baselineErr error
-	runtime     *sandboxtest.WorkerRuntime
-	pushes      int
+	// onBaseline, when set, runs inside the fake baseline check.
+	onBaseline func()
+	runtime    *sandboxtest.WorkerRuntime
+	pushes     int
 }
 
 func newOnboardingFixture(t *testing.T, files map[string]string) *onboardingFixture {
@@ -68,6 +71,9 @@ func newOnboardingFixture(t *testing.T, files map[string]string) *onboardingFixt
 // record the real check writes, for the commit it was asked about.
 func (f *onboardingFixture) fakeBaseline(args []string) error {
 	f.baseline = append(f.baseline, args)
+	if f.onBaseline != nil {
+		f.onBaseline()
+	}
 	if f.baselineErr != nil {
 		return f.baselineErr
 	}
@@ -406,8 +412,11 @@ func TestOnboardingRunsTheBaselineOnTheCommitAndRecordsIt(t *testing.T) {
 		t.Fatalf("baseline checks = %v", f.baseline)
 	}
 	args := f.baseline[0]
-	if argAfter(args, "-baseline-commit") != sha || argAfter(args, "-on-branch") != onboardingBranch || argAfter(args, "-workspace") != f.repo || argAfter(args, "-verify-command") != "go test ./..." {
+	if argAfter(args, "-baseline-commit") != sha || argAfter(args, "-on-branch") != onboardingBranch || argAfter(args, "-workspace") != f.repo {
 		t.Errorf("baseline args = %v", args)
+	}
+	if slices.Contains(args, "-verify-command") {
+		t.Errorf("baseline args = %v; the drafted verify command overrides the committed .factory.yml's", args)
 	}
 	rec, err := readBaselineRecord(f.dataDir, f.repo)
 	if err != nil || rec.Commit != sha {
@@ -490,37 +499,157 @@ func TestOnboardingRemovesTheBranchWhenTheCommitDiffers(t *testing.T) {
 	}
 }
 
-func TestOnboardingBaselineFailureOpensNothingAndKeepsTheBranchLocal(t *testing.T) {
-	f := newOnboardingFixture(t, goRepoFiles)
+// failedBaselineOnboarding approves a seeded candidate whose baseline check
+// fails, and returns the run's error.
+func failedBaselineOnboarding(f *onboardingFixture) error {
+	f.t.Helper()
 	f.seedAgents(onboardingTestAgents)
-	head := f.git("rev-parse", "HEAD")
 	f.baselineErr = errors.New("baseline check failed; its logs are in /d/baseline-checks/check-1")
 	if _, err := f.run(f.config()); err != nil {
-		t.Fatal(err)
+		f.t.Fatal(err)
 	}
 	cfg := f.config()
 	cfg.ApproveHash = f.printedHash()
 	f.out.Reset()
 	_, err := f.run(cfg)
+	return err
+}
+
+func TestOnboardingBaselineFailureOpensNothingAndRemovesItsBranch(t *testing.T) {
+	f := newOnboardingFixture(t, goRepoFiles)
+	head := f.git("rev-parse", "HEAD")
+	err := failedBaselineOnboarding(f)
 	if err == nil || !strings.Contains(err.Error(), "baseline check failed") {
 		t.Fatalf("err = %v, want the baseline failure", err)
 	}
 	if f.opener.called || f.pushes != 0 {
 		t.Error("a failed baseline pushed or opened a pull request")
 	}
-	if !f.branchExists() {
-		t.Error("the onboarding branch was removed; it stays local on a baseline failure")
+	if f.branchExists() {
+		t.Error("the onboarding branch is left after a failed baseline; it blocks the next run")
 	}
 	if _, readErr := readBaselineRecord(f.dataDir, f.repo); readErr == nil {
 		t.Error("a failed baseline wrote a passed record")
 	}
-	for _, want := range []string{"nothing was pushed", filepath.Join(f.dataDir, "baseline-checks"), "stays in " + f.repo} {
+	for _, want := range []string{"nothing was pushed", filepath.Join(f.dataDir, "baseline-checks"), onboardingBranch + " it made is removed", f.candidateDir()} {
 		if !strings.Contains(f.out.String(), want) {
 			t.Errorf("output missing %q:\n%s", want, f.out)
 		}
 	}
-	f.git("branch", "-D", onboardingBranch)
 	f.requireUntouched(head)
+	// The next run, with the check fixed, commits again and opens the pull request.
+	f.baselineErr = nil
+	cfg := f.config()
+	cfg.ApproveHash = f.printedHash()
+	if out, err := f.run(cfg); err != nil || out.PRURL != f.opener.url {
+		t.Fatalf("the run after a failed baseline: outcome %+v, err %v", out, err)
+	}
+}
+
+func TestOnboardingBaselineFailureKeepsABranchTheOperatorMoved(t *testing.T) {
+	f := newOnboardingFixture(t, goRepoFiles)
+	head := f.git("rev-parse", "HEAD")
+	f.onBaseline = func() { f.git("branch", "-f", onboardingBranch, head) }
+	if err := failedBaselineOnboarding(f); err == nil {
+		t.Fatal("the failed baseline returned no error")
+	}
+	if !f.branchExists() || f.git("rev-parse", onboardingBranch) != head {
+		t.Error("a branch not at the onboarding commit was removed or moved")
+	}
+	if want := "git -C " + f.repo + " branch -D " + onboardingBranch; !strings.Contains(f.out.String(), want) {
+		t.Errorf("output missing %q:\n%s", want, f.out)
+	}
+}
+
+func TestOnboardingBaselineFailureNamesTheWorktreeThatHoldsTheBranch(t *testing.T) {
+	f := newOnboardingFixture(t, goRepoFiles)
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt := filepath.Join(tmp, "kept")
+	f.onBaseline = func() { f.git("worktree", "add", wt, onboardingBranch) }
+	if err := failedBaselineOnboarding(f); err == nil {
+		t.Fatal("the failed baseline returned no error")
+	}
+	if !f.branchExists() {
+		t.Error("a branch checked out in another worktree was removed")
+	}
+	for _, want := range []string{"checked out in the worktree", "worktree remove --force " + wt, "worktree prune", "branch -D " + onboardingBranch} {
+		if !strings.Contains(f.out.String(), want) {
+			t.Errorf("output missing %q:\n%s", want, f.out)
+		}
+	}
+}
+
+// approveSeededOnboarding runs the flow once to print the candidate and again
+// approving it, with cfg, and returns the one baseline check's arguments.
+func approveSeededOnboarding(f *onboardingFixture, cfg onboardingConfig) []string {
+	f.t.Helper()
+	if _, err := f.run(cfg); err != nil {
+		f.t.Fatal(err)
+	}
+	cfg.ApproveHash = f.printedHash()
+	if out, err := f.run(cfg); err != nil || out.PRURL == "" {
+		f.t.Fatalf("outcome %+v, err %v", out, err)
+	}
+	if len(f.baseline) != 1 {
+		f.t.Fatalf("baseline checks = %v", f.baseline)
+	}
+	return f.baseline[0]
+}
+
+// TestOnboardingBaselineRunsTheCommittedVerifyCommand: when the flow commits
+// .factory.yml, the baseline check runs that file's verify_command, the one the
+// operator approved: a drafted or detected value never overrides it, and an
+// explicit one replaces a kept candidate naming another command, so the file
+// and the check agree.
+func TestOnboardingBaselineRunsTheCommittedVerifyCommand(t *testing.T) {
+	const kept = "go test -skip TestSlow ./..."
+	for name, override := range map[string]string{"drafted": "", "explicit": "make my-verify"} {
+		t.Run(name, func(t *testing.T) {
+			f := newOnboardingFixture(t, goRepoFiles)
+			f.seedAgents(onboardingTestAgents)
+			if err := os.WriteFile(filepath.Join(f.candidateDir(), projectconfig.FileName), []byte("verify_command: \""+kept+"\"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			cfg := f.config()
+			if override != "" {
+				cfg.VerifyCommand, cfg.VerifyOverride = override, override
+			}
+			args := approveSeededOnboarding(f, cfg)
+			if slices.Contains(args, "-verify-command") {
+				t.Errorf("baseline args = %v; the committed .factory.yml is overridden", args)
+			}
+			want := firstNonEmptyString(override, kept)
+			if got := f.git("show", f.opener.calledHeadSHA+":"+projectconfig.FileName); !strings.Contains(got, "verify_command: \""+want+"\"") {
+				t.Errorf("committed .factory.yml = %q, want verify_command %q", got, want)
+			}
+		})
+	}
+}
+
+// TestOnboardingBaselineWithFactoryYMLAtHEAD: when only AGENTS.md is missing
+// and the committed .factory.yml names no verify_command, the check runs the
+// detected command (not the run's built-in default); an explicit one wins, as
+// it does for the later runs.
+func TestOnboardingBaselineWithFactoryYMLAtHEAD(t *testing.T) {
+	for name, override := range map[string]string{"detected": "", "explicit": "make my-verify"} {
+		t.Run(name, func(t *testing.T) {
+			files := map[string]string{projectconfig.FileName: "full_suite_command: \"go test ./...\"\n"}
+			for k, v := range goRepoFiles {
+				files[k] = v
+			}
+			f := newOnboardingFixture(t, files)
+			f.seedAgents(onboardingTestAgents)
+			cfg := f.config()
+			cfg.VerifyOverride = override
+			args := approveSeededOnboarding(f, cfg)
+			if got, want := argAfter(args, "-verify-command"), firstNonEmptyString(override, cfg.VerifyCommand); got != want {
+				t.Errorf("baseline -verify-command = %q (args %v), want %q", got, args, want)
+			}
+		})
+	}
 }
 
 func TestOnboardingRecordsTheSandboxApprovalFromTheOnboardingCommit(t *testing.T) {
@@ -607,7 +736,7 @@ func TestQuickstartOnboardStopsAfterThePullRequest(t *testing.T) {
 		t.Error("a non-interactive quickstart waited on the pull request")
 		return forge.ReviewState{}, errors.New("not expected")
 	}
-	continued, err := quickstartOnboard(f.dp, opts, p, strings.NewReader(""), f.out, settings, "", f.dataDir, "", f.repo, "go test ./...")
+	continued, err := quickstartOnboard(f.dp, opts, p, strings.NewReader(""), f.out, settings, "", f.dataDir, "", f.repo, "go test ./...", false)
 	if continued {
 		t.Error("quickstartOnboard continued without a merge")
 	}
