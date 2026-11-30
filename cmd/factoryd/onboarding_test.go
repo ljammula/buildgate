@@ -1084,6 +1084,9 @@ func TestOnboardingRefusesACandidateWithNoVerifyCommand(t *testing.T) {
 			if err == nil || !strings.HasPrefix(err.Error(), "onboarding refused: ") || !strings.Contains(err.Error(), tc.refusal) || strings.ContainsAny(err.Error(), "\n\r") {
 				t.Fatalf("err = %v, want the one-line refusal %q", err, tc.refusal)
 			}
+			if strings.Contains(err.Error(), "-verify-command") {
+				t.Errorf("err = %v: doctor's path names a flag it does not take", err)
+			}
 			if strings.Contains(f.out.String(), "candidate sha256: ") || out.Approved {
 				t.Errorf("the refused candidate was offered for approval:\n%s", f.out)
 			}
@@ -1130,23 +1133,36 @@ func TestOnboardingRefusedDraftAsksTheModelAgainOnTheNextRun(t *testing.T) {
 	}
 }
 
-// TestOnboardingInteractiveNoCommitsNoProposal: an interactive n at the printed
-// diff approves nothing: no branch, no baseline check, no pull request.
-func TestOnboardingInteractiveNoCommitsNoProposal(t *testing.T) {
-	f, cfg := proposalOnboarding(t, pythonRepoFiles, map[string]string{"AGENTS.md": onboardingTestAgents, agentsDraftProposalName: testProposal})
-	head := f.git("rev-parse", "HEAD")
-	cfg.Interactive = true
-	out, err := newOnboarding(f.dp, cfg, newQuickstartPrompter(strings.NewReader("n\n")), f.out).run(context.Background())
-	if err != nil || out.Approved || out.PRURL != "" {
-		t.Fatalf("outcome %+v, err %v; want nothing approved", out, err)
+// TestOnboardingInteractiveAnswerDecidesTheProposal: at the printed diff
+// holding the proposal, y commits it and runs the baseline on that commit;
+// n approves nothing: no branch, no baseline check, no pull request.
+func TestOnboardingInteractiveAnswerDecidesTheProposal(t *testing.T) {
+	for answer, approve := range map[string]bool{"y\n": true, "n\n": false} {
+		f, cfg := proposalOnboarding(t, pythonRepoFiles, map[string]string{"AGENTS.md": onboardingTestAgents, agentsDraftProposalName: testProposal})
+		head := f.git("rev-parse", "HEAD")
+		cfg.Interactive = true
+		out, err := newOnboarding(f.dp, cfg, newQuickstartPrompter(strings.NewReader(answer)), f.out).run(context.Background())
+		if err != nil || out.Approved != approve || (out.PRURL != "") != approve {
+			t.Fatalf("answer %q: outcome %+v, err %v", answer, out, err)
+		}
+		if !strings.Contains(f.out.String(), `+verify_command: "python3 -m pytest -q"`) {
+			t.Fatalf("answer %q: the proposal was not in the diff asked about:\n%s", answer, f.out)
+		}
+		if !approve {
+			if f.branchExists() || f.opener.called || len(f.baseline) != 0 {
+				t.Error("an n committed, checked or opened something")
+			}
+			f.requireUntouched(head)
+			continue
+		}
+		committed, found, err := projectconfig.LoadAt(f.repo, out.Commit)
+		if err != nil || !found || committed.VerifyCommand != "python3 -m pytest -q" {
+			t.Errorf("y: committed .factory.yml = %+v, found %v, err %v", committed, found, err)
+		}
+		if len(f.baseline) != 1 || argAfter(f.baseline[0], "-baseline-commit") != out.Commit {
+			t.Errorf("y: baseline checks = %v, want one on the onboarding commit", f.baseline)
+		}
 	}
-	if !strings.Contains(f.out.String(), `+verify_command: "python3 -m pytest -q"`) {
-		t.Fatalf("the proposal was not in the diff asked about:\n%s", f.out)
-	}
-	if f.branchExists() || f.opener.called || len(f.baseline) != 0 {
-		t.Error("an n committed, checked or opened something")
-	}
-	f.requireUntouched(head)
 }
 
 // TestOnboardingFailedProposalJobBesideAKeptAgentsCandidateIsNoAgentsFailure:
@@ -1166,5 +1182,15 @@ func TestOnboardingFailedProposalJobBesideAKeptAgentsCandidateIsNoAgentsFailure(
 	}
 	if !strings.Contains(f.out.String(), "No verify command was proposed for .factory.yml: ") {
 		t.Errorf("output does not say the proposal job failed:\n%s", f.out)
+	}
+}
+
+// TestOnboardingRefusalNamesVerifyCommandOnlyWhereTheCommandTakesIt: run from
+// quickstart (VerifyFlag), the no-verify refusal also names -verify-command.
+func TestOnboardingRefusalNamesVerifyCommandOnlyWhereTheCommandTakesIt(t *testing.T) {
+	f, cfg := proposalOnboarding(t, pythonRepoFiles, map[string]string{"AGENTS.md": onboardingTestAgents})
+	cfg.VerifyFlag = true
+	if _, err := f.run(cfg); err == nil || !strings.Contains(err.Error(), "or pass the command with -verify-command") {
+		t.Fatalf("err = %v, want the -verify-command way out", err)
 	}
 }

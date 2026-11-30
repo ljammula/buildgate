@@ -135,6 +135,10 @@ type onboardingConfig struct {
 	// ConfigPath and TemporalAddress are the baseline check's.
 	ConfigPath      string
 	TemporalAddress string
+	// VerifyFlag is whether the command running the onboarding takes
+	// -verify-command (quickstart does, doctor does not), so a refusal names
+	// it as a way out only there.
+	VerifyFlag bool
 	// CommandName is the command the operator reruns with -approve-onboarding,
 	// as printed ("factoryd doctor -target-repo <repo> -fix").
 	CommandName string
@@ -348,13 +352,17 @@ func (o *onboarding) requireVerifyCommand(files []onboardingFile) error {
 		if cfg.VerifyCommand != "" || languageprofile.HasMakefileVerifyTarget(o.repo) {
 			return nil
 		}
+		flag := ""
+		if o.cfg.VerifyFlag {
+			flag = ", or pass the command with -verify-command"
+		}
 		if !o.draftedConfig {
-			return fmt.Errorf("onboarding refused: the candidate %s names no verify_command and the repository has no Makefile verify target, so a run could not test it; add a verify_command line (the command that runs its tests) to that file, or delete it to ask the drafting model again, or give the command with quickstart -verify-command", path)
+			return fmt.Errorf("onboarding refused: the candidate %s names no verify_command and the repository has no Makefile verify target, so a run could not test it; add a verify_command line (the command that runs its tests) to that file, or delete it to ask the drafting model again%s", path, flag)
 		}
 		if err := os.Remove(path); err != nil {
 			return fmt.Errorf("remove the refused candidate %s: %w", path, err)
 		}
-		return fmt.Errorf("onboarding refused: no verify command was given or detected, the drafting model proposed none that can be used, and the repository has no Makefile verify target, so a run could not test it; run this again to ask the model again, give the command with quickstart -verify-command, or commit a %s that names one", projectconfig.FileName)
+		return fmt.Errorf("onboarding refused: no verify command was given or detected, the drafting model proposed none that can be used, and the repository has no Makefile verify target, so a run could not test it; run this again to ask the model again, or commit a %s that names one%s", projectconfig.FileName, flag)
 	}
 	return nil
 }
@@ -833,7 +841,7 @@ func quickstartOnboard(dp *deps, opts *quickstartOptions, p *quickstartPrompter,
 		override = verifyCommand
 	}
 	flow := newOnboarding(dp, onboardingConfig{
-		Repo: repoRoot, DataDir: dataDir, VerifyCommand: verifyCommand, VerifyOverride: override, Interactive: interactive,
+		Repo: repoRoot, DataDir: dataDir, VerifyCommand: verifyCommand, VerifyOverride: override, VerifyFlag: true, Interactive: interactive,
 		Agents: agentsDraftJobInput{
 			DataDir: dataDir, SandboxImage: firstNonEmptyString(opts.SandboxImage, settings.SandboxImage), MeterLedgerRoot: meterLedgerRoot(),
 			EgressCABundle: egress, Settings: settings, Sandboxes: dp.sandbox.runtime(),
