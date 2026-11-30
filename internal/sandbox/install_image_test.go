@@ -459,3 +459,28 @@ func TestInstallRestoreLinksCachePathsToTheScratchCopy(t *testing.T) {
 		t.Error("a cache path with no tree was linked")
 	}
 }
+
+// The drafted Python install builds its virtualenv with --copies: a plain
+// venv's python3 is an absolute link, which the capture refuses, a copied one
+// is a file it keeps.
+func TestInstallCaptureAcceptsACopiesVirtualenv(t *testing.T) {
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("no python3")
+	}
+	capture := func(args ...string) error {
+		dir := t.TempDir()
+		cmd := exec.Command(py, append([]string{"-m", "venv", "--without-pip"}, append(args, filepath.Join(dir, ".venv"))...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Skipf("python3 -m venv: %v: %s", err, out)
+		}
+		_, err := CaptureInstallTree(context.Background(), dir, []string{".venv"}, io.Discard, DefaultInstallCaptureLimits)
+		return err
+	}
+	if err := capture("--copies"); err != nil {
+		t.Errorf("--copies venv refused: %v", err)
+	}
+	if err := capture(); !errors.Is(err, ErrInstallCaptureRefused) {
+		t.Logf("a plain venv was not refused here (%v); the drafted command does not depend on it", err)
+	}
+}

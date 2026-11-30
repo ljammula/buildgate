@@ -10,6 +10,7 @@
 package languageprofile
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -50,7 +51,12 @@ type Profile struct {
 	InstallCommand  string
 	CachePaths      []string
 	InstallRequires string
-	TestPatterns    []string
+	// WorkspacesKey is the top-level key of the root manifest (InstallRequires'
+	// sibling, package.json) that declares workspaces, whose install links
+	// packages into CachePaths from outside them: such a repository's install
+	// cannot be captured as a cache path. Empty for an ecosystem with none.
+	WorkspacesKey string
+	TestPatterns  []string
 	// TestDirectories names the directories whose files this ecosystem's
 	// test runners treat as tests by location, not by file name (Jest's
 	// __tests__, Minitest's test). Doctor suggests one as a test_patterns
@@ -78,8 +84,8 @@ type Match struct {
 
 var profiles = []Profile{
 	{ID: "go", Name: "Go", Markers: []string{"go.mod"}, RequiredBinaries: []string{"go"}, VersionSources: []string{"go.mod"}, ToolchainProvisioning: ToolchainAutomatic, DependencyManifests: []string{"go.mod", "go.sum"}, Lockfiles: []string{"go.sum"}, ProjectImageManifests: []string{"go.mod", "go.sum"}, RegistryProxyEcosystems: []string{"Go modules"}, VerifyCommand: "go build ./... && go test -run '^$' ./...", FullSuiteCommand: "go test ./...", TestCommand: "go test ./...", LintCommand: "golangci-lint run ./...", TestPatterns: []string{"*_test.go"}, BaselineFailureFormat: BaselineGoTest},
-	{ID: "python", Name: "Python", Markers: []string{"pyproject.toml", "requirements.txt", "setup.py"}, RequiredBinaries: []string{"python3"}, VersionSources: []string{".python-version", "pyproject.toml"}, ToolchainProvisioning: ToolchainAutomatic, InstallCommand: "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt", CachePaths: []string{".venv"}, InstallRequires: "requirements.txt", DependencyManifests: []string{"pyproject.toml", "requirements.txt", "poetry.lock", "uv.lock"}, Lockfiles: []string{"poetry.lock", "uv.lock"}, ProjectImageManifests: []string{"requirements.txt"}, RegistryProxyEcosystems: []string{"PyPI"}, TestPatterns: []string{"test_*.py", "*_test.py"}, BaselineFailureFormat: BaselinePytest},
-	{ID: "node", Name: "Node.js", Markers: []string{"package.json"}, RequiredBinaries: []string{"node", "npm"}, VersionSources: []string{".nvmrc", ".node-version", "package.json"}, ToolchainProvisioning: ToolchainConfiguredImage, InstallCommand: "npm ci", CachePaths: []string{"node_modules"}, InstallRequires: "package-lock.json", VerifyCommand: "npm test", VerifyScript: "test", DependencyManifests: []string{"package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml"}, Lockfiles: []string{"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml"}, ProjectImageManifests: []string{"package.json", "package-lock.json"}, RegistryProxyEcosystems: []string{"npm"}, TestPatterns: []string{"*.test.js", "*.test.ts", "*.test.tsx", "*.spec.js", "*.spec.ts", "*.spec.tsx", "__tests__/"}, TestDirectories: []string{"__tests__", "test", "tests", "spec"}, BaselineFailureFormat: BaselineUnparsed},
+	{ID: "python", Name: "Python", Markers: []string{"pyproject.toml", "requirements.txt", "setup.py"}, RequiredBinaries: []string{"python3"}, VersionSources: []string{".python-version", "pyproject.toml"}, ToolchainProvisioning: ToolchainAutomatic, InstallCommand: "python3 -m venv --copies .venv && .venv/bin/pip install -r requirements.txt", CachePaths: []string{".venv"}, InstallRequires: "requirements.txt", DependencyManifests: []string{"pyproject.toml", "requirements.txt", "poetry.lock", "uv.lock"}, Lockfiles: []string{"poetry.lock", "uv.lock"}, ProjectImageManifests: []string{"requirements.txt"}, RegistryProxyEcosystems: []string{"PyPI"}, TestPatterns: []string{"test_*.py", "*_test.py"}, BaselineFailureFormat: BaselinePytest},
+	{ID: "node", Name: "Node.js", Markers: []string{"package.json"}, RequiredBinaries: []string{"node", "npm"}, VersionSources: []string{".nvmrc", ".node-version", "package.json"}, ToolchainProvisioning: ToolchainConfiguredImage, InstallCommand: "npm ci", CachePaths: []string{"node_modules"}, InstallRequires: "package-lock.json", WorkspacesKey: "workspaces", VerifyCommand: "npm test", VerifyScript: "test", DependencyManifests: []string{"package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml"}, Lockfiles: []string{"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml"}, ProjectImageManifests: []string{"package.json", "package-lock.json"}, RegistryProxyEcosystems: []string{"npm"}, TestPatterns: []string{"*.test.js", "*.test.ts", "*.test.tsx", "*.spec.js", "*.spec.ts", "*.spec.tsx", "__tests__/"}, TestDirectories: []string{"__tests__", "test", "tests", "spec"}, BaselineFailureFormat: BaselineUnparsed},
 	{ID: "rust", Name: "Rust", Markers: []string{"Cargo.toml"}, RequiredBinaries: []string{"cargo", "rustc"}, VersionSources: []string{"rust-toolchain", "rust-toolchain.toml"}, ToolchainProvisioning: ToolchainImageOnly, DependencyManifests: []string{"Cargo.toml", "Cargo.lock"}, Lockfiles: []string{"Cargo.lock"}, VerifyCommand: "cargo test --workspace", FullSuiteCommand: "cargo test --workspace", TestCommand: "cargo test --workspace", LintCommand: "cargo clippy --workspace --all-targets -- -D warnings", TestPatterns: []string{"*_test.rs"}, BaselineFailureFormat: BaselineUnparsed},
 	{ID: "ruby", Name: "Ruby", Markers: []string{"Gemfile"}, RequiredBinaries: []string{"ruby", "bundle"}, VersionSources: []string{".ruby-version", "Gemfile"}, ToolchainProvisioning: ToolchainAutomatic, DependencyManifests: []string{"Gemfile", "Gemfile.lock"}, Lockfiles: []string{"Gemfile.lock"}, ProjectImageManifests: []string{"Gemfile", "Gemfile.lock"}, RegistryProxyEcosystems: []string{"RubyGems"}, TestPatterns: []string{"*_spec.rb", "*_test.rb"}, TestDirectories: []string{"test", "spec"}, BaselineFailureFormat: BaselineUnparsed},
 	{ID: "php-composer", Name: "PHP / Composer", Markers: []string{"composer.json"}, RequiredBinaries: []string{"php", "composer"}, VersionSources: []string{".php-version", "composer.json"}, ToolchainProvisioning: ToolchainImageOnly, DependencyManifests: []string{"composer.json", "composer.lock"}, Lockfiles: []string{"composer.lock"}, TestPatterns: []string{"test_*.php", "*Test.php"}, BaselineFailureFormat: BaselineUnparsed},
@@ -248,4 +254,23 @@ func Detect(root string) ([]Match, error) {
 	}
 	sort.Slice(matches, func(i, j int) bool { return matches[i].Profile.ID < matches[j].Profile.ID })
 	return matches, nil
+}
+
+// UsesWorkspaces reports whether the repository at root declares workspaces:
+// the profile's WorkspacesKey is present, and not null, in package.json.
+// An unreadable or malformed manifest reports false.
+func (p Profile) UsesWorkspaces(root string) bool {
+	if p.WorkspacesKey == "" {
+		return false
+	}
+	data, err := os.ReadFile(filepath.Join(root, "package.json"))
+	if err != nil {
+		return false
+	}
+	var manifest map[string]json.RawMessage
+	if json.Unmarshal(data, &manifest) != nil {
+		return false
+	}
+	v, ok := manifest[p.WorkspacesKey]
+	return ok && string(v) != "null"
 }

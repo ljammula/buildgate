@@ -315,6 +315,14 @@ func TestSandboxBlockDraftComesFromTheLanguageProfile(t *testing.T) {
 	if cfg, err := projectconfig.Parse([]byte(sandboxBlockDraft(py))); err != nil || cfg.Sandbox == nil || cfg.Sandbox.CachePaths[0] != ".venv" || cfg.Sandbox.Registries[0] != "pypi" {
 		t.Errorf("python draft: %+v, %v", cfg, err)
 	}
+	if cfg, _ := projectconfig.Parse([]byte(sandboxBlockDraft(py))); cfg == nil || !strings.Contains(cfg.Sandbox.Install[0], "--copies") {
+		t.Errorf("python install %v lacks --copies", cfg.Sandbox.Install)
+	}
+	ws := commitFiles(t, map[string]string{"package.json": `{"workspaces":["packages/*"]}`, "package-lock.json": "{}\n"})
+	wsDraft := sandboxBlockDraft(ws)
+	if cfg, err := projectconfig.Parse([]byte(wsDraft)); err != nil || cfg.Sandbox != nil || !reflect.DeepEqual(cfg.Setup, []string{"npm ci"}) {
+		t.Errorf("workspaces draft %q: %+v, %v", wsDraft, cfg, err)
+	}
 	for name, files := range map[string]map[string]string{
 		"no lockfile":  {"package.json": "{}\n"},
 		"go":           {"go.mod": "module m\n"},

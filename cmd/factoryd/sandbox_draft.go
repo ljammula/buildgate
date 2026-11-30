@@ -16,7 +16,8 @@ import (
 var sandboxRegistryOfEcosystem = map[string]string{"npm": "npm", "PyPI": "pypi", "Go modules": "go", "Maven Central": "maven", "RubyGems": "rubygems"}
 
 // sandboxBlockDraft is the `sandbox:` block a repository's one detected
-// language profile suggests, as .factory.yml text, or "" when the profile has
+// language profile suggests, as .factory.yml text (a `setup:` line instead
+// when the repository declares workspaces), or "" when the profile has
 // no install candidate or its lockfile is absent. The operator reads it in the onboarding
 // pull request's diff and approves that (doctor -approve-onboarding);
 // nothing here writes or approves anything.
@@ -31,6 +32,11 @@ func sandboxBlockDraft(repoRoot string) string {
 	}
 	if info, err := os.Lstat(filepath.Join(repoRoot, profile.InstallRequires)); err != nil || !info.Mode().IsRegular() {
 		return ""
+	}
+	if profile.UsesWorkspaces(repoRoot) {
+		// Workspace links leave the cache path, which the install capture
+		// refuses, so the install is a setup command run in each step.
+		return fmt.Sprintf("# setup: the workspaces' links leave node_modules, which a sandbox install cannot cache, so each step installs itself.\nsetup: [%s]\n", quotedYAMLList([]string{profile.InstallCommand}))
 	}
 	for _, p := range profile.CachePaths {
 		// A cache path the repository tracks would have the install write

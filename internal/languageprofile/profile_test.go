@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -117,5 +118,25 @@ func TestEveryLockfileIsADependencyManifest(t *testing.T) {
 				t.Errorf("profile %s lists lockfile %q that is not one of its DependencyManifests %v", p.ID, lock, p.DependencyManifests)
 			}
 		}
+	}
+}
+
+func TestPythonInstallUsesCopiesAndNodeWorkspacesAreDetected(t *testing.T) {
+	py := MustByID("python")
+	if !strings.Contains(py.InstallCommand, "venv --copies .venv") {
+		t.Errorf("python install = %q, want a --copies venv (absolute symlinks are refused by the install capture)", py.InstallCommand)
+	}
+	node := MustByID("node")
+	for body, want := range map[string]bool{`{"workspaces":["a/*"]}`: true, `{"workspaces":{"packages":["a"]}}`: true, `{"workspaces":null}`: false, `{}`: false, `not json`: false} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := node.UsesWorkspaces(dir); got != want {
+			t.Errorf("UsesWorkspaces(%s) = %v, want %v", body, got, want)
+		}
+	}
+	if py.UsesWorkspaces(t.TempDir()) {
+		t.Error("python reports workspaces")
 	}
 }
