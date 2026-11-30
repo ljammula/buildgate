@@ -144,10 +144,8 @@ func runAgentsDraftJob(ctx context.Context, in agentsDraftJobInput) (agentsDraft
 	defer os.RemoveAll(jobDir)
 	defer os.RemoveAll(run.Dir(in.DataDir, runID))
 	draftWorkspace := filepath.Join(jobDir, "worktree")
-	// Through the workspace mutators, not bare git: worktree add/remove write
-	// shared Git metadata that the git metadata lock serializes.
-	if err := wsisolation.AddDetachedWorktree(workspace, draftWorkspace, "HEAD"); err != nil {
-		return agentsDraftJobResult{}, fmt.Errorf("create AGENTS.md draft worktree at HEAD: %w", err)
+	if err := addAgentsDraftWorktree(workspace, draftWorkspace); err != nil {
+		return agentsDraftJobResult{}, err
 	}
 	defer func() { _ = wsisolation.RemoveWorktreeOnly(workspace, draftWorkspace) }()
 	promptPath := filepath.Join(jobDir, "instructions.txt")
@@ -195,6 +193,23 @@ func runAgentsDraftJob(ctx context.Context, in agentsDraftJobInput) (agentsDraft
 		result.Proposal, result.ProposalProblem = readFactoryProposal(draftWorkspace)
 	}
 	return result, nil
+}
+
+// addAgentsDraftWorktree adds the job's detached worktree of workspace at HEAD
+// and empties its scratch directory: the model's outputs are read from there,
+// and a file the repository tracks there must not stand in for one the model
+// wrote. On an error after the add the worktree is removed.
+func addAgentsDraftWorktree(workspace, worktree string) error {
+	// Through the workspace mutators, not bare git: worktree add/remove write
+	// shared Git metadata that the git metadata lock serializes.
+	if err := wsisolation.AddDetachedWorktree(workspace, worktree, "HEAD"); err != nil {
+		return fmt.Errorf("create AGENTS.md draft worktree at HEAD: %w", err)
+	}
+	if err := os.RemoveAll(filepath.Join(worktree, agentsDraftScratchDirName)); err != nil {
+		_ = wsisolation.RemoveWorktreeOnly(workspace, worktree)
+		return fmt.Errorf("empty the AGENTS.md draft scratch directory: %w", err)
+	}
+	return nil
 }
 
 // agentsDraftJobReady refuses a job with no sandbox image or runtime, and

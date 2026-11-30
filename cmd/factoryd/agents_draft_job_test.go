@@ -352,3 +352,43 @@ func TestRunAgentsDraftJobNamesWhyAProposalIsNotUsed(t *testing.T) {
 		})
 	}
 }
+
+// TestRunAgentsDraftJobIgnoresAProposalTheRepositoryTracks: a proposal file
+// committed at HEAD in the scratch directory is removed before the model runs,
+// so only what the model writes can be read as its proposal.
+func TestRunAgentsDraftJobIgnoresAProposalTheRepositoryTracks(t *testing.T) {
+	workspace, dataDir := committedRuntimeJobWorkspace(t)
+	if err := os.MkdirAll(filepath.Join(workspace, agentsDraftScratchDirName), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace, agentsDraftScratchDirName, agentsDraftProposalName), []byte(testProposal), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", "-f", "."}, {"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "tracked proposal"}} {
+		if out, err := exec.Command("git", append([]string{"-C", workspace}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	rt := &sandboxtest.WorkerRuntime{DiskFree: []uint64{1 << 40}}
+	tracked := make(chan bool, 1)
+	rt.Run = func(req sandbox.SandboxRequest) {
+		for _, mount := range req.Mounts {
+			if mount.Target == "/workspace" {
+				_, err := os.Stat(filepath.Join(mount.Source, agentsDraftScratchDirName, agentsDraftProposalName))
+				tracked <- err == nil
+			}
+		}
+	}
+	in := agentsDraftTestInput(workspace, dataDir, filepath.Join(dataDir, "meter-ledgers"), rt)
+	in.Propose, in.ProposalOnly = true, true
+	result, err := runAgentsDraftJob(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if <-tracked {
+		t.Error("the tracked proposal was in the model's scratch directory when it ran")
+	}
+	if result.Proposal != nil || result.ProposalProblem != "the drafting model proposed no verify command" {
+		t.Errorf("result = %+v, want no proposal: the model wrote none", result)
+	}
+}

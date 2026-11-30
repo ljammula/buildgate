@@ -1,5 +1,5 @@
 
-Also write the command that tests this repository, for buildgate's .factory.yml, to exactly {proposal_path}, as one JSON object and nothing else:
+Write the command that tests this repository, for buildgate's .factory.yml, to exactly {proposal_path}, as one JSON object and nothing else:
 
 {{"verify_command": "<one command>", "setup": ["<command>", "..."]}}
 

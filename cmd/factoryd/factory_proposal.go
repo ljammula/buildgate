@@ -61,8 +61,11 @@ func parseFactoryProposal(data []byte) (*factoryProposal, error) {
 		}
 	}
 	cfg, err := projectconfig.Parse([]byte(p.yaml()))
-	if err != nil || cfg.VerifyCommand != p.VerifyCommand || !slices.Equal(cfg.Setup, p.Setup) {
-		return nil, fmt.Errorf("it does not write as .factory.yml lines that read back the same: %v", err)
+	if err != nil {
+		return nil, fmt.Errorf("its .factory.yml lines do not parse: %w", err)
+	}
+	if cfg.VerifyCommand != p.VerifyCommand || !slices.Equal(cfg.Setup, p.Setup) {
+		return nil, errors.New("its .factory.yml lines do not read back as the same commands")
 	}
 	return &p, nil
 }

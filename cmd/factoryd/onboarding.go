@@ -171,6 +171,9 @@ type onboarding struct {
 	headSHA string
 	// passedCommit is the onboarding commit once its baseline check passed.
 	passedCommit string
+	// draftedConfig is whether this run drafted the .factory.yml candidate,
+	// rather than reusing one an earlier run left.
+	draftedConfig bool
 }
 
 func newOnboarding(dp *deps, cfg onboardingConfig, p *quickstartPrompter, w io.Writer) *onboarding {
@@ -288,18 +291,21 @@ func (o *onboarding) draft(ctx context.Context, missing []string) error {
 		_, err := os.Lstat(filepath.Join(dir, projectconfig.FileName))
 		draftConfig = os.IsNotExist(err)
 	}
-	proposal, err := o.draftJob(ctx, want[run.RootInstructionFile], draftConfig && o.cfg.VerifyCommand == "")
+	_, err := os.Lstat(filepath.Join(dir, run.RootInstructionFile))
+	draftAgents := want[run.RootInstructionFile] && os.IsNotExist(err)
+	proposal, err := o.draftJob(ctx, draftAgents, draftConfig && o.cfg.VerifyCommand == "")
 	if err != nil || !draftConfig {
 		return err
 	}
 	if err := writeDraftedFactoryYML(o.repo, dir, o.cfg.VerifyCommand, proposal); err != nil {
 		return fmt.Errorf("draft %s: %w", projectconfig.FileName, err)
 	}
+	o.draftedConfig = true
 	return nil
 }
 
-// draftJob runs the AGENTS.md drafting job when agents (AGENTS.md is missing)
-// or propose (the .factory.yml to draft has no verify command), and returns
+// draftJob runs the AGENTS.md drafting job when agents (the job drafts
+// AGENTS.md: missing at HEAD, with no candidate kept) or propose (the .factory.yml to draft has no verify command), and returns
 // the model's proposal, nil when none was asked for or none is usable. A
 // failed job is an error only when it was to draft AGENTS.md; for a proposal
 // alone it is said, and the candidate is drafted without one.
@@ -326,18 +332,29 @@ func (o *onboarding) draftJob(ctx context.Context, agents, propose bool) (*facto
 // candidate that does not parse, or that names no verify_command in a
 // repository with no Makefile verify target, the command a run falls back
 // to. It reads the candidate's keys and the Makefile's targets, never prose.
+// A candidate this run drafted is removed when refused, so the next run asks
+// the drafting model again; one an earlier run left is kept for the operator
+// to edit.
 func (o *onboarding) requireVerifyCommand(files []onboardingFile) error {
 	for _, f := range files {
 		if f.Path != projectconfig.FileName {
 			continue
 		}
+		path := filepath.Join(o.candidateDir(), f.Path)
 		cfg, err := projectconfig.Parse(f.Content)
 		if err != nil {
-			return fmt.Errorf("onboarding refused: the candidate %s does not parse (%s); fix it there, or delete it to draft it again, and run this again", filepath.Join(o.candidateDir(), f.Path), oneLineAgentsDraftError(err))
+			return fmt.Errorf("onboarding refused: the candidate %s does not parse (%s); fix it there, or delete it to draft it again, and run this again", path, oneLineAgentsDraftError(err))
 		}
-		if cfg.VerifyCommand == "" && !languageprofile.HasMakefileVerifyTarget(o.repo) {
-			return fmt.Errorf("onboarding refused: the candidate %s names no verify_command and the repository has no Makefile verify target, so a run could not test it; add a verify_command line (the command that runs its tests) to that file and run this again", filepath.Join(o.candidateDir(), f.Path))
+		if cfg.VerifyCommand != "" || languageprofile.HasMakefileVerifyTarget(o.repo) {
+			return nil
 		}
+		if !o.draftedConfig {
+			return fmt.Errorf("onboarding refused: the candidate %s names no verify_command and the repository has no Makefile verify target, so a run could not test it; add a verify_command line (the command that runs its tests) to that file, or delete it to ask the drafting model again, or give the command with quickstart -verify-command", path)
+		}
+		if err := os.Remove(path); err != nil {
+			return fmt.Errorf("remove the refused candidate %s: %w", path, err)
+		}
+		return fmt.Errorf("onboarding refused: no verify command was given or detected, the drafting model proposed none that can be used, and the repository has no Makefile verify target, so a run could not test it; run this again to ask the model again, give the command with quickstart -verify-command, or commit a %s that names one", projectconfig.FileName)
 	}
 	return nil
 }

@@ -1060,7 +1060,7 @@ func TestOnboardingRefusesACandidateWithNoVerifyCommand(t *testing.T) {
 		candidate string // a kept .factory.yml candidate; "" drafts one with the model's (missing) proposal
 		refusal   string // "" when the flow reaches the approval
 	}{
-		"no proposal":           {pythonRepoFiles, "", "names no verify_command and the repository has no Makefile verify target"},
+		"no proposal":           {pythonRepoFiles, "", "the drafting model proposed none that can be used, and the repository has no Makefile verify target"},
 		"edited out":            {pythonRepoFiles, "full_suite_command: \"pytest\"\n", "names no verify_command and the repository has no Makefile verify target"},
 		"makefile verify":       {makefile, "full_suite_command: \"pytest\"\n", ""},
 		"candidate not parsing": {pythonRepoFiles, "verify_command: [\n", "does not parse"},
@@ -1090,13 +1090,81 @@ func TestOnboardingRefusesACandidateWithNoVerifyCommand(t *testing.T) {
 			if tc.candidate == "" && !strings.Contains(f.out.String(), "No verify command was proposed for .factory.yml: the drafting model proposed no verify command") {
 				t.Errorf("output does not say why there is no proposal:\n%s", f.out)
 			}
-			if _, statErr := os.Stat(filepath.Join(f.candidateDir(), projectconfig.FileName)); statErr != nil {
-				t.Errorf("the candidate to edit was not kept: %v", statErr)
+			_, statErr := os.Stat(filepath.Join(f.candidateDir(), projectconfig.FileName))
+			if tc.candidate != "" && statErr != nil {
+				t.Errorf("the kept candidate to edit was removed: %v", statErr)
+			}
+			if tc.candidate == "" && !os.IsNotExist(statErr) {
+				t.Errorf("the candidate drafted and refused this run was kept (%v): the next run would never ask the model again", statErr)
 			}
 			if f.branchExists() || len(f.baseline) != 0 {
 				t.Error("a refused candidate was committed or checked")
 			}
 			f.requireUntouched(head)
 		})
+	}
+}
+
+// TestOnboardingRefusedDraftAsksTheModelAgainOnTheNextRun: a .factory.yml
+// candidate drafted with no usable proposal is removed when refused, so the
+// next run asks the model again, and a proposal then reaches the approval.
+func TestOnboardingRefusedDraftAsksTheModelAgainOnTheNextRun(t *testing.T) {
+	f, cfg := proposalOnboarding(t, pythonRepoFiles, map[string]string{"AGENTS.md": onboardingTestAgents})
+	if _, err := f.run(cfg); err == nil {
+		t.Fatal("the first run, with no proposal, was not refused")
+	}
+	f.runtime.Run = draftJobWrites(t, map[string]string{agentsDraftProposalName: testProposal})
+	f.out.Reset()
+	if _, err := f.run(cfg); err != nil {
+		t.Fatalf("second run: %v", err)
+	}
+	reqs := f.runtime.Requests()
+	if len(reqs) != 2 {
+		t.Fatalf("%d model jobs, want a second one asking for the proposal again", len(reqs))
+	}
+	if command := strings.Join(reqs[1].Command, " "); strings.Contains(command, "--out ") || !strings.Contains(command, "--proposal-out ") {
+		t.Errorf("second job command = %s, want the proposal alone: the AGENTS.md candidate is kept", command)
+	}
+	if !strings.Contains(f.out.String(), `+verify_command: "python3 -m pytest -q"`) || !strings.Contains(f.out.String(), "candidate sha256: ") {
+		t.Errorf("second run output:\n%s\nwant the proposal offered for approval", f.out)
+	}
+}
+
+// TestOnboardingInteractiveNoCommitsNoProposal: an interactive n at the printed
+// diff approves nothing: no branch, no baseline check, no pull request.
+func TestOnboardingInteractiveNoCommitsNoProposal(t *testing.T) {
+	f, cfg := proposalOnboarding(t, pythonRepoFiles, map[string]string{"AGENTS.md": onboardingTestAgents, agentsDraftProposalName: testProposal})
+	head := f.git("rev-parse", "HEAD")
+	cfg.Interactive = true
+	out, err := newOnboarding(f.dp, cfg, newQuickstartPrompter(strings.NewReader("n\n")), f.out).run(context.Background())
+	if err != nil || out.Approved || out.PRURL != "" {
+		t.Fatalf("outcome %+v, err %v; want nothing approved", out, err)
+	}
+	if !strings.Contains(f.out.String(), `+verify_command: "python3 -m pytest -q"`) {
+		t.Fatalf("the proposal was not in the diff asked about:\n%s", f.out)
+	}
+	if f.branchExists() || f.opener.called || len(f.baseline) != 0 {
+		t.Error("an n committed, checked or opened something")
+	}
+	f.requireUntouched(head)
+}
+
+// TestOnboardingFailedProposalJobBesideAKeptAgentsCandidateIsNoAgentsFailure:
+// with the AGENTS.md candidate kept, the job runs for the proposal alone, so
+// its failure is said and the flow goes on to the verify-command refusal; it
+// is not reported as a failed AGENTS.md draft.
+func TestOnboardingFailedProposalJobBesideAKeptAgentsCandidateIsNoAgentsFailure(t *testing.T) {
+	f, cfg := proposalOnboarding(t, pythonRepoFiles, nil)
+	f.seedAgents(onboardingTestAgents)
+	f.runtime.Lines, f.runtime.ExitCode = []string{"draft_agents: agent exited 0 but wrote no verify command proposal"}, 2
+	_, err := f.run(cfg)
+	if err == nil || strings.Contains(err.Error(), "draft AGENTS.md") || !strings.Contains(err.Error(), "proposed none that can be used") {
+		t.Fatalf("err = %v, want the verify-command refusal", err)
+	}
+	if command := strings.Join(f.runtime.Requests()[0].Command, " "); strings.Contains(command, "--out ") {
+		t.Errorf("job command = %s, want no AGENTS.md draft asked for beside the kept candidate", command)
+	}
+	if !strings.Contains(f.out.String(), "No verify command was proposed for .factory.yml: ") {
+		t.Errorf("output does not say the proposal job failed:\n%s", f.out)
 	}
 }
