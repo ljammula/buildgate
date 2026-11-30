@@ -45,19 +45,51 @@ func reviewNoVerdictCause(runRecord *run.Run) unresolved.Cause {
 	return unresolved.NoVerdict
 }
 
-// routeCredentialStep is the lost step of a model job or a ticket build that
-// ended before it made any model request because its route's credential
-// could not be used: sandbox.ErrRouteCredential is in err's chain, put there
-// where the fact was observed (the worker's credential resolver, route
-// selection when every route failed on its credential, or the sandbox
-// runtime refusing a credential that expires before the step's budget ends).
-// The wording of err is never read; it is only the reason line's detail.
-// ok is false for any other error.
-func routeCredentialStep(err error) (step request.LostStep, ok bool) {
-	if !errors.Is(err, sandbox.ErrRouteCredential) {
-		return request.LostStep{}, false
+// modelJobLostStep is the lost step of a model job or a ticket build whose
+// failure is no verdict on the work, read from err's chain alone, where the
+// fact was put when it was observed; the wording of err is never read, and is
+// at most the reason line's detail. ok is false for any other error. Two
+// facts make one:
+//
+//   - sandbox.ErrRouteCredential: the step made no model request because
+//     its route's credential could not be used (the worker's credential
+//     resolver, route selection when every route failed on its credential,
+//     or the sandbox runtime refusing a credential that expires before the
+//     step's budget ends): unresolved.RouteCredential.
+//   - sandbox.ProviderQuotaError: the meter's record of a model job's launch
+//     says the provider refused its requests with its own limit:
+//     unresolved.ProviderQuota, with the refused route, which holds every
+//     other launch on it while the request waits (request.RouteHolder), and
+//     the provider's times, which the prompt says and the automatic resume
+//     waits for. The job's own words are left out when the provider gave a
+//     time: they quote the provider's refusal, not when it ends.
+func modelJobLostStep(err error) (step request.LostStep, ok bool) {
+	var quota sandbox.ProviderQuotaError
+	switch {
+	case errors.Is(err, sandbox.ErrRouteCredential):
+		return request.LostStep{Cause: unresolved.RouteCredential, Detail: jobFailureDetail(err)}, true
+	case errors.As(err, &quota):
+		return providerQuotaStep(quota), true
 	}
-	return request.LostStep{Cause: unresolved.RouteCredential, Detail: jobFailureDetail(err)}, true
+	return request.LostStep{}, false
+}
+
+// providerQuotaStep is modelJobLostStep's step for a model job the
+// provider's limit refused. RetryAt, the time the prompt says, falls back to
+// the reset of the refusal that ended the job when the provider sent no
+// other.
+func providerQuotaStep(quota sandbox.ProviderQuotaError) request.LostStep {
+	step := request.LostStep{Cause: unresolved.ProviderQuota, RetryAt: quota.RetryAt, ResetAt: quota.ResetAt}
+	if step.RetryAt == "" {
+		step.RetryAt = quota.ResetAt
+	}
+	if quota.Route != "" {
+		step.Routes = []string{quota.Route}
+	}
+	if step.RetryAt == "" {
+		step.Detail = jobFailureDetail(quota.Err)
+	}
+	return step
 }
 
 // lostStepOf describes runRecord, a run that gave no verdict for cause, for

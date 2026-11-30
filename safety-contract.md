@@ -698,7 +698,12 @@ requires a new contract review and an updated machine-checkable test.
   its worktree, and no corrective build is spent), and a review all of whose
   failed gates gave no verdict (below). A challenger job that ends so hands
   over no test: the run goes on without a challenge and the pull request
-  names the cause (SC-022).
+  names the cause (SC-022). A request's model job (spec drafting,
+  planning; a read-back so refused is a failed read-back) whose launch's ledger gives `provider_quota` fails
+  with that fact in its error (`sandbox.ProviderQuotaError`: the launch's
+  route and the provider's times, from the same ledger, never from the
+  job's log), and the request waits in `resume_review` from `spec_drafting`
+  or `planning` with those routes and times instead of halting.
   A worker chooses its requests and can provoke each of these, so they
   only ever hand a step that did not pass to a human; they accept nothing
   and reject nothing. `no_verdict` is such a review for which the ledger

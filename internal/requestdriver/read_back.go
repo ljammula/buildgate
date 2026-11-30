@@ -10,6 +10,7 @@ import (
 
 	"buildgate/internal/request"
 	"buildgate/internal/ticketspec"
+	"buildgate/internal/unresolved"
 )
 
 // ReadBackRunner is the injectable read-back job (cmd/factoryd's
@@ -31,8 +32,10 @@ type ReadBackRunner func(ctx context.Context, dataDir string, r *request.Request
 // ceiling, failed, or wrote a refused read-back leaves a read-back with only
 // its Unavailable cause, which spec_review shows as one note. The one
 // exception is a job whose model route's credential could not be used
-// (routeCredentialStep): nothing was read, and a fresh credential would let
-// it read, so the request waits in resume_review instead and ok is false.
+// (modelJobLostStep's RouteCredential step): nothing was read, and a fresh
+// credential would let it read, so the request waits in resume_review
+// instead and ok is false. A read-back the provider's limit refused is a
+// failed one: it leaves its note, and the request goes on.
 // ok is false, with r left as it is, when the request left spec_drafting
 // while the job ran; err is the context's when the step itself was stopped.
 func recordReadBack(dp Deps, ctx context.Context, dataDir string, r *request.Request, spec string, cfg WorkerConfig) (ok bool, err error) {
@@ -57,7 +60,7 @@ func recordReadBack(dp Deps, ctx context.Context, dataDir string, r *request.Req
 		}
 		return false, err
 	}
-	if step, lost := routeCredentialStep(jobErr); lost {
+	if step, lost := modelJobLostStep(jobErr); lost && step.Cause == unresolved.RouteCredential {
 		return false, EnterResumeReview(dp, dataDir, r, step, time.Now())
 	}
 	rb.SpecSHA256 = specSHA

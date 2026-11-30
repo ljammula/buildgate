@@ -39,6 +39,33 @@ type routeCredentialError struct{ err error }
 func (e routeCredentialError) Error() string   { return e.err.Error() }
 func (e routeCredentialError) Unwrap() []error { return []error{e.err, ErrRouteCredential} }
 
+// ProviderQuotaError is in the chain of a model job's failure when the
+// meter's record of the job's launch says the model provider refused its
+// requests with its own rate or usage limit (unresolved.ProviderQuota). It is
+// put there where the job's launch result and that record are in hand, never
+// from the job's log or the error's wording. Its message is Err's.
+type ProviderQuotaError struct {
+	// Route is the session-config route the launch used (RouteLaunchFacts.
+	// Route), "" for a config with no routes: key.
+	Route string
+	// RetryAt is the time the provider asked the launch to wait until
+	// (meter.Calls.RetryAt), "" when it gave none.
+	RetryAt string
+	// ResetAt is the provider's time in the refusal that ended the launch's
+	// requests (meter.Calls.RefusedAtEndRetryAt), "" when it gave none.
+	ResetAt string
+	// Err is the job's failure.
+	Err error
+}
+
+func (e ProviderQuotaError) Error() string {
+	if e.Err == nil {
+		return "the model provider refused the job's requests with its own limit"
+	}
+	return e.Err.Error()
+}
+func (e ProviderQuotaError) Unwrap() error { return e.Err }
+
 // Environment names a route's provider supplies to the worker. Each holds a
 // placeholder the supervisor replaces with the secret on a request to the
 // route's endpoint; the worker never holds the secret.

@@ -281,7 +281,7 @@ func advanceSpecDraftingAttempt(dp Deps, ctx context.Context, dataDir string, r 
 		log.Printf("request %s: spec drafting finished but the request left spec_drafting while it ran (e.g. cancelled) -- discarding the result", r.ID)
 		return false, nil
 	}
-	if step, lost := routeCredentialStep(jobErr); lost {
+	if step, lost := modelJobLostStep(jobErr); lost {
 		return false, EnterResumeReview(dp, dataDir, r, step, now)
 	}
 	if jobErr != nil {
@@ -688,7 +688,7 @@ func AdvancePlanning(dp Deps, ctx context.Context, dataDir string, r *request.Re
 			log.Printf("request %s: plan drafting finished but the request left planning while it ran (e.g. cancelled) -- discarding the result", r.ID)
 			return nil
 		}
-		if step, lost := routeCredentialStep(jobErr); lost {
+		if step, lost := modelJobLostStep(jobErr); lost {
 			return EnterResumeReview(dp, dataDir, r, step, now)
 		}
 		if jobErr != nil {
@@ -1324,7 +1324,7 @@ func afterHaltedTicketRun(dp Deps, dataDir string, r *request.Request, runRecord
 // unconsumed since no run started), the kept run stays the one a resume
 // continues, as parkRequest keeps it.
 func ticketStartFailed(dp Deps, dataDir string, r *request.Request, idx int, runErr error, onBranch bool, now time.Time) error {
-	if step, lost := routeCredentialStep(runErr); lost {
+	if step, lost := modelJobLostStep(runErr); lost {
 		if r.PendingResumeVerb() == request.ResumeRound && r.Resume.LostRunID != "" {
 			step.RunID = r.Resume.LostRunID
 		}

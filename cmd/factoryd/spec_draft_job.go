@@ -281,10 +281,10 @@ func runSpecDraftJobIn(ctx context.Context, dataDir string, r *request.Request, 
 		evidence.Spend = withDesignGuide(jobSpendFromResult(res, roleOverride.Role, time.Now()), guide)
 	}
 	if res.ExitCode != 0 {
-		return "", evidence, fmt.Errorf("%s", requestJobExitReason("draft_spec.py", res.ExitCode, "", res.LogPath))
+		return "", evidence, requestJobExitError("draft_spec.py", res, res.ExitCode, "")
 	}
 	if strings.TrimSpace(specMD) == "" {
-		return "", evidence, fmt.Errorf("%s", requestJobExitReason("draft_spec.py", 0, "but wrote an empty spec.md", res.LogPath))
+		return "", evidence, requestJobExitError("draft_spec.py", res, 0, "but wrote an empty spec.md")
 	}
 	return specMD, evidence, nil
 }

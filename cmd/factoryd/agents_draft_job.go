@@ -17,6 +17,7 @@ import (
 	"buildgate/internal/requestdriver"
 	"buildgate/internal/requestsubmit"
 	"buildgate/internal/run"
+	"buildgate/internal/runner"
 	"buildgate/internal/sandbox"
 	"buildgate/internal/sanitize"
 	"buildgate/internal/sessionconfig"
@@ -181,11 +182,11 @@ func runAgentsDraftJob(ctx context.Context, in agentsDraftJobInput) (agentsDraft
 		return agentsDraftJobResult{}, fmt.Errorf("AGENTS.md draft job failed: %s", oneLineAgentsDraftError(err))
 	}
 	if res.ExitCode != 0 {
-		return agentsDraftJobResult{}, fmt.Errorf("%s", requestJobExitReason(agentsDraftScriptName, res.ExitCode, "", res.LogPath))
+		return agentsDraftJobResult{}, requestJobExitError(agentsDraftScriptName, res, res.ExitCode, "")
 	}
 	var result agentsDraftJobResult
 	if draftAgents {
-		if result.Drafted, err = installAgentsDraftFrom(draftWorkspace, root, res.LogPath); err != nil {
+		if result.Drafted, err = installAgentsDraftFrom(draftWorkspace, root, res); err != nil {
 			return agentsDraftJobResult{}, err
 		}
 	}
@@ -243,13 +244,13 @@ func agentsDraftWanted(root string, proposalOnly bool) (bool, error) {
 
 // installAgentsDraftFrom installs the AGENTS.md draft the job left in its
 // worktree at root, reporting false when a file appeared at root meanwhile.
-func installAgentsDraftFrom(worktree, root, logPath string) (bool, error) {
+func installAgentsDraftFrom(worktree, root string, res runner.Result) (bool, error) {
 	draft, err := readAgentsDraft(worktree, filepath.Join(agentsDraftScratchDirName, run.RootInstructionFile))
 	if err != nil {
-		return false, fmt.Errorf("%s", requestJobExitReason(agentsDraftScriptName, 0, "but wrote no readable AGENTS.md draft: "+oneLineAgentsDraftError(err), logPath))
+		return false, requestJobExitError(agentsDraftScriptName, res, 0, "but wrote no readable AGENTS.md draft: "+oneLineAgentsDraftError(err))
 	}
 	if strings.TrimSpace(string(draft)) == "" {
-		return false, fmt.Errorf("%s", requestJobExitReason(agentsDraftScriptName, 0, "but wrote an empty AGENTS.md draft", logPath))
+		return false, requestJobExitError(agentsDraftScriptName, res, 0, "but wrote an empty AGENTS.md draft")
 	}
 	if err := installAgentsDraft(root, draft); err != nil {
 		if errors.Is(err, os.ErrExist) {
