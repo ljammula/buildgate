@@ -561,33 +561,92 @@ func TestOnboardingBaselineFailureKeepsABranchTheOperatorMoved(t *testing.T) {
 	}
 }
 
-// TestOnboardingBaselineRunsTheCommittedVerifyCommand: the baseline check on
-// the onboarding commit runs the verify_command of the .factory.yml the
-// operator approved, not the drafted or detected one; only an explicit
-// operator value overrides it.
+func TestOnboardingBaselineFailureNamesTheWorktreeThatHoldsTheBranch(t *testing.T) {
+	f := newOnboardingFixture(t, goRepoFiles)
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt := filepath.Join(tmp, "kept")
+	f.onBaseline = func() { f.git("worktree", "add", wt, onboardingBranch) }
+	if err := failedBaselineOnboarding(f); err == nil {
+		t.Fatal("the failed baseline returned no error")
+	}
+	if !f.branchExists() {
+		t.Error("a branch checked out in another worktree was removed")
+	}
+	for _, want := range []string{"checked out in the worktree", "worktree remove --force " + wt, "worktree prune", "branch -D " + onboardingBranch} {
+		if !strings.Contains(f.out.String(), want) {
+			t.Errorf("output missing %q:\n%s", want, f.out)
+		}
+	}
+}
+
+// approveSeededOnboarding runs the flow once to print the candidate and again
+// approving it, with cfg, and returns the one baseline check's arguments.
+func approveSeededOnboarding(f *onboardingFixture, cfg onboardingConfig) []string {
+	f.t.Helper()
+	if _, err := f.run(cfg); err != nil {
+		f.t.Fatal(err)
+	}
+	cfg.ApproveHash = f.printedHash()
+	if out, err := f.run(cfg); err != nil || out.PRURL == "" {
+		f.t.Fatalf("outcome %+v, err %v", out, err)
+	}
+	if len(f.baseline) != 1 {
+		f.t.Fatalf("baseline checks = %v", f.baseline)
+	}
+	return f.baseline[0]
+}
+
+// TestOnboardingBaselineRunsTheCommittedVerifyCommand: when the flow commits
+// .factory.yml, the baseline check runs that file's verify_command, the one the
+// operator approved: a drafted or detected value never overrides it, and an
+// explicit one replaces a kept candidate naming another command, so the file
+// and the check agree.
 func TestOnboardingBaselineRunsTheCommittedVerifyCommand(t *testing.T) {
+	const kept = "go test -skip TestSlow ./..."
 	for name, override := range map[string]string{"drafted": "", "explicit": "make my-verify"} {
 		t.Run(name, func(t *testing.T) {
 			f := newOnboardingFixture(t, goRepoFiles)
 			f.seedAgents(onboardingTestAgents)
-			if err := os.WriteFile(filepath.Join(f.candidateDir(), projectconfig.FileName), []byte("verify_command: \"go test -skip TestSlow ./...\"\n"), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(f.candidateDir(), projectconfig.FileName), []byte("verify_command: \""+kept+"\"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			cfg := f.config()
+			if override != "" {
+				cfg.VerifyCommand, cfg.VerifyOverride = override, override
+			}
+			args := approveSeededOnboarding(f, cfg)
+			if slices.Contains(args, "-verify-command") {
+				t.Errorf("baseline args = %v; the committed .factory.yml is overridden", args)
+			}
+			want := firstNonEmptyString(override, kept)
+			if got := f.git("show", f.opener.calledHeadSHA+":"+projectconfig.FileName); !strings.Contains(got, "verify_command: \""+want+"\"") {
+				t.Errorf("committed .factory.yml = %q, want verify_command %q", got, want)
+			}
+		})
+	}
+}
+
+// TestOnboardingBaselineWithFactoryYMLAtHEAD: when only AGENTS.md is missing
+// and the committed .factory.yml names no verify_command, the check runs the
+// detected command (not the run's built-in default); an explicit one wins, as
+// it does for the later runs.
+func TestOnboardingBaselineWithFactoryYMLAtHEAD(t *testing.T) {
+	for name, override := range map[string]string{"detected": "", "explicit": "make my-verify"} {
+		t.Run(name, func(t *testing.T) {
+			files := map[string]string{projectconfig.FileName: "full_suite_command: \"go test ./...\"\n"}
+			for k, v := range goRepoFiles {
+				files[k] = v
+			}
+			f := newOnboardingFixture(t, files)
+			f.seedAgents(onboardingTestAgents)
+			cfg := f.config()
 			cfg.VerifyOverride = override
-			if _, err := f.run(cfg); err != nil {
-				t.Fatal(err)
-			}
-			cfg.ApproveHash = f.printedHash()
-			if out, err := f.run(cfg); err != nil || out.PRURL == "" {
-				t.Fatalf("outcome %+v, err %v", out, err)
-			}
-			if len(f.baseline) != 1 {
-				t.Fatalf("baseline checks = %v", f.baseline)
-			}
-			args := f.baseline[0]
-			if got := argAfter(args, "-verify-command"); got != override || (override == "" && slices.Contains(args, "-verify-command")) {
-				t.Errorf("baseline -verify-command = %q (args %v), want %q", got, args, override)
+			args := approveSeededOnboarding(f, cfg)
+			if got, want := argAfter(args, "-verify-command"), firstNonEmptyString(override, cfg.VerifyCommand); got != want {
+				t.Errorf("baseline -verify-command = %q (args %v), want %q", got, args, want)
 			}
 		})
 	}
