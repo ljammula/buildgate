@@ -48,6 +48,7 @@ import (
 	"buildgate/internal/run"
 	"buildgate/internal/sandbox"
 	"buildgate/internal/sessionconfig"
+	wsisolation "buildgate/internal/workspace"
 )
 
 // quickstartDefaultReleaseMaxFilesChanged/quickstartDefaultReleaseMaxChangedLines/
@@ -521,7 +522,7 @@ func runQuickstart(dp *deps, opts *quickstartOptions, repoPathArg string, stdin 
 	// committed AGENTS.md, so nothing below is worth doing for one. A
 	// repository with no AGENTS.md, or no .factory.yml, at HEAD is onboarded
 	// below instead (quickstartOnboard): a pull request adds them.
-	missing, err := onboardingMissingFiles(dp, repoRoot)
+	missing, err := quickstartMissingFiles(context.Background(), dp, w, repoRoot)
 	if err != nil {
 		return err
 	}
@@ -3334,4 +3335,41 @@ func (p *quickstartPrompter) choose(w io.Writer, title string, options []string)
 		return 0, fmt.Errorf("enter a number between 1 and %d, got %q", len(options), answer)
 	}
 	return n - 1, nil
+}
+
+// quickstartMissingFiles is the onboarding files HEAD of repoRoot lacks, after
+// quickstartCatchUpWithOrigin.
+func quickstartMissingFiles(ctx context.Context, dp *deps, w io.Writer, repoRoot string) ([]string, error) {
+	missing, err := onboardingMissingFiles(dp, repoRoot)
+	if err != nil {
+		return nil, err
+	}
+	return quickstartCatchUpWithOrigin(ctx, dp, w, repoRoot, missing)
+}
+
+// quickstartCatchUpWithOrigin handles a rerun after the onboarding pull request
+// was merged on GitHub: the checkout is behind origin, so HEAD still lacks the
+// files. When origin's copy of the checked-out branch holds every missing file,
+// the checkout is fast-forwarded and the missing files are recomputed; a
+// fast-forward that refuses stops with its reason. Otherwise (nothing missing,
+// detached HEAD, no origin, a failed fetch, a file origin lacks) missing is
+// returned unchanged and onboarding goes on as it would.
+func quickstartCatchUpWithOrigin(ctx context.Context, dp *deps, w io.Writer, repoRoot string, missing []string) ([]string, error) {
+	if len(missing) == 0 {
+		return missing, nil
+	}
+	branch, err := wsisolation.HostGit(ctx, repoRoot, "symbolic-ref", "-q", "--short", "HEAD")
+	name := strings.TrimSpace(string(branch))
+	if err != nil || name == "" {
+		return missing, nil
+	}
+	held, err := dp.forge.originBranchHasFiles(ctx, repoRoot, name, missing)
+	if err != nil || !held {
+		return missing, nil
+	}
+	if err := dp.forge.fastForwardCheckout(ctx, repoRoot, name); err != nil {
+		return nil, fmt.Errorf("origin/%s already holds %s (the onboarding pull request was merged), but the checkout was not updated: %w; run `git -C %s pull --ff-only`, then run quickstart again", name, strings.Join(missing, " and "), err, repoRoot)
+	}
+	fmt.Fprintf(w, "origin/%s already holds %s (the onboarding pull request was merged); updated the checkout.\n", name, strings.Join(missing, " and "))
+	return onboardingMissingFiles(dp, repoRoot)
 }

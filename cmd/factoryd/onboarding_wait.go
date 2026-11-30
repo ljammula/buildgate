@@ -119,3 +119,22 @@ func (impl realForge) fastForwardCheckout(ctx context.Context, repoDir, base str
 	}
 	return nil
 }
+
+// originBranchHasFiles fetches branch from origin and reports whether the
+// fetched commit holds every file of files as a blob.
+func (impl realForge) originBranchHasFiles(ctx context.Context, repoDir, branch string, files []string) (bool, error) {
+	git := func(args ...string) (string, error) {
+		out, err := exec.CommandContext(ctx, "git", append([]string{"-C", repoDir}, args...)...).CombinedOutput()
+		return strings.TrimSpace(string(out)), err
+	}
+	if out, err := git("fetch", "-q", "origin", branch); err != nil {
+		line, _, _ := strings.Cut(out, "\n")
+		return false, fmt.Errorf("fetch of origin %s failed: %s", branch, line)
+	}
+	for _, f := range files {
+		if _, err := git("cat-file", "-e", "FETCH_HEAD:"+f); err != nil {
+			return false, nil
+		}
+	}
+	return true, nil
+}

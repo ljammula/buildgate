@@ -177,3 +177,93 @@ func TestFastForwardCheckoutUpdatesOnlyACleanCheckoutOfTheBase(t *testing.T) {
 		t.Errorf("AGENTS.md missing after the fast-forward: %v", err)
 	}
 }
+
+// A rerun after the pull request merged on GitHub, with the checkout behind.
+func TestQuickstartCatchUpFastForwardsWhenOriginHoldsTheFiles(t *testing.T) {
+	f := newWaitFixture(t)
+	ff := fakeForgeOf(f.dp)
+	var asked []string
+	ff.originBranchHasFilesFn = func(_ context.Context, dir, branch string, files []string) (bool, error) {
+		asked = append([]string{dir, branch}, files...)
+		return true, nil
+	}
+	missing, err := onboardingMissingFiles(f.dp, f.repo)
+	if err != nil || len(missing) != 2 {
+		t.Fatalf("missing = %v, %v", missing, err)
+	}
+	got, err := quickstartCatchUpWithOrigin(context.Background(), f.dp, f.out, f.repo, missing)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("catch up = %v, %v", got, err)
+	}
+	if strings.Join(f.ffArgs, ",") != f.repo+",main" || asked[1] != "main" {
+		t.Errorf("ff args = %v, asked = %v", f.ffArgs, asked)
+	}
+	if !strings.Contains(f.out.String(), "origin/main already holds .factory.yml and AGENTS.md (the onboarding pull request was merged); updated the checkout.") {
+		t.Errorf("output = %q", f.out.String())
+	}
+}
+
+func TestQuickstartCatchUpStopsWhenTheFastForwardRefuses(t *testing.T) {
+	f := newWaitFixture(t)
+	ff := fakeForgeOf(f.dp)
+	ff.originBranchHasFilesFn = func(context.Context, string, string, []string) (bool, error) { return true, nil }
+	ff.fastForwardCheckoutFn = func(context.Context, string, string) error {
+		return errors.New("the working tree has uncommitted changes, so it was not updated")
+	}
+	_, err := quickstartCatchUpWithOrigin(context.Background(), f.dp, f.out, f.repo, []string{"AGENTS.md"})
+	if err == nil || !strings.Contains(err.Error(), "uncommitted") || !strings.Contains(err.Error(), "pull --ff-only") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestQuickstartCatchUpLeavesOnboardingWhenOriginLacksTheFiles(t *testing.T) {
+	f := newWaitFixture(t)
+	ff := fakeForgeOf(f.dp)
+	ff.fastForwardCheckoutFn = func(context.Context, string, string) error { t.Error("fast-forwarded"); return nil }
+	for _, c := range []struct {
+		held bool
+		err  error
+	}{{false, nil}, {true, errors.New("no origin")}} {
+		ff.originBranchHasFilesFn = func(context.Context, string, string, []string) (bool, error) { return c.held, c.err }
+		got, err := quickstartCatchUpWithOrigin(context.Background(), f.dp, f.out, f.repo, []string{"AGENTS.md"})
+		if err != nil || len(got) != 1 {
+			t.Errorf("held=%v err=%v: got %v, %v", c.held, c.err, got, err)
+		}
+	}
+}
+
+func TestOriginBranchHasFilesFetchesAndChecksEveryFile(t *testing.T) {
+	src := commitFiles(t, map[string]string{"a.txt": "a\n"})
+	origin := filepath.Join(t.TempDir(), "origin.git")
+	if out, err := runGit(t, src, "clone", "-q", "--bare", src, origin); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	clone := filepath.Join(t.TempDir(), "clone")
+	if out, err := runGit(t, src, "clone", "-q", origin, clone); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	impl := realForge{dp: newTestDeps(t)}
+	ctx := context.Background()
+	if ok, err := impl.originBranchHasFiles(ctx, clone, "main", []string{"AGENTS.md"}); err != nil || ok {
+		t.Errorf("before the push: %v, %v", ok, err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "AGENTS.md"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, src, "add", "-A")
+	if out, err := runGit(t, src, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "onboard"); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if out, err := runGit(t, src, "push", "-q", origin, "main"); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if ok, err := impl.originBranchHasFiles(ctx, clone, "main", []string{"AGENTS.md"}); err != nil || !ok {
+		t.Errorf("after the push: %v, %v", ok, err)
+	}
+	if ok, err := impl.originBranchHasFiles(ctx, clone, "main", []string{"AGENTS.md", ".factory.yml"}); err != nil || ok {
+		t.Errorf("one file missing: %v, %v", ok, err)
+	}
+	if _, err := impl.originBranchHasFiles(ctx, clone, "nope", []string{"AGENTS.md"}); err == nil {
+		t.Error("an unknown branch fetched")
+	}
+}

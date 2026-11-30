@@ -237,7 +237,7 @@ func (o *onboarding) requireNoBranch(ctx context.Context) error {
 	_, err := o.dp.forge.remoteBranchHeadSHA(ctx, o.repo, onboardingBranch)
 	switch {
 	case err == nil:
-		return fmt.Errorf("onboarding refused: branch %s already exists on origin; delete it with `git -C %s push origin --delete %s` (or merge or close its pull request) and run this again", onboardingBranch, o.repo, onboardingBranch)
+		return fmt.Errorf("onboarding refused: branch %s already exists on origin; delete it with `git -C %s push origin --delete %s` (or merge or close its pull request) and run this again; if its pull request is merged, run `git -C %s pull --ff-only` instead", onboardingBranch, o.repo, onboardingBranch, o.repo)
 	case errors.Is(err, requestdriver.ErrRemoteBranchNotFound):
 		return nil
 	default:
