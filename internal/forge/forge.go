@@ -105,8 +105,8 @@ type GHPullRequestOpener struct {
 	// GitBinary/GHBinary default to "git"/"gh" when empty.
 	GitBinary string
 	GHBinary  string
-	// PushRetryWaits are the pauses before each further push attempt after a
-	// failed one; nil means defaultPushRetryWaits.
+	// PushRetryWaits are the pauses before each further push or pr create
+	// attempt after a failed one; nil means defaultPushRetryWaits.
 	PushRetryWaits []time.Duration
 	// SelfLogins caches the factory's own gh login across calls; nil reads
 	// it on every ReadReviewState.
@@ -152,8 +152,8 @@ func push(ctx context.Context, gitBinary, dir, refspec string, waits []time.Dura
 // currently points at in workspaceDir) to branch on "origin" (the one
 // remote name every git-hosting convention this project targets uses),
 // retrying a failed push (PushRetryWaits), then runs `gh pr create
-// --draft`. gh's own stdout on success is exactly the new PR's URL as its
-// last line -- gh's documented, stable output shape for `pr create`, not a
+// --draft`, retrying a failure the same way. gh's own stdout on success
+// is exactly the new PR's URL as its last line -- gh's documented, stable output shape for `pr create`, not a
 // fragile screen-scrape of prose meant for a human.
 func (o GHPullRequestOpener) OpenDraftPullRequest(ctx context.Context, workspaceDir, branch, base, headSHA, title, body string) (string, error) {
 	return o.open(ctx, true, workspaceDir, branch, base, headSHA, title, body)
@@ -226,17 +226,46 @@ func (o GHPullRequestOpener) open(ctx context.Context, draft bool, workspaceDir,
 			return "", fmt.Errorf("git ls-remote origin %s: %w: %s", base, err, strings.TrimSpace(string(out)))
 		}
 	}
-	create := exec.CommandContext(ctx, ghBinary, args...)
-	create.Dir = workspaceDir
-	out, err := create.CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("gh pr create: %w: %s", err, strings.TrimSpace(string(out)))
+	return o.createPullRequest(ctx, ghBinary, workspaceDir, headSHA, args, waits)
+}
+
+// createPullRequest runs `gh pr create args` in dir, once and then once after
+// each of waits while it keeps failing, and returns the last failure; like
+// push it retries every failure and stops early when ctx ends. A timed-out
+// create can still have made the pull request, so when a later attempt fails
+// with gh's "already exists" text, its URL is accepted only if the pull
+// request is open, in this repository and at headSHA.
+func (o GHPullRequestOpener) createPullRequest(ctx context.Context, ghBinary, dir, headSHA string, args []string, waits []time.Duration) (string, error) {
+	for attempt := 0; ; attempt++ {
+		create := exec.CommandContext(ctx, ghBinary, args...)
+		create.Dir = dir
+		out, err := create.CombinedOutput()
+		if err == nil {
+			url := lastNonEmptyLine(string(out))
+			if url == "" {
+				return "", fmt.Errorf("gh pr create produced no output naming the new PR's URL: %s", strings.TrimSpace(string(out)))
+			}
+			return url, nil
+		}
+		failure := fmt.Errorf("gh pr create: %w: %s", err, strings.TrimSpace(string(out)))
+		if attempt > 0 && headSHA != "" {
+			if url := OpenDraftPullRequestErrorURL(failure.Error()); url != "" {
+				state, oid, cross, verr := o.VerifyExistingPullRequest(ctx, dir, url)
+				if verr == nil && strings.EqualFold(state, "OPEN") && !cross && oid == headSHA {
+					return url, nil
+				}
+			}
+		}
+		if attempt >= len(waits) {
+			return "", failure
+		}
+		log.Printf("%v; retrying in %s (attempt %d of %d)", failure, waits[attempt], attempt+2, len(waits)+1)
+		select {
+		case <-ctx.Done():
+			return "", failure
+		case <-time.After(waits[attempt]):
+		}
 	}
-	url := lastNonEmptyLine(string(out))
-	if url == "" {
-		return "", fmt.Errorf("gh pr create produced no output naming the new PR's URL: %s", strings.TrimSpace(string(out)))
-	}
-	return url, nil
 }
 
 // UnpushedBaseCommits is PullRequestOpener.UnpushedBaseCommits. A named

@@ -188,7 +188,7 @@ func TestOpenDraftPullRequestFailsClosedWhenGHFails(t *testing.T) {
 exit 1
 `)
 
-	opener := GHPullRequestOpener{GitBinary: gitBinary, GHBinary: ghBinary}
+	opener := GHPullRequestOpener{GitBinary: gitBinary, GHBinary: ghBinary, PushRetryWaits: []time.Duration{0, 0}}
 	_, err := opener.OpenDraftPullRequest(context.Background(), dir, "factoryd/run-1", "", "", "title", "body")
 	if err == nil {
 		t.Fatal("OpenDraftPullRequest succeeded despite gh failing, want an error")
@@ -442,5 +442,109 @@ esac
 	if _, err := os.Stat(pushLog); !os.IsNotExist(err) {
 		pushed, _ := os.ReadFile(pushLog)
 		t.Fatalf("pushed before the origin was checked: %s", pushed)
+	}
+}
+
+// countingGH is a fake gh that appends one line per call to gh-calls and runs
+// body with $n set to the call number.
+func countingGH(t *testing.T, dir, body string) string {
+	t.Helper()
+	return writeFakeExecutable(t, dir, "fake-gh", `echo x >> `+filepath.Join(dir, "gh-calls")+`
+n=$(wc -l < `+filepath.Join(dir, "gh-calls")+` | tr -d ' ')
+`+body)
+}
+
+func ghCallCount(t *testing.T, dir string) int {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, "gh-calls"))
+	if err != nil {
+		t.Fatalf("read gh calls: %v", err)
+	}
+	return strings.Count(string(b), "\n")
+}
+
+const prCreateTimeout = `HTTP 504: 504 Gateway Timeout (https://api.github.com/graphql)`
+
+// TestOpenDraftPullRequestRetriesAFailedCreate proves a gh pr create that
+// fails once (a GitHub 504) and then succeeds still returns the URL.
+func TestOpenDraftPullRequestRetriesAFailedCreate(t *testing.T) {
+	dir := t.TempDir()
+	gitBinary := writeFakeExecutable(t, dir, "fake-git", "exit 0\n")
+	ghBinary := countingGH(t, dir, `if [ "$n" = 1 ]; then
+echo "`+prCreateTimeout+`" >&2
+exit 1
+fi
+echo "https://github.com/acme/widgets/pull/42"
+`)
+	opener := GHPullRequestOpener{GitBinary: gitBinary, GHBinary: ghBinary, PushRetryWaits: []time.Duration{0, 0}}
+	url, err := opener.OpenDraftPullRequest(context.Background(), dir, "factoryd/run-1", "", "deadbeef", "title", "body")
+	if err != nil || url != "https://github.com/acme/widgets/pull/42" {
+		t.Fatalf("url, err = %q, %v", url, err)
+	}
+	if got := ghCallCount(t, dir); got != 2 {
+		t.Errorf("gh calls = %d, want 2", got)
+	}
+}
+
+// TestOpenDraftPullRequestGivesUpAfterTheLastCreateRetry proves the create
+// retries are bounded and the last failure's text is returned.
+func TestOpenDraftPullRequestGivesUpAfterTheLastCreateRetry(t *testing.T) {
+	dir := t.TempDir()
+	gitBinary := writeFakeExecutable(t, dir, "fake-git", "exit 0\n")
+	ghBinary := countingGH(t, dir, `echo "failure $n" >&2
+exit 1
+`)
+	opener := GHPullRequestOpener{GitBinary: gitBinary, GHBinary: ghBinary, PushRetryWaits: []time.Duration{0, 0}}
+	_, err := opener.OpenDraftPullRequest(context.Background(), dir, "factoryd/run-1", "", "deadbeef", "title", "body")
+	if err == nil || !strings.Contains(err.Error(), "failure 3") {
+		t.Fatalf("err = %v, want the third failure", err)
+	}
+	if got := ghCallCount(t, dir); got != 3 {
+		t.Errorf("gh calls = %d, want 3", got)
+	}
+}
+
+// existsAfterTimeout is a gh that times out once, then reports the pull
+// request it made anyway as already existing; pr view reports it at viewHead.
+func existsAfterTimeout(t *testing.T, dir, viewHead string) string {
+	t.Helper()
+	return countingGH(t, dir, `if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
+echo '{"url":"https://github.com/o/r/pull/7","state":"OPEN","headRefOid":"`+viewHead+`","isCrossRepository":false}'
+exit 0
+fi
+if [ "$n" = 1 ]; then
+echo "`+prCreateTimeout+`" >&2
+exit 1
+fi
+echo "a pull request for branch \"factoryd/run-1\" into branch \"main\" already exists:" >&2
+echo "https://github.com/o/r/pull/7" >&2
+exit 1
+`)
+}
+
+// TestOpenDraftPullRequestAcceptsAPullRequestACreateTimeoutMade proves an
+// "already exists" after a failed attempt is accepted when the pull request
+// is open, in this repository and at the pushed commit.
+func TestOpenDraftPullRequestAcceptsAPullRequestACreateTimeoutMade(t *testing.T) {
+	dir := t.TempDir()
+	gitBinary := writeFakeExecutable(t, dir, "fake-git", "exit 0\n")
+	ghBinary := existsAfterTimeout(t, dir, "deadbeef")
+	opener := GHPullRequestOpener{GitBinary: gitBinary, GHBinary: ghBinary, PushRetryWaits: []time.Duration{0, 0}}
+	url, err := opener.OpenDraftPullRequest(context.Background(), dir, "factoryd/run-1", "", "deadbeef", "title", "body")
+	if err != nil || url != "https://github.com/o/r/pull/7" {
+		t.Fatalf("url, err = %q, %v", url, err)
+	}
+}
+
+// TestOpenDraftPullRequestRefusesAnExistingPullRequestAtAnotherCommit proves
+// the same case fails when the pull request's head is not the pushed commit.
+func TestOpenDraftPullRequestRefusesAnExistingPullRequestAtAnotherCommit(t *testing.T) {
+	dir := t.TempDir()
+	gitBinary := writeFakeExecutable(t, dir, "fake-git", "exit 0\n")
+	ghBinary := existsAfterTimeout(t, dir, "cafef00d")
+	opener := GHPullRequestOpener{GitBinary: gitBinary, GHBinary: ghBinary, PushRetryWaits: []time.Duration{0, 0}}
+	url, err := opener.OpenDraftPullRequest(context.Background(), dir, "factoryd/run-1", "", "deadbeef", "title", "body")
+	if err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("url, err = %q, %v, want the already-exists failure", url, err)
 	}
 }
