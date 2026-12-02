@@ -94,7 +94,22 @@ type proposalRepair struct {
 	Cause         string   `json:"cause"`
 	CauseDetail   string   `json:"cause_detail"`
 	SetupFailed   string   `json:"setup_failed"`
-	LogTail       string   `json:"log_tail"`
+	// LeftOutOfScope is the paths the commands left that the repository
+	// does not ignore, for a check that halted on them.
+	LeftOutOfScope []string `json:"left_out_of_scope"`
+	LogTail        string   `json:"log_tail"`
+}
+
+// proposalRepairJSON is r as repair.json: every list field a JSON array,
+// [] when empty, never null, which the script's loader reads as a list.
+func proposalRepairJSON(r *proposalRepair) ([]byte, error) {
+	c := *r
+	for _, list := range []*[]string{&c.Setup, &c.FailingTests, &c.LeftOutOfScope} {
+		if *list == nil {
+			*list = []string{}
+		}
+	}
+	return json.MarshalIndent(&c, "", "  ")
 }
 
 type agentsDraftJobResult struct {
@@ -269,7 +284,7 @@ func agentsDraftJobExtras(in agentsDraftJobInput, runID, sandboxDataDir, jobDir 
 	if in.Repair == nil {
 		return registrySpec, "", nil
 	}
-	body, err := json.MarshalIndent(in.Repair, "", "  ")
+	body, err := proposalRepairJSON(in.Repair)
 	if err != nil {
 		return nil, "", err
 	}
@@ -287,7 +302,8 @@ func (realDocker) registryProxyHooks() sandbox.RegistryProxyHooks {
 }
 
 // newProposalRepair is the setup agent's input for a failed baseline check
-// of verify (with setup): b's structural fields and the last
+// of verify (with setup): b's structural fields (the paths the commands
+// left, for a check that halted on them, included) and the last
 // proposalRepairLogTailMaxBytes of its log, through sanitize.Text, with no
 // carriage return.
 func newProposalRepair(verify string, setup []string, b *run.BaselineVerify) *proposalRepair {
@@ -297,6 +313,7 @@ func newProposalRepair(verify string, setup []string, b *run.BaselineVerify) *pr
 	}
 	r.ExitCode, r.FailingTests, r.FailingCount = b.ExitCode, slices.Clone(b.FailingTests), b.FailingCount
 	r.Cause, r.CauseDetail, r.SetupFailed = b.Cause, b.CauseDetail, b.SetupFailed
+	r.LeftOutOfScope = slices.Clone(b.LeftOutOfScope)
 	r.LogTail = proposalRepairLogTail(b.LogPath)
 	return r
 }

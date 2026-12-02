@@ -93,13 +93,15 @@ func newFailedBaselineRecord(dataDir, checkDir string, halted *run.Run) *failedB
 	return rec
 }
 
-// repairable reports whether the failure is the verify command's own: it ran
-// to a failing exit, or a setup command failed, on the base commit itself.
-// A worker that could not start, a result inherited from another run and a
-// command that passed (a full-suite or leftover-paths halt) are not.
+// repairable reports whether the failure is the verify command's own, on the
+// base commit itself: it ran to a failing exit, a setup command failed, or
+// the commands left paths the repository does not ignore (which a changed
+// command can avoid). A worker that could not start, a result inherited from
+// another run and a verify command that passed and left nothing (a
+// full-suite halt) are not.
 func (r *failedBaselineRecord) repairable() bool {
 	v := r.Verify
-	return v != nil && !v.Passed && v.WorkerImageStale == "" && v.InheritedFrom == ""
+	return v != nil && (!v.Passed || v.LeftOutOfScopeCount > 0) && v.WorkerImageStale == "" && v.InheritedFrom == ""
 }
 
 // failedBaselineRecordPath is the failed record's file for the repository

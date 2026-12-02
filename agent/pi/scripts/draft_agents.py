@@ -63,13 +63,15 @@ REPAIR_FIELDS: dict[str, type] = {
 	"cause": str,
 	"cause_detail": str,
 	"setup_failed": str,
+	"left_out_of_scope": list,
 	"log_tail": str,
 }
 
 
 def load_repair(path: Path) -> dict:
-	"""The failed baseline check in repair.json. Raises ValueError naming the
-	first required field that is missing or of the wrong type."""
+	"""The failed baseline check in repair.json. A list field that is null
+	is read as an empty list. Raises ValueError naming the first required
+	field that is missing or of the wrong type."""
 	data = json.loads(path.read_text(encoding="utf-8"))
 	if not isinstance(data, dict):
 		raise ValueError(f"{path.name}: not a JSON object")
@@ -77,6 +79,8 @@ def load_repair(path: Path) -> dict:
 		if key not in data:
 			raise ValueError(f"{path.name}: missing field {key}")
 		value = data[key]
+		if value is None and kind is list:
+			value = data[key] = []
 		if not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
 			raise ValueError(f"{path.name}: field {key} is not a {kind.__name__}")
 	return data
@@ -93,7 +97,7 @@ def repair_section(repair: dict) -> str:
 	"""The setup agent's part of the prompt for the failed check repair: the
 	factory's own fields in the open, everything read from the repository's
 	output (failing test names, the cause's detail, the failed setup command,
-	the log) inside the quote."""
+	the paths the commands left, the log) inside the quote."""
 	failing = ", ".join(str(t) for t in repair["failing_tests"]) or "none named"
 	if repair["failing_count"] > len(repair["failing_tests"]):
 		failing += f" ({repair['failing_count']} in all)"
@@ -101,6 +105,7 @@ def repair_section(repair: dict) -> str:
 		f"failing tests: {failing}",
 		f"cause detail: {repair['cause_detail'] or 'none'}",
 		f"setup command that failed: {repair['setup_failed'] or 'none'}",
+		"paths the commands left that the repository does not ignore: " + (", ".join(str(p) for p in repair["left_out_of_scope"]) or "none"),
 		"log:",
 		repair["log_tail"],
 	))

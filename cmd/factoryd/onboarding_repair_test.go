@@ -89,6 +89,10 @@ func (f *onboardingFixture) failBaselineAt(commit string, n int, reason string) 
 		f.t.Fatal(err)
 	}
 	verify := &run.BaselineVerify{Command: "python3 -m pytest -q", BaseSHA: commit, ExitCode: 1, FailingTests: []string{"tests/test_pty.py::test_spawn"}, FailingCount: 2, LogPath: logPath}
+	if len(f.leftPaths) > 0 {
+		// The command passed and left paths the repository does not ignore.
+		verify = &run.BaselineVerify{Command: "npm test", BaseSHA: commit, Passed: true, LeftOutOfScope: f.leftPaths, LeftOutOfScopeCount: len(f.leftPaths), LogPath: logPath}
+	}
 	if err := run.SaveBaselineVerify(run.Dir(dataDir, r.ID), verify); err != nil {
 		f.t.Fatal(err)
 	}
@@ -564,7 +568,7 @@ func TestRepairInputHoldsOnlyTheRecordAndASanitizedTail(t *testing.T) {
 		got = append(got, k)
 	}
 	slices.Sort(got)
-	if want := []string{"cause", "cause_detail", "exit_code", "failing_count", "failing_tests", "log_tail", "setup", "setup_failed", "verify_command"}; !slices.Equal(got, want) {
+	if want := []string{"cause", "cause_detail", "exit_code", "failing_count", "failing_tests", "left_out_of_scope", "log_tail", "setup", "setup_failed", "verify_command"}; !slices.Equal(got, want) {
 		t.Errorf("repair.json keys = %q, want %q", got, want)
 	}
 
@@ -692,5 +696,62 @@ func TestOnboardingRevisionApprovalShowsTheCommittedBytes(t *testing.T) {
 	}
 	if f.opener.called || f.pushes != 0 || f.branchExists() {
 		t.Error("a revision whose committed bytes differ was pushed, proposed or left on a branch")
+	}
+}
+
+// TestRepairJSONIsWhatTheScriptReads: repair.json for a check with no setup
+// and no failing test, whose commands left a path, writes every list as a
+// JSON array, never null; it is byte for byte the fixture the script's own
+// tests load (agent/pi/tests/fixtures/repair_empty_lists.json), so both sides
+// of the boundary read one file. FACTORYD_UPDATE_GOLDEN=1 rewrites it.
+func TestRepairJSONIsWhatTheScriptReads(t *testing.T) {
+	r := newProposalRepair("npm test", nil, &run.BaselineVerify{Command: "npm test", Passed: true, LeftOutOfScope: []string{"package-lock.json"}, LeftOutOfScopeCount: 1})
+	body, err := proposalRepairJSON(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body = append(body, '\n')
+	if strings.Contains(string(body), "null") {
+		t.Fatalf("repair.json holds a null:\n%s", body)
+	}
+	fixture := filepath.Join("..", "..", "agent", "pi", "tests", "fixtures", "repair_empty_lists.json")
+	if os.Getenv("FACTORYD_UPDATE_GOLDEN") == "1" {
+		if err := os.WriteFile(fixture, body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(want) != string(body) {
+		t.Errorf("repair.json differs from the script's fixture %s (FACTORYD_UPDATE_GOLDEN=1 rewrites it):\n%s", fixture, body)
+	}
+}
+
+// TestOnboardingRepairsACheckThatLeftPaths: a check whose verify command
+// passed but left a path the repository does not ignore is repaired: the
+// setup agent is given the path.
+func TestOnboardingRepairsACheckThatLeftPaths(t *testing.T) {
+	f, cfg := repairOnboarding(t, revisionA)
+	f.leftPaths = []string{"package-lock.json"}
+	f.scriptBaselines(false, true)
+	var staged []byte
+	run := f.runtime.Run
+	f.runtime.Run = func(req sandbox.SandboxRequest) {
+		for _, m := range req.Mounts {
+			if m.Target == "/inputs/run" {
+				staged, _ = os.ReadFile(filepath.Join(m.Source, agentsDraftRepairFileName))
+			}
+		}
+		run(req)
+	}
+	out, err := f.runInteractive(cfg, "y\ny\n")
+	if err != nil || out.PRURL == "" || len(f.repairLaunches()) != 1 {
+		t.Fatalf("outcome %+v, err %v, %d setup agent launches\n%s", out, err, len(f.repairLaunches()), f.out)
+	}
+	var repair proposalRepair
+	if err := json.Unmarshal(staged, &repair); err != nil || !slices.Equal(repair.LeftOutOfScope, []string{"package-lock.json"}) {
+		t.Errorf("repair.json = %s, %v; want the left path", staged, err)
 	}
 }
