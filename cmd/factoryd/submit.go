@@ -17,7 +17,6 @@ import (
 	"buildgate/internal/consolelink"
 	"buildgate/internal/consoleweb"
 	"buildgate/internal/hostcontrol"
-	"buildgate/internal/projectconfig"
 	"buildgate/internal/request"
 	"buildgate/internal/requestdriver"
 	"buildgate/internal/requestsubmit"
@@ -446,11 +445,11 @@ func printSpecWithoutReviewNote(w io.Writer, dataDir, id string) {
 	if err != nil {
 		return
 	}
-	repoOptIn := false
-	if cfgFile, _, err := projectconfig.Load(r.Workspace); err == nil && cfgFile != nil {
-		repoOptIn = cfgFile.PlanReview
+	spec, err := os.ReadFile(request.ImportedSpecPath(dataDir, id))
+	if err != nil {
+		return
 	}
-	if r.SpecApprovedBySubmission(repoOptIn) {
+	if requestdriver.SpecApprovedBySubmission(r, string(spec)) {
 		fmt.Fprintln(w, "This spec builds without a spec review (you wrote it). Add -plan-review to review before building.")
 	}
 }

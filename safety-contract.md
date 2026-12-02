@@ -1400,8 +1400,9 @@ and `POST /runs/{id}/start` with `open_pull_request` (start-class routes:
 they always need the start token), build one ticket the operator wrote, with
 no request record. No
 `spec_review` or `plan_review` precedes it: the person who would approve the
-ticket wrote it. It is the one path to a pull request that no review gate
-holds, so the gate guarantees of the request lifecycle below (a spec approved
+ticket wrote it. With a request whose handed-over spec is approved by its submission (below,
+no `spec_review`), it is one of two paths to a pull request with no spec
+review gate, and it is the only one with no plan approval at all, so the gate guarantees of the request lifecycle below (a spec approved
 before planning; a plan approved, or a one-ticket plan approved by the
 factory, before building; a handed-over single-ticket request's spec approval is
 its submission, below) hold for requests only, and so do the request's
@@ -1546,8 +1547,12 @@ The approval runs `VerifyApprovedHashes`, pins the SHA-256 of `spec.md` into
 approval), records the factory in the History entry, and leaves `ApprovedBy`
 and `ApprovedAt` to a person. The guarantee "a spec approved before planning"
 is met for this request by the operator's submission of bytes whose hash is
-pinned: SC-006 holds because the spec is the operator's own text, never the
-model's. A spec the model drafted (a text or issue request, `POST /requests`,
+pinned. The operator vouches for the file by running `submit`; the factory
+checks only that the bytes it builds are the bytes submitted (the hash), not who
+wrote them, and an operator's coding agent acting through the operator skill is
+held by the skill's rule (it passes `-plan-review` whenever it wrote or edited
+any part of the file). SC-006 holds because no model-drafted spec takes this
+path. A spec the model drafted (a text or issue request, `POST /requests`,
 the MCP `submit_request` tool) always waits at `spec_review`. Adding a spec
 field to `POST /requests` or to an MCP tool is a change to this gate and needs
 a contract review (`TestMCPSubmitCarriesNoSpec`).
@@ -1708,7 +1713,7 @@ factory never retires it, whatever the evidence.
 
 | Gate to retire | Required evidence before removal |
 |---|---|
-| Human approval of product/spec/architecture/design | Deterministic policy checks, durable inputs/outputs, fail-closed behavior, and an asynchronous notification path. |
+| Human approval of product/spec/architecture/design | Deterministic policy checks, durable inputs/outputs, fail-closed behavior, and an asynchronous notification path. For a handed-over single-ticket request, the operator's submission is the human spec approval. |
 | Human approval of a slice | Canonical oracle outside the worker, scope/protected-path checks, rollback pointer, and crash/retry recovery evidence. |
 | Credential/network exception | Containment escape matrix and a policy and meter-ledger audit proving only explicitly allowed requests and no credential exposure. |
 

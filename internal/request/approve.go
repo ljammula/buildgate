@@ -538,6 +538,9 @@ func VerifyApprovedHashes(dataDir string, r *Request) error {
 			return fmt.Errorf("request %s: verify approved %s: %w", r.ID, relPath, err)
 		}
 		if got != want {
+			if r.ApprovedBy == "" {
+				return fmt.Errorf("request %s: %s has changed since it was submitted at %s, when the submission approved it -- cancel the request and submit it again", r.ID, relPath, r.SubmittedAt)
+			}
 			return fmt.Errorf("request %s: %s has changed since %s approved it at %s -- re-approve before continuing", r.ID, relPath, r.ApprovedBy, r.ApprovedAt)
 		}
 	}

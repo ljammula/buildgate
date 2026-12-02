@@ -365,34 +365,50 @@ func advanceSpecDraftingAttempt(dp Deps, ctx context.Context, dataDir string, r 
 	return false, saveAndRemind(dp, dataDir, r, now)
 }
 
+// SpecApprovedBySubmission is the one predicate for whether the operator's
+// submission of spec (the handed-over text) approves it: the request's own
+// conditions (request.SpecApprovedBySubmission, with the repository's
+// .factory.yml plan_review, a load error counting as an opt-in), the text
+// hashing to the SHA-256 recorded at submit, and no open [NEEDS DECISION]
+// item. `factoryd submit` and the driver both call it.
+func SpecApprovedBySubmission(r *request.Request, spec string) bool {
+	cfgFile, _, err := projectconfig.Load(r.Workspace)
+	if err != nil {
+		return false
+	}
+	repoOptIn := cfgFile != nil && cfgFile.PlanReview
+	sum := sha256.Sum256([]byte(spec))
+	return r.SpecApprovedBySubmission(repoOptIn) && hex.EncodeToString(sum[:]) == r.SubmittedSpecSHA256 && len(request.OpenDecisions(spec)) == 0
+}
+
 // specApprovedBySubmission is the reason on the History entry of a spec the
 // operator's submission approved.
 const specApprovedBySubmission = "spec handed over by the operator: submitting it approved it (review before building with `factoryd submit -plan-review`, the session key plan_review or plan_review: true in .factory.yml)"
 
-// approveSubmittedSpec writes spec.md and moves r from spec_drafting to
-// planning when the operator's submission of the spec is its approval
-// (request.ApproveSpecByFactory), saving r. approved is false, with r and the
-// disk as the read-back path expects them, when any condition does not hold.
+// approveSubmittedSpec moves r from spec_drafting to planning, with spec.md
+// written, when the operator's submission of the spec is its approval
+// (SpecApprovedBySubmission, then request.ApproveSpecByFactory), saving r.
+// approved is false, with spec.md as it was before the call and r unchanged,
+// when any condition does not hold.
 func approveSubmittedSpec(dataDir string, r *request.Request, specMD string) (approved bool, err error) {
-	repoOptIn := false
-	cfgFile, _, loadErr := projectconfig.Load(r.Workspace)
-	if loadErr != nil {
+	if !SpecApprovedBySubmission(r, specMD) {
 		return false, nil
 	}
-	if cfgFile != nil {
-		repoOptIn = cfgFile.PlanReview
-	}
-	// Checked on the text itself, before spec.md is written, so a spec that
-	// goes to the read-back leaves the previously reviewed file untouched.
-	sum := sha256.Sum256([]byte(specMD))
-	if !r.SpecApprovedBySubmission(repoOptIn) || hex.EncodeToString(sum[:]) != r.SubmittedSpecSHA256 || len(request.OpenDecisions(specMD)) > 0 {
+	path := RequestSpecPath(dataDir, r.ID)
+	previous, readErr := os.ReadFile(path)
+	if readErr != nil && !os.IsNotExist(readErr) {
 		return false, nil
 	}
-	if err := os.WriteFile(RequestSpecPath(dataDir, r.ID), []byte(specMD), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(specMD), 0o600); err != nil {
 		return false, fmt.Errorf("write spec: %w", err)
 	}
 	if err := request.ApproveSpecByFactory(dataDir, r, specApprovedBySubmission, time.Now()); err != nil {
 		log.Printf("request %s: the spec is not approved by its submission (%v) -- it goes to spec_review", r.ID, err)
+		if readErr != nil {
+			_ = os.Remove(path)
+		} else {
+			_ = os.WriteFile(path, previous, 0o600)
+		}
 		return false, nil
 	}
 	log.Printf("request %s: spec_drafting -> planning (spec handed over by the operator)", r.ID)

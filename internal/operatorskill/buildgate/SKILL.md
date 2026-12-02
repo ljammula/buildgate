@@ -96,8 +96,9 @@ another profile:
   in this request.
   `submit -spec-file` without `-plan-dir` starts building with no spec review:
   submitting the spec approves it (add `-plan-review` to review before
-  building). Run it only after the operator confirmed that exact file; never
-  write the file and submit it in one step
+  building). Pass `-plan-review` whenever you wrote or edited any part of the
+  file; omit it only when the operator handed over the exact file unchanged and
+  said to submit it. Never write the file and submit it in one step
 - If a handed-over plan stops because the spec's criteria changed, run
   `factoryd reject -to plan -reason "..." <id>`; the reason becomes planning
   feedback and revised tickets are drafted instead of taking the imported

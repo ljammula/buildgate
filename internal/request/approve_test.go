@@ -801,3 +801,32 @@ func TestFactorySpecApprovalRefusesEditedBytesOpenDecisionsFeedbackAPlanOrAnOptI
 		})
 	}
 }
+
+// A spec the submission approved, edited afterwards, names the submission and
+// the real recovery, not an approver who never existed.
+func TestAnEditedSubmissionApprovedSpecNamesTheSubmissionAndTheRecovery(t *testing.T) {
+	dataDir := t.TempDir()
+	r := newSubmittedSpecRequest(t, dataDir, validSpec)
+	if err := ApproveSpecByFactory(dataDir, r, "submitted", fixedNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(Dir(dataDir, r.ID), specFileName), []byte(validSpec+"\nedited\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := VerifyApprovedHashes(dataDir, r)
+	if err == nil || !strings.Contains(err.Error(), "since it was submitted at "+r.SubmittedAt) || !strings.Contains(err.Error(), "cancel the request and submit it again") || strings.Contains(err.Error(), "re-approve") {
+		t.Errorf("VerifyApprovedHashes error = %v, want the submission and the cancel-and-resubmit recovery", err)
+	}
+	r.ApprovedBy = "alice"
+	if err := VerifyApprovedHashes(dataDir, r); err == nil || !strings.Contains(err.Error(), "alice approved") || !strings.Contains(err.Error(), "re-approve") {
+		t.Errorf("with a person's approval: error = %v, want the re-approve message", err)
+	}
+}
+
+func TestChangedReadBackAnswersOfASubmissionApprovedSpecNameTheSubmission(t *testing.T) {
+	r := &Request{ID: "req-1", SubmittedAt: "2026-09-11T12:00:00Z", ApprovedSHA256: map[string]string{specFileName: "x"}, ApprovedReadBackSHA256: "other"}
+	err := verifyApprovedReadBack(r)
+	if err == nil || !strings.Contains(err.Error(), "since the request was submitted at 2026-09-11T12:00:00Z") || !strings.Contains(err.Error(), "submit it again") {
+		t.Errorf("verifyApprovedReadBack error = %v", err)
+	}
+}

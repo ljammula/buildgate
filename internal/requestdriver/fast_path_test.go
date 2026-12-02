@@ -3,6 +3,7 @@ package requestdriver_test
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"buildgate/internal/request"
 	"buildgate/internal/requestdriver"
 	"buildgate/internal/requestdriver/requestdrivertest"
+	"buildgate/internal/testfixture"
 )
 
 func failingReadBack(t *testing.T) requestdriver.WorkerConfig {
@@ -62,11 +64,12 @@ func TestAHandedOverSpecBuildsWithoutSpecReview(t *testing.T) {
 	}
 }
 
-// A spec the model drafted keeps the human approval (SC-006), whatever
-// SubmittedSpecSHA256 says.
+// A spec the model drafted keeps the human approval (SC-006). The request is
+// as a handed-over one in every other way: the same bytes as the drafted
+// spec, with their hash recorded at submit; only SpecImported is false.
 func TestADraftedSpecStillWaitsAtSpecReview(t *testing.T) {
 	dataDir := t.TempDir()
-	r := requestdrivertest.SubmittedHandedOverRequest(t, dataDir, requestdrivertest.CanonicalValidSpec)
+	r := requestdrivertest.SubmittedHandedOverRequest(t, dataDir, requestdrivertest.DraftedSpec)
 	r.SpecImported = false
 	if err := r.Save(dataDir); err != nil {
 		t.Fatal(err)
@@ -82,9 +85,39 @@ func TestADraftedSpecStillWaitsAtSpecReview(t *testing.T) {
 	}
 }
 
+// repoWithFactoryYML is a git repository whose HEAD commit holds .factory.yml
+// with content: the file is read from the commit, as the driver reads it.
+func repoWithFactoryYML(t *testing.T, content string) string {
+	t.Helper()
+	dir := testfixture.NewGitRepo(t)
+	if err := os.WriteFile(filepath.Join(dir, ".factory.yml"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add", ".factory.yml"}, {"-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "factory config"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	return dir
+}
+
+// advanceToReview drives r's spec_drafting pass with a read-back that records
+// whether it ran, and reports that.
+func advanceToReview(t *testing.T, dataDir string, r *request.Request) (readBackRan bool) {
+	t.Helper()
+	cfg := readBackConfig(func(context.Context, string, *request.Request, string, requestdriver.WorkerConfig) (*request.ReadBack, *request.SpecEvidence, error) {
+		readBackRan = true
+		return draftedReadBack(), &request.SpecEvidence{}, nil
+	})
+	if err := requestdriver.AdvanceSpecDrafting(newFakeDeps(t), context.Background(), dataDir, r, cfg, requestdrivertest.FailingSpecDraftRunner(t), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	return readBackRan
+}
+
 // A request that opted in to review (its own flag, or the repository's
-// .factory.yml) keeps both gates: its handed-over spec is read back and waits
-// at spec_review.
+// committed .factory.yml) keeps both gates: its handed-over spec is read back
+// and waits at spec_review.
 func TestAPlanReviewOptInKeepsBothGates(t *testing.T) {
 	for _, tc := range []string{"request", "repository"} {
 		t.Run(tc, func(t *testing.T) {
@@ -93,24 +126,56 @@ func TestAPlanReviewOptInKeepsBothGates(t *testing.T) {
 			if tc == "request" {
 				r.PlanReview = true
 			} else {
-				r.Workspace = t.TempDir()
-				if err := os.WriteFile(filepath.Join(r.Workspace, ".factory.yml"), []byte("verify_command: make verify\nplan_review: true\n"), 0o644); err != nil {
-					t.Fatal(err)
-				}
+				r.Workspace = repoWithFactoryYML(t, "verify_command: make verify\nplan_review: true\n")
 			}
 			if err := r.Save(dataDir); err != nil {
 				t.Fatal(err)
 			}
-			ran := false
-			cfg := readBackConfig(func(context.Context, string, *request.Request, string, requestdriver.WorkerConfig) (*request.ReadBack, *request.SpecEvidence, error) {
-				ran = true
-				return draftedReadBack(), &request.SpecEvidence{}, nil
-			})
-			if err := requestdriver.AdvanceSpecDrafting(newFakeDeps(t), context.Background(), dataDir, r, cfg, requestdrivertest.FailingSpecDraftRunner(t), time.Now()); err != nil {
-				t.Fatal(err)
-			}
+			ran := advanceToReview(t, dataDir, r)
 			if r.State != request.StateSpecReview || !ran || r.ReadBack == nil {
 				t.Fatalf("State = %q, read-back ran = %v, ReadBack = %+v; want spec_review after a read-back", r.State, ran, r.ReadBack)
+			}
+		})
+	}
+}
+
+// Every condition that does not hold sends the handed-over spec to
+// spec_review through the read-back, and leaves no approval pinned.
+func TestAHandedOverSpecFallsBackToSpecReview(t *testing.T) {
+	withDecision := requestdrivertest.CanonicalValidSpec[:len(requestdrivertest.CanonicalValidSpec)-len("None.\n")] + "1. [NEEDS DECISION] Keep the key for how long?\n"
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, dataDir string) *request.Request
+	}{
+		{"imported bytes changed after submit", func(t *testing.T, dataDir string) *request.Request {
+			r := requestdrivertest.SubmittedHandedOverRequest(t, dataDir, requestdrivertest.CanonicalValidSpec)
+			if err := os.WriteFile(request.ImportedSpecPath(dataDir, r.ID), []byte(requestdrivertest.CanonicalValidSpec+"\nA late edit.\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return r
+		}},
+		{"open decision", func(t *testing.T, dataDir string) *request.Request {
+			return requestdrivertest.SubmittedHandedOverRequest(t, dataDir, withDecision)
+		}},
+		{"malformed .factory.yml", func(t *testing.T, dataDir string) *request.Request {
+			r := requestdrivertest.SubmittedHandedOverRequest(t, dataDir, requestdrivertest.CanonicalValidSpec)
+			r.Workspace = repoWithFactoryYML(t, "verify_command: [unclosed\n")
+			if err := r.Save(dataDir); err != nil {
+				t.Fatal(err)
+			}
+			return r
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			r := tc.setup(t, dataDir)
+			ran := advanceToReview(t, dataDir, r)
+			if r.State != request.StateSpecReview || !ran {
+				t.Fatalf("State = %q, read-back ran = %v; want spec_review after a read-back", r.State, ran)
+			}
+			if len(r.ApprovedSHA256) != 0 {
+				t.Errorf("ApprovedSHA256 = %v, want none", r.ApprovedSHA256)
 			}
 		})
 	}
