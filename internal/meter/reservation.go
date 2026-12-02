@@ -161,6 +161,9 @@ type settlement struct {
 	// failed: the response was a 200 stream whose terminal event reported a
 	// failure, whatever usage it carried.
 	failed bool
+	// cause is why an estimate settlement could not read usage; nil for
+	// the other modes.
+	cause *estimateCause
 }
 
 // settledNames are the ledger's names for the settle modes.
@@ -210,9 +213,17 @@ func (e *runEntry) settleLocked(requestID string, s settlement) bool {
 		e.account.AddUsage(u.costInput, u.meterInput, u.cached, u.cacheWrite, u.output, p.effort)
 	case settleEstimate:
 		e.account.AddUsage(p.estimateInputTokens, p.estimateInputTokens, 0, 0, p.estimateOutputTokens, p.effort)
-		e.logger.Printf("usage unmeterable; charged conservative estimate (input=%d output=%d): request %s", p.estimateInputTokens, p.estimateOutputTokens, requestID)
+		if s.cause == nil {
+			s.cause = &estimateCause{cause: CauseOther, errText: "reservation expired without a response"}
+		}
+		e.logger.Printf("usage unmeterable; charged conservative estimate (input=%d output=%d): request %s: %s", p.estimateInputTokens, p.estimateOutputTokens, requestID, s.cause)
 	}
-	e.ledger.Append(LedgerRecord{TS: e.stamp(), Kind: LedgerKindComplete, RequestID: requestID, Settled: settledNames[s.mode], Status: s.status, RetryAfterSeconds: s.retryAfterSeconds, Failed: s.failed})
+	rec := LedgerRecord{TS: e.stamp(), Kind: LedgerKindComplete, RequestID: requestID, Settled: settledNames[s.mode], Status: s.status, RetryAfterSeconds: s.retryAfterSeconds, Failed: s.failed}
+	if s.mode == settleEstimate {
+		rec.EstimateCause, rec.CausePath, rec.CauseContentType = s.cause.cause, s.cause.path, s.cause.contentType
+		rec.TerminalEvent, rec.EventsSeen, rec.CauseError = s.cause.terminalEvent, s.cause.eventsSeen, s.cause.errText
+	}
+	e.ledger.Append(rec)
 	return true
 }
 

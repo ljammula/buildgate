@@ -69,6 +69,12 @@ type responseSession struct {
 	sse      SSEUsageParser
 	body     []byte
 	overflow bool
+	// tap names the stream's events, for the cause of an estimate.
+	tap *eventTap
+	// path and contentType are the response head's, for the same.
+	path, contentType string
+	// ended: the body's final unit arrived.
+	ended bool
 }
 
 func (s *responseSession) handle(event *pb.HttpResponseEvent) *pb.HttpResponseEventResult {
@@ -100,9 +106,10 @@ func (s *responseSession) preflight(p *pb.HttpResponsePreflight) *pb.HttpRespons
 	}
 	// Before anything can settle: a head arrived, whatever follows.
 	s.status = int(p.GetStatusCode())
+	s.path = sanitizeCauseText(p.GetTarget().GetPath(), maxCausePath)
 	policy, err := DecodePolicy(p.GetConfig())
 	if err != nil {
-		s.settle(settlement{mode: settleEstimate})
+		s.settle(settlement{mode: settleEstimate, cause: &estimateCause{cause: CauseOther, path: s.path, errText: sanitizeCauseText(err.Error(), maxCauseErrBytes)}})
 		return blockPreflight(CodeInvalidConfig, err.Error())
 	}
 	s.format = policy.UsageFormat
@@ -115,7 +122,7 @@ func (s *responseSession) preflight(p *pb.HttpResponsePreflight) *pb.HttpRespons
 		return skipPreflight("response is not a success")
 	}
 	if !permits(p.GetPermittedBodyModes(), pb.HttpResponseBodyMode_HTTP_RESPONSE_BODY_MODE_STREAM_BYTES) {
-		s.settle(settlement{mode: settleEstimate})
+		s.settle(settlement{mode: settleEstimate, cause: &estimateCause{cause: CauseOther, path: s.path, errText: "the response body cannot be streamed to the meter"}})
 		return blockPreflight(CodeResponseUnreadable, "the response body cannot be streamed to the meter")
 	}
 	s.startReading(p, pending)
@@ -138,8 +145,10 @@ func (s *responseSession) startReading(p *pb.HttpResponsePreflight, pending pend
 	if contentType != "" {
 		eventStream = isEventStream(contentType)
 	}
+	s.contentType = sanitizeCauseText(contentType, maxContentType)
 	if eventStream {
 		s.sse = NewSSEUsage(s.format)
+		s.tap = &eventTap{}
 	}
 }
 
@@ -178,6 +187,7 @@ func blockPreflight(code, reason string) *pb.HttpResponsePreflightResult {
 func (s *responseSession) bodyUnit(unit *pb.HttpResponseBodyUnit) *pb.HttpResponseBodyResult {
 	s.read(unit.GetData())
 	if unit.GetEndOfStream() {
+		s.ended = true
 		s.settleObserved()
 	}
 	return &pb.HttpResponseBodyResult{
@@ -190,6 +200,7 @@ func (s *responseSession) read(data []byte) {
 	switch {
 	case s.sse != nil:
 		_, _ = s.sse.Write(data)
+		s.tap.Write(data)
 	case len(s.body)+len(data) > maxBufferedResponseBytes:
 		s.overflow = true
 		s.body = nil
@@ -225,7 +236,7 @@ func (s *responseSession) usageSettlement() settlement {
 	case s.sse != nil:
 		usage.costInput, usage.meterInput, usage.cached, usage.cacheWrite, usage.output, err = s.sse.Usage()
 	case s.overflow:
-		return settlement{mode: settleEstimate}
+		return s.estimate(errors.New("response body exceeds the buffer bound"))
 	default:
 		usage.costInput, usage.meterInput, usage.cached, usage.cacheWrite, usage.output, err = ParseMessageUsage(s.format, s.body)
 	}
@@ -233,9 +244,47 @@ func (s *responseSession) usageSettlement() settlement {
 		return settlement{mode: settleRelease}
 	}
 	if err != nil {
-		return settlement{mode: settleEstimate}
+		return s.estimate(err)
 	}
 	return settlement{mode: settleExact, usage: usage}
+}
+
+// estimate is the estimate settlement with the cause of err.
+func (s *responseSession) estimate(err error) settlement {
+	cause := estimateCause{
+		cause:       CauseOther,
+		path:        s.path,
+		contentType: s.contentType,
+	}
+	if err != nil {
+		cause.errText = sanitizeCauseText(err.Error(), maxCauseErrBytes)
+	}
+	text := ""
+	if err != nil {
+		text = err.Error()
+	}
+	if s.tap != nil {
+		cause.terminalEvent, cause.eventsSeen = s.tap.terminal, s.tap.seen
+	}
+	switch {
+	case s.overflow || strings.Contains(text, "exceeds"):
+		cause.cause = CauseEventTooLarge
+	case s.tap == nil:
+		cause.cause = CauseUnparsedJSONBody
+		if !s.ended {
+			cause.cause = CauseReadError
+		}
+	default:
+		switch {
+		case !s.ended && s.tap.terminal == "":
+			cause.cause = CauseReadError
+		case s.tap.terminal == "":
+			cause.cause = CauseNoTerminalEvent
+		case strings.Contains(text, "missing") || strings.Contains(text, "no usage"):
+			cause.cause = CauseTerminalWithoutUsage
+		}
+	}
+	return settlement{mode: settleEstimate, cause: &cause}
 }
 
 func (s *responseSession) settle(outcome settlement) {

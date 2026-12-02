@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -51,7 +52,7 @@ func TestReadLedgerSkipsBlankAndCorruptLinesAndKeepsTheRest(t *testing.T) {
 		{TS: "a", InputTokens: 1, OutputTokens: 2, CostMicroUSD: 3, ReasoningEffort: "low"},
 		{InputTokens: 10, OutputTokens: 20, CostMicroUSD: 30},
 	}
-	if len(records) != len(want) || records[0] != want[0] || records[1] != want[1] {
+	if !reflect.DeepEqual(records, want) {
 		t.Fatalf("records = %+v, want %+v", records, want)
 	}
 }
