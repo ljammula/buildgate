@@ -157,6 +157,7 @@ func TestWakeVMAfterIdleStopChecksTemporalThenStartsTheRuntimeAndClearsTheMarker
 	stubTemporalProbe(dp, t, func() bool { return true })
 	dp.dockerBinaryFn = f.DockerBinary
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir()) // the Temporal directory is under HOME, not XDG_CONFIG_HOME
 	dp.ensureTemporalFn = func(ctx context.Context, w io.Writer) string { return RealEnsure(dp, ctx, w) }
 	if err := createVMIdleMarker(idleNow()); err != nil {
 		t.Fatal(err)
@@ -183,6 +184,7 @@ func TestWakeVMAfterIdleStopChecksTemporalThenStartsTheRuntimeAndClearsTheMarker
 func TestWakeVMAfterIdleStopKeepsTheMarkerWhenTemporalDoesNotStart(t *testing.T) {
 	dp := newFakeDeps(t)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir()) // the Temporal directory is under HOME, not XDG_CONFIG_HOME
 	if err := createVMIdleMarker(idleNow()); err != nil {
 		t.Fatal(err)
 	}
@@ -196,6 +198,7 @@ func TestWakeVMAfterIdleStopKeepsTheMarkerWhenTemporalDoesNotStart(t *testing.T)
 
 func TestReadVMIdleMarkerTreatsAGarbledMarkerAsStopping(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir()) // the Temporal directory is under HOME, not XDG_CONFIG_HOME
 	dir, _ := TemporalStackDir()
 	if err := os.WriteFile(dir+"/"+vmIdleMarkerName, []byte("{"), 0o644); err != nil {
 		t.Fatal(err)
@@ -209,6 +212,7 @@ func TestReadVMIdleMarkerTreatsAGarbledMarkerAsStopping(t *testing.T) {
 func TestWakeVMAfterIdleStopKeepsTheMarkerWhenTheRuntimeDoesNotStart(t *testing.T) {
 	dp := newFakeDeps(t)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir()) // the Temporal directory is under HOME, not XDG_CONFIG_HOME
 	dp.ensureTemporalFn = func(context.Context, io.Writer) string { return "localhost:7233" }
 	if err := createVMIdleMarker(idleNow()); err != nil {
 		t.Fatal(err)

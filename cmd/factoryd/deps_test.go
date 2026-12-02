@@ -34,6 +34,7 @@ type fakeDocker struct {
 	toolImageFn        func(ctx context.Context, dockerBinary string, base string, buildArgs []string) (string, error)
 	memTotalFn         func(ctx context.Context, dockerBinary string, timeout time.Duration) (int64, error)
 	runningFn          func(ctx context.Context, dockerBinary string, dockerContext string) ([]string, error)
+	existingFn         func(ctx context.Context, dockerBinary string) ([]string, error)
 	requiredBinariesFn func(ctx context.Context, dockerBinary string, image string, user string, names []string) ([]string, error)
 	workerChecksFn     func(ctx context.Context, in doctorInputs) []doctorCheck
 	installImagesFn    func() workflow.InstallImages
@@ -100,6 +101,9 @@ func (f *fakeDocker) requiredBinaries(ctx context.Context, dockerBinary string, 
 }
 func (f *fakeDocker) runningContainers(ctx context.Context, dockerBinary string, dockerContext string) ([]string, error) {
 	return f.runningFn(ctx, dockerBinary, dockerContext)
+}
+func (f *fakeDocker) existingContainers(ctx context.Context, dockerBinary string) ([]string, error) {
+	return f.existingFn(ctx, dockerBinary)
 }
 func (f *fakeDocker) memTotal(ctx context.Context, dockerBinary string, timeout time.Duration) (int64, error) {
 	return f.memTotalFn(ctx, dockerBinary, timeout)
@@ -493,6 +497,10 @@ func newTestDeps(t testing.TB) *deps {
 		},
 		// No test lists the machine's containers in any context.
 		runningFn: func(context.Context, string, string) ([]string, error) {
+			return nil, errors.New("test docker: no containers are listed")
+		},
+		// Nor the stopped ones.
+		existingFn: func(context.Context, string) ([]string, error) {
 			return nil, errors.New("test docker: no containers are listed")
 		},
 		workerChecksFn:  realDocker.workerChecks,

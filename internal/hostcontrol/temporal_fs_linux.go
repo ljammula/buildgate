@@ -14,6 +14,8 @@ var networkFilesystems = map[int64]string{
 	0x65735546: "fuse",
 	0x73757245: "coda",
 	0x4F504653: "ocfs2",
+	0x01021997: "9p",
+	0xFE534D42: "smb2",
 }
 
 // statLocalFilesystem reports whether dir's filesystem is a local one.

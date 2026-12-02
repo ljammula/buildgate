@@ -30,6 +30,7 @@ func stubTemporalProbe(dp *fakeDeps, t *testing.T, healthy func() bool) {
 		TemporalStartTimeout, TemporalPollInterval = oldTimeout, oldPoll
 	})
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir()) // the Temporal directory is under HOME, not XDG_CONFIG_HOME
 }
 
 func TestAutostartEnabled(t *testing.T) {

@@ -40,7 +40,11 @@ const (
 	// server keeps beside the binary directory, in TemporalStackDir.
 	temporalDBName  = "temporal.db"
 	temporalLogName = "temporal.log"
-	temporalPIDName = "temporal.pid"
+	// temporalLockName is the lock one start holds, and temporalLogLimit the
+	// size over which a start empties the log.
+	temporalLockName = ".lock"
+	temporalLogLimit = 50 << 20
+	temporalPIDName  = "temporal.pid"
 	// temporalUIPort is the Web UI's port, a fixed offset from the frontend's
 	// (status's TemporalUIURL assumes it).
 	temporalUIPort = "8233"
@@ -164,7 +168,8 @@ func FetchTemporalBinary(ctx context.Context, hc *http.Client, goos, goarch, dir
 	if !ok {
 		return "", fmt.Errorf("no Temporal CLI release for %s/%s", goos, goarch)
 	}
-	if err := fetchTemporalAsset(ctx, hc, temporalReleaseBase+asset.Name, asset.SHA256, dest); err != nil {
+	removeStaleTemporalDownloads(filepath.Dir(dest))
+	if err := fetchTemporalAsset(ctx, hc, temporalReleaseBase+asset.Name, asset.SHA256, dest, temporalArchiveLimit); err != nil {
 		return "", err
 	}
 	return dest, nil
@@ -173,7 +178,7 @@ func FetchTemporalBinary(ctx context.Context, hc *http.Client, goos, goarch, dir
 // fetchTemporalAsset downloads the archive at url, checks its SHA-256 against
 // wantSHA, and writes the archive's `temporal` file to dest (mode 0755). A
 // download whose hash differs leaves nothing behind.
-func fetchTemporalAsset(ctx context.Context, hc *http.Client, url, wantSHA, dest string) error {
+func fetchTemporalAsset(ctx context.Context, hc *http.Client, url, wantSHA, dest string, limit int64) error {
 	binDir := filepath.Dir(dest)
 	if err := os.MkdirAll(binDir, 0o755); err != nil {
 		return fmt.Errorf("create %s: %w", binDir, err)
@@ -194,7 +199,19 @@ func fetchTemporalAsset(ctx context.Context, hc *http.Client, url, wantSHA, dest
 	if _, err := archive.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	return extractTemporalBinary(archive, dest)
+	return extractTemporalBinary(archive, dest, limit)
+}
+
+// removeStaleTemporalDownloads deletes the partial downloads and extractions
+// an interrupted install left in binDir. Callers hold the Temporal directory
+// lock, so no other install is writing them.
+func removeStaleTemporalDownloads(binDir string) {
+	for _, pattern := range []string{"temporal-download-*", "temporal-extract-*"} {
+		stale, _ := filepath.Glob(filepath.Join(binDir, pattern))
+		for _, path := range stale {
+			_ = os.Remove(path)
+		}
+	}
 }
 
 // downloadSHA256 copies the body at url into w and returns its SHA-256, hex.
@@ -224,7 +241,7 @@ func downloadSHA256(ctx context.Context, hc *http.Client, url string, w io.Write
 
 // extractTemporalBinary writes the `temporal` regular file of the tar.gz in
 // r to dest, through a temporary name and a rename.
-func extractTemporalBinary(r io.Reader, dest string) error {
+func extractTemporalBinary(r io.Reader, dest string, limit int64) error {
 	zr, err := gzip.NewReader(r)
 	if err != nil {
 		return fmt.Errorf("read the Temporal archive: %w", err)
@@ -242,19 +259,25 @@ func extractTemporalBinary(r io.Reader, dest string) error {
 		if hdr.Typeflag != tar.TypeReg || filepath.Base(hdr.Name) != "temporal" {
 			continue
 		}
-		return writeExecutable(dest, io.LimitReader(tr, temporalArchiveLimit))
+		return writeExecutable(dest, tr, limit)
 	}
 }
 
-func writeExecutable(dest string, r io.Reader) error {
-	tmp := dest + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
+// writeExecutable copies r to dest through a private temporary file and a
+// rename, mode 0755. A source longer than limit is an error, not a short
+// file.
+func writeExecutable(dest string, r io.Reader, limit int64) error {
+	f, err := os.CreateTemp(filepath.Dir(dest), "temporal-extract-*")
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(f, r)
+	tmp := f.Name()
+	n, err := io.Copy(f, io.LimitReader(r, limit+1))
 	if cerr := f.Close(); err == nil {
 		err = cerr
+	}
+	if err == nil && n > limit {
+		err = fmt.Errorf("the Temporal binary is larger than %d bytes", limit)
 	}
 	if err == nil {
 		err = os.Chmod(tmp, 0o755)
@@ -288,41 +311,102 @@ func CheckTemporalServer(dp Deps, ctx context.Context, addr string) error {
 
 // startTemporalServer installs the pinned CLI, hands the server to the
 // service manager (or spawns it detached), and waits until addr is healthy.
-// Reached from StartTemporal only, behind AutostartEnabled. The returned error
-// is the one-line reason it could not.
-func startTemporalServer(dp Deps, ctx context.Context, w io.Writer, sp *spinner.Spinner, addr string) error {
+// Reached from StartTemporal only, behind AutostartEnabled. One factoryd at a
+// time does this: the machine-wide lock in the Temporal directory is held
+// from the download to the first health answer, so two commands starting at
+// once neither corrupt the download nor start two servers. The returned
+// error is the one-line reason it could not; warning is a line to print once
+// the spinner has stopped.
+func startTemporalServer(dp Deps, ctx context.Context, sp *spinner.Spinner, addr string) (warning string, err error) {
 	if !AutostartEnabled() {
-		return fmt.Errorf("not reachable at %s and %s=0", addr, AutostartEnvVar)
+		return "", fmt.Errorf("not reachable at %s and %s=0", addr, AutostartEnvVar)
 	}
 	dir, err := TemporalStackDir()
 	if err != nil {
-		return err
+		return "", err
 	}
 	sp.Start("starting Temporal (first start downloads the server)")
+	unlock, err := lockTemporalDir(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	// Another factoryd may have started it while this one waited.
+	if dp.TemporalHealthy(ctx, addr) == nil && CheckTemporalServer(dp, ctx, addr) == nil {
+		return "", nil
+	}
 	binary, err := dp.EnsureTemporalBinary(ctx)
 	if err != nil {
-		return fmt.Errorf("install the Temporal server: %w", err)
+		return "", fmt.Errorf("install the Temporal server: %w", err)
 	}
+	logPath := TemporalLogPath(dir)
+	capTemporalLog(logPath, temporalLogLimit)
 	args := TemporalServerArgs(binary, dir)
 	if reason := superviseTemporal(dp, dir, args); reason != nil {
-		fmt.Fprintf(w, "warning: Temporal is not supervised (%v): it will not come back after a crash or reboot\n", reason)
-		if err := spawnDetachedTemporal(dp, w, dir, binary, args); err != nil {
-			return err
+		warning = fmt.Sprintf("warning: Temporal is not supervised (%v): it will not come back after a crash or reboot", reason)
+		if err := spawnDetachedTemporal(dp, dir, binary, args); err != nil {
+			return warning, err
 		}
 	}
-	return waitTemporalHealthy(dp, ctx, addr, filepath.Join(dir, temporalLogName))
+	return warning, waitTemporalHealthy(dp, ctx, addr, logPath)
 }
 
-func waitTemporalHealthy(dp Deps, ctx context.Context, addr, logPath string) error {
+// lockTemporalDir takes the exclusive lock of the Temporal directory,
+// waiting as long as a start may take. The returned function releases it.
+func lockTemporalDir(ctx context.Context, dir string) (func(), error) {
+	f, err := os.OpenFile(filepath.Join(dir, temporalLockName), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open the Temporal lock: %w", err)
+	}
 	deadline := time.Now().Add(TemporalStartTimeout)
 	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN); _ = f.Close() }, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			_ = f.Close()
+			return nil, fmt.Errorf("lock %s: %w", f.Name(), err)
+		}
+		if ctx.Err() != nil || time.Now().After(deadline) {
+			_ = f.Close()
+			return nil, fmt.Errorf("another factoryd has been starting Temporal for %s (lock %s)", TemporalStartTimeout, f.Name())
+		}
+		time.Sleep(TemporalPollInterval)
+	}
+}
+
+// TemporalLogPath is the server's log under dir.
+func TemporalLogPath(dir string) string { return filepath.Join(dir, temporalLogName) }
+
+// capTemporalLog empties the log when it is over limit bytes: a server
+// restarting in a loop must not fill the disk. Only a start does this, and
+// the server is not running then.
+func capTemporalLog(path string, limit int64) {
+	if info, err := os.Stat(path); err == nil && info.Size() > limit {
+		_ = os.Truncate(path, 0)
+	}
+}
+
+// waitTemporalHealthy waits until the pinned server answers at addr. An
+// older pinned server that was just restarted may answer first; that is
+// waited out, not reported.
+func waitTemporalHealthy(dp Deps, ctx context.Context, addr, logPath string) error {
+	deadline := time.Now().Add(TemporalStartTimeout)
+	var wrong error
+	for {
 		if dp.TemporalHealthy(ctx, addr) == nil {
-			return CheckTemporalServer(dp, ctx, addr)
+			if wrong = CheckTemporalServer(dp, ctx, addr); wrong == nil {
+				return nil
+			}
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		if time.Now().After(deadline) {
+			if wrong != nil {
+				return wrong
+			}
 			return fmt.Errorf("not healthy at %s within %s; see %s", addr, TemporalStartTimeout, logPath)
 		}
 		time.Sleep(TemporalPollInterval)
@@ -357,15 +441,32 @@ func superviseTemporal(dp Deps, dir string, args []string) error {
 }
 
 // writeDefinition writes a service definition when it differs from the one
-// on disk, creating its directory, and reports whether it changed.
+// on disk, creating its directory, through a temporary file and a rename so a
+// reader never sees half of it, and reports whether it changed.
 func writeDefinition(path string, body []byte) (changed bool, err error) {
 	if existing, err := os.ReadFile(path); err == nil && bytes.Equal(existing, body) {
 		return false, nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return false, fmt.Errorf("create %s: %w", filepath.Dir(path), err)
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return false, fmt.Errorf("create %s: %w", dir, err)
 	}
-	if err := os.WriteFile(path, body, 0o644); err != nil {
+	f, err := os.CreateTemp(dir, ".temporal-definition-*")
+	if err != nil {
+		return false, fmt.Errorf("write %s: %w", path, err)
+	}
+	_, err = f.Write(body)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Chmod(f.Name(), 0o644)
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
 		return false, fmt.Errorf("write %s: %w", path, err)
 	}
 	return true, nil
@@ -388,7 +489,11 @@ func startLaunchdTemporal(dp Deps, path string, body []byte) error {
 	if err == nil {
 		return nil
 	}
-	// Loaded already (after a crash throttle, or by a login): start it now.
+	// Loaded already (after a crash throttle, or by a login): start it now,
+	// unless it runs, which a kickstart -k would kill.
+	if _, running := dp.LaunchdServicePID(domain); running {
+		return nil
+	}
 	if _, kerr := dp.Launchctl("kickstart", "-k", domain); kerr == nil {
 		return nil
 	}
@@ -420,13 +525,14 @@ func startSystemdTemporal(dp Deps, path string, body []byte) error {
 }
 
 // spawnDetachedTemporal starts the server as a child that outlives this
-// command, unless the pid file names a process that is still alive.
-func spawnDetachedTemporal(dp Deps, w io.Writer, dir, binary string, args []string) error {
+// command, unless the pid file names a live process that holds the Temporal
+// port (any other process with that pid is a stale record).
+func spawnDetachedTemporal(dp Deps, dir, binary string, args []string) error {
 	pidPath := filepath.Join(dir, temporalPIDName)
-	if _, ok := readTemporalPID(pidPath); ok {
+	if pid, ok := readTemporalPID(pidPath); ok && QuickstartPortOwnedByPID(dp, "7233", pid) {
 		return nil
 	}
-	if err := dp.SpawnTemporal(w, binary, args[1:], pidPath, filepath.Join(dir, temporalLogName)); err != nil {
+	if err := dp.SpawnTemporal(io.Discard, binary, args[1:], pidPath, TemporalLogPath(dir)); err != nil {
 		return fmt.Errorf("start the Temporal server: %w", err)
 	}
 	return nil
@@ -446,18 +552,52 @@ func readTemporalPID(pidPath string) (int, bool) {
 	return pid, true
 }
 
-// RealSpawnTemporal starts `binaryPath args...` detached (its own process
-// group) with its output appended to logPath and its pid written to pidPath.
-func RealSpawnTemporal(dp Deps, w io.Writer, binaryPath string, args []string, pidPath, logPath string) error {
+// temporalSpawnCommand is the detached server's command: its own session,
+// run in the Temporal directory, with HOME and PATH as its whole environment
+// (factoryd's own holds model credentials the server has no use for).
+func temporalSpawnCommand(binaryPath string, args []string, dir, home string) *exec.Cmd {
+	cmd := exec.Command(binaryPath, args...)
+	cmd.Dir = dir
+	cmd.Env = []string{"HOME=" + home, "PATH=" + servicePATH}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	return cmd
+}
+
+// servicePATH is the PATH of the detached server: the one the installed
+// services run with.
+const servicePATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+
+// prepareTemporalFiles creates the database and log private to the user
+// (0600) before the server does under factoryd's umask. An empty file is a
+// valid new SQLite database.
+func prepareTemporalFiles(dbPath, logPath string) (*os.File, error) {
+	db, err := os.OpenFile(dbPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", dbPath, err)
+	}
+	_ = db.Close()
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
-		return fmt.Errorf("open %s: %w", logPath, err)
+		return nil, fmt.Errorf("open %s: %w", logPath, err)
+	}
+	return logFile, nil
+}
+
+// RealSpawnTemporal starts `binaryPath args...` detached with its output
+// appended to logPath and its pid written to pidPath.
+func RealSpawnTemporal(dp Deps, w io.Writer, binaryPath string, args []string, pidPath, logPath string) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	dbPath, _ := ProgramArgumentsFlagValue(args, "--db-filename")
+	logFile, err := prepareTemporalFiles(dbPath, logPath)
+	if err != nil {
+		return err
 	}
 	defer logFile.Close()
-	cmd := exec.Command(binaryPath, args...)
-	cmd.Dir = filepath.Dir(logPath)
+	cmd := temporalSpawnCommand(binaryPath, args, filepath.Dir(logPath), home)
 	cmd.Stdout, cmd.Stderr = logFile, logFile
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start %s: %w", binaryPath, err)
 	}
@@ -581,4 +721,15 @@ func RemoveTemporalService(dp Deps, w io.Writer) error {
 // filesystem when it is not.
 func TemporalDBLocal(dir string) (local bool, fs string, err error) {
 	return statLocalFilesystem(dir)
+}
+
+// temporalServiceHoldsPort reports whether buildgate's own Temporal service
+// runs a process that holds the Temporal port: a server of another version
+// there is the service at an older pin, to be restarted, not a foreign one.
+func temporalServiceHoldsPort(dp Deps) bool {
+	if !TemporalSupervised(dp) {
+		return false
+	}
+	pid, running := ServicePID(dp, TemporalService)
+	return running && QuickstartPortOwnedByPID(dp, "7233", pid)
 }

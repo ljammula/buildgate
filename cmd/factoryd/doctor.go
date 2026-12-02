@@ -148,6 +148,7 @@ func doctorMain(dp *deps, args []string) error {
 	approveOnboarding := doctorRegisterApproveOnboardingFlag(flags)
 	removeSandbox := doctorRegisterRemoveSandboxFlag(flags)
 	verbose := doctorRegisterVerboseFlag(flags)
+	force := doctorRegisterForceFlag(flags)
 	finishFlags(flags)
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -294,7 +295,7 @@ func doctorMain(dp *deps, args []string) error {
 	// before the checks that depend on it. Its row keeps its place at the end.
 	var fixedTemporal *doctorCheck
 	if *fix && in.temporalAddress == "" {
-		check := doctorCheckTemporal(dp, context.Background(), true, os.Stdout)
+		check := doctorCheckTemporal(dp, context.Background(), true, *force, os.Stdout)
 		fixedTemporal = &check
 	}
 	// The checks probe Docker, images, routes and repos, some for up to 30 s

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -12,32 +13,45 @@ import (
 	"buildgate/internal/hostcontrol"
 )
 
+// doctorRegisterForceFlag registers -force directly on doctor's FlagSet, like
+// the other flags added after newDoctorFlags' return tuple.
+func doctorRegisterForceFlag(flags *flag.FlagSet) *bool {
+	return flags.Bool("force", false, "With -fix, remove the retired Docker Temporal even while a build runs: that build ends in resume_review.")
+}
+
 // doctorCheckTemporal reports whether the pinned Temporal server answers at
 // its default address. Not reachable fails the check: builds run only on
-// Temporal. So does another server version there (the retired Docker stack
-// coming back with the VM, or a server of the operator's). With fix it
-// removes the retired Docker stack's containers, then calls temporal.ensure,
-// which installs the pinned CLI and starts it under the service manager, and
-// prints the outcome to w.
-func doctorCheckTemporal(dp *deps, ctx context.Context, fix bool, w io.Writer) doctorCheck {
+// Temporal. So does another server version there (a dev server of the
+// operator's). With fix it removes the containers of the retired Docker
+// stack, running or stopped (refused while a build runs, unless force),
+// then calls temporal.ensure, which installs the pinned CLI and starts it
+// under the service manager, and prints the outcome to w.
+func doctorCheckTemporal(dp *deps, ctx context.Context, fix, force bool, w io.Writer) doctorCheck {
 	addr := client.DefaultHostPort
 	name := fmt.Sprintf("Temporal (%s)", addr)
-	healthy := dp.temporal.healthy(ctx, addr) == nil
-	var wrong error
-	if healthy {
-		if wrong = hostcontrol.CheckTemporalServer(dp, ctx, addr); wrong == nil {
-			return doctorCheck{Name: name, Detail: "server " + hostcontrol.TemporalPinnedServerVersion}
+	ok := doctorCheck{Name: name, Detail: "server " + hostcontrol.TemporalPinnedServerVersion}
+	if fix {
+		if refused, err := retireLegacyTemporal(ctx, dp, force, w); err != nil {
+			check := doctorCheck{Name: name, Err: err}
+			if refused {
+				check.Fix = "wait for the builds to finish, then run `factoryd doctor -fix` again; `factoryd doctor -fix -force` removes it now and those builds end in resume_review"
+			}
+			return check
 		}
 	}
-	if fix {
-		if err := retireLegacyTemporal(ctx, dp, w); err != nil {
-			return doctorCheck{Name: name, Err: err}
+	var wrong error
+	if dp.temporal.healthy(ctx, addr) == nil {
+		if wrong = hostcontrol.CheckTemporalServer(dp, ctx, addr); wrong == nil {
+			return ok
 		}
-		if dp.temporal.ensure(ctx, w) != "" {
-			return doctorCheck{Name: name, Detail: "server " + hostcontrol.TemporalPinnedServerVersion}
-		}
+	}
+	if fix && dp.temporal.ensure(ctx, w) != "" {
+		return ok
 	}
 	fixText := "run `factoryd doctor -fix` to install and start it; FACTORYD_AUTOSTART=0 disables the automatic start"
+	if dir, err := hostcontrol.TemporalStackPath(); err == nil {
+		fixText += "; if it keeps failing, read " + hostcontrol.TemporalLogPath(dir) + " (another process on port 7233 or 8233, or a database file the server cannot open, are the usual causes: `lsof -nP -iTCP:7233 -sTCP:LISTEN`)"
+	}
 	if wrong != nil {
 		return doctorCheck{Name: name, Err: wrong, Fix: fixText}
 	}
@@ -49,7 +63,8 @@ func doctorCheckTemporal(dp *deps, ctx context.Context, fix bool, w io.Writer) d
 // back after a crash or a reboot) and whether its database is on a local
 // filesystem (SQLite's locking is not reliable over a network one).
 func doctorTemporalHostChecks(dp *deps, ctx context.Context) []doctorCheck {
-	if dp.temporal.healthy(ctx, client.DefaultHostPort) != nil {
+	// Rows about our own server: another one answering has its row above.
+	if dp.temporal.healthy(ctx, client.DefaultHostPort) != nil || hostcontrol.CheckTemporalServer(dp, ctx, client.DefaultHostPort) != nil {
 		return nil
 	}
 	var checks []doctorCheck
@@ -86,7 +101,7 @@ func doctorTemporalRows(dp *deps, explicitAddress bool, fixed *doctorCheck) []do
 	ctx := context.Background()
 	row := fixed
 	if row == nil {
-		check := doctorCheckTemporal(dp, ctx, false, os.Stdout)
+		check := doctorCheckTemporal(dp, ctx, false, false, os.Stdout)
 		row = &check
 	}
 	return append([]doctorCheck{*row}, doctorTemporalHostChecks(dp, ctx)...)

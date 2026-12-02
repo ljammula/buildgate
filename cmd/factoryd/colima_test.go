@@ -22,6 +22,7 @@ func newColimaFake(dp *deps, t *testing.T, ctxName string, infoDown bool, ps ...
 		fakeDockerOf(dp).dockerBinaryFn, fakeDockerOf(dp).colimaBinaryFn = func() string { return prevD }, func() string { return prevC }
 	})
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir()) // the Temporal directory is under HOME, not XDG_CONFIG_HOME
 	return f
 }
 

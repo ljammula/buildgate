@@ -512,3 +512,21 @@ func TestUninstallPlansNoTemporalServiceWhenNoneIsInstalled(t *testing.T) {
 		t.Errorf("a Temporal step was planned with nothing installed (%d):\n%s", f.temporalN, f.out.String())
 	}
 }
+
+// TestUninstallPurgeRemovesTemporalsDatabaseWhateverXDGSays: the Temporal
+// directory is under HOME, so a shell with another XDG_CONFIG_HOME still
+// purges it.
+func TestUninstallPurgeRemovesTemporalsDatabaseWhateverXDGSays(t *testing.T) {
+	dp := newTestDeps(t)
+	f := newUninstallFixture(dp, t)
+	f.env.manager = hostcontrol.Launchd
+	f.env.purge = true
+	writeTemporalServer(t, f)
+	f.env.xdgConfg = filepath.Join(f.home, "elsewhere")
+	if err := uninstallRun(f.env, true, false, false, strings.NewReader("")); err != nil {
+		t.Fatal(err)
+	}
+	if f.exists(".config/factoryd/temporal/temporal.db") {
+		t.Error("-purge left Temporal's database under HOME")
+	}
+}
