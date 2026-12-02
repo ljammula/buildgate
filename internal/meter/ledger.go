@@ -56,6 +56,18 @@ type LedgerRecord struct {
 	// terminal event reported a failure (response.failed), whatever it
 	// settled as. Absent means false.
 	Failed bool `json:"failed,omitempty"`
+	// EstimateCause and the fields after it, on a complete record settled
+	// "estimate", say why usage could not be read: one of the Cause*
+	// values, the request path and response content type, the terminal
+	// event's name when one arrived, the distinct event names seen (at most
+	// 20) and a short error text. Names and sizes only, never response or
+	// prompt content. Absent on any other record.
+	EstimateCause    string   `json:"estimate_cause,omitempty"`
+	CausePath        string   `json:"path,omitempty"`
+	CauseContentType string   `json:"content_type,omitempty"`
+	TerminalEvent    string   `json:"terminal_event,omitempty"`
+	EventsSeen       []string `json:"events_seen,omitempty"`
+	CauseError       string   `json:"error_text,omitempty"`
 }
 
 // How a complete record's request ended.
@@ -205,6 +217,18 @@ func eventLine(ts string, rec LedgerRecord) string {
 	}
 	if rec.Failed {
 		b.WriteString(",\"failed\":true")
+	}
+	if rec.EstimateCause != "" {
+		fmt.Fprintf(&b, ",\"estimate_cause\":%q", rec.EstimateCause)
+		for _, f := range []struct{ key, value string }{{"path", rec.CausePath}, {"content_type", rec.CauseContentType}, {"terminal_event", rec.TerminalEvent}, {"error_text", rec.CauseError}} {
+			if f.value != "" {
+				fmt.Fprintf(&b, ",\"%s\":%q", f.key, f.value)
+			}
+		}
+		if len(rec.EventsSeen) > 0 {
+			events, _ := json.Marshal(rec.EventsSeen)
+			fmt.Fprintf(&b, ",\"events_seen\":%s", events)
+		}
 	}
 	b.WriteString("}\n")
 	return b.String()

@@ -113,8 +113,10 @@ type httpResponse struct {
 	sandboxID, sandboxName, requestID string
 	status                            uint32
 	contentType                       string
-	modes                             []pb.HttpResponseBodyMode
-	chunks                            [][]byte
+	// path is the response's request path, for the preflight's target.
+	path   string
+	modes  []pb.HttpResponseBodyMode
+	chunks [][]byte
 	// emptyFinal sends the end_of_stream flag on an extra empty unit.
 	emptyFinal bool
 	// noFinal never sets end_of_stream.
@@ -151,6 +153,7 @@ func (r httpResponse) events(config *structpb.Struct) []*pb.HttpResponseEvent {
 	events := []*pb.HttpResponseEvent{{Event: &pb.HttpResponseEvent_Preflight{Preflight: &pb.HttpResponsePreflight{
 		Context:            &pb.RequestContext{RequestId: r.requestID, SandboxId: r.sandboxID, Sandbox: r.sandboxName},
 		StatusCode:         r.status,
+		Target:             &pb.HttpRequestTarget{Path: r.path},
 		Headers:            headers,
 		Config:             config,
 		PermittedBodyModes: r.modes,
