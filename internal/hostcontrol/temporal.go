@@ -647,21 +647,52 @@ func StopTemporal(dp Deps, w io.Writer) (stopped bool, err error) {
 }
 
 func stopTemporalService(dp Deps) error {
-	var out []byte
-	var err error
-	switch m := dp.ServiceManager(); m {
+	switch dp.ServiceManager() {
 	case Launchd:
-		// bootout, not kill: KeepAlive would start it again.
-		out, err = dp.Launchctl("bootout", launchdDomain(TemporalService))
+		return bootoutTemporal(dp)
 	case Systemd:
-		out, err = dp.Systemctl("--user", "stop", TemporalService.Unit)
-	default:
-		return errors.New("no service manager on this OS")
+		// An explicit stop is not restarted by Restart=always.
+		if out, err := dp.Systemctl("--user", "stop", TemporalService.Unit); err != nil {
+			return fmt.Errorf("stop the Temporal service: %v: %s", err, strings.TrimSpace(string(out)))
+		}
+		return nil
 	}
-	if err != nil {
-		return fmt.Errorf("stop the Temporal service: %v: %s", err, strings.TrimSpace(string(out)))
+	return errors.New("no service manager on this OS")
+}
+
+// temporalBootoutTries and temporalUnloadWait bound how long a stop insists
+// that launchd has unloaded the job.
+const (
+	temporalBootoutTries = 5
+	temporalUnloadWait   = 3 * time.Second
+)
+
+// bootoutTemporal unloads the LaunchAgent (its plist stays, so the next start
+// bootstraps it again). Killing or stopping the job would not do: KeepAlive
+// starts it again. A bootout that returns while launchd still runs the job
+// (or runs it again) is repeated, and a job still running at the end is an
+// error, so "stopped" is never printed over a running server.
+func bootoutTemporal(dp Deps) error {
+	domain := launchdDomain(TemporalService)
+	var last string
+	for try := 0; try < temporalBootoutTries; try++ {
+		out, err := dp.Launchctl("bootout", domain)
+		last = strings.TrimSpace(string(out))
+		if err != nil {
+			// Not loaded is what was wanted.
+			if _, running := dp.LaunchdServicePID(domain); !running {
+				return nil
+			}
+			return fmt.Errorf("stop the Temporal service: %v: %s", err, last)
+		}
+		for waited := time.Duration(0); waited < temporalUnloadWait; waited += 200 * time.Millisecond {
+			if _, running := dp.LaunchdServicePID(domain); !running {
+				return nil
+			}
+			dp.Sleep(200 * time.Millisecond)
+		}
 	}
-	return nil
+	return fmt.Errorf("stop the Temporal service: launchd still runs %s after %d bootouts: %s", TemporalService.Label, temporalBootoutTries, last)
 }
 
 // stopDetachedTemporal signals the process in pidPath, when it is alive and
