@@ -197,6 +197,28 @@ func TestBaselineVerifyFailureForAPathTheTicketCreatesBuilds(t *testing.T) {
 	}
 }
 
+// TestBaselineVerifyFailureForAPathASpecNamesBuilds: a spec-only ticket has
+// no Allowed-Files, so the paths its text names stand in for them.
+func TestBaselineVerifyFailureForAPathASpecNamesBuilds(t *testing.T) {
+	log := "Traceback (most recent call last):\nImportError: Start directory is not importable: 'tests'\n"
+	input := fixtureInput()
+	input.WorkspacePath = baselineRepo(t)
+	input.AllowedFiles = nil
+	result, err, _, _ := runBaselineActivity(t, input, "Add a unittest file `tests/test_bom.py`.\n", log, 1, nil)
+	if err != nil {
+		t.Fatalf("Activity: %v", err)
+	}
+	if !result.Record.Expected || result.Record.NeedsCreated != "tests" {
+		t.Fatalf("record=%+v, want an expected failure needing tests", result.Record)
+	}
+	input = fixtureInput()
+	input.WorkspacePath = baselineRepo(t)
+	input.AllowedFiles = nil
+	if _, err, _, _ := runBaselineActivity(t, input, "Add a unittest file for the BOM.\n", log, 1, nil); err == nil {
+		t.Error("a failure naming no path the ticket text names let the build run")
+	}
+}
+
 // TestBaselineVerifyLeavesTheWorkspaceAtTheBaseCommit: what the command
 // wrote is removed, what was there before it is kept.
 func TestBaselineVerifyLeavesTheWorkspaceAtTheBaseCommit(t *testing.T) {

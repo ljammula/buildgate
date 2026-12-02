@@ -657,7 +657,13 @@ func (a *Activities) RunBaselineVerifyActivity(ctx context.Context, input RunWor
 	}
 	// What the ticket is to create, read before the command can write
 	// anything: the worktree is the base commit here.
-	created := baseline.CreatedPaths(input.AllowedFiles, func(path string) bool {
+	declared := input.AllowedFiles
+	if len(declared) == 0 {
+		// A request built from a spec alone has no Allowed-Files header:
+		// the paths its text names stand in for it.
+		declared = baseline.TicketPaths(a.ticketTextFor(input))
+	}
+	created := baseline.CreatedPaths(declared, func(path string) bool {
 		_, err := os.Lstat(filepath.Join(input.WorkspacePath, filepath.FromSlash(path)))
 		return err == nil
 	})

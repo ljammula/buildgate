@@ -344,3 +344,14 @@ func TestEvaluateNamesAWorkerImageThatPredatesTheScratchVolume(t *testing.T) {
 		}
 	}
 }
+
+func TestTicketPaths(t *testing.T) {
+	spec := "Add `multiply_numbers(a, b)` to `add.py`. Add a standard-library `unittest` file `tests/test_add.py`, run with `python3 -m unittest discover -s tests`. See `/etc/passwd`, `../x.py`, `42`, `./add.py`, `tests/test_add.py`."
+	want := []string{"add.py", "tests/test_add.py"}
+	if got := TicketPaths(spec); !reflect.DeepEqual(got, want) {
+		t.Fatalf("TicketPaths = %v, want %v", got, want)
+	}
+	if got := TicketPaths("no backticks at all, add.py"); len(got) != 0 {
+		t.Fatalf("TicketPaths = %v, want none", got)
+	}
+}
