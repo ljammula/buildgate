@@ -25,7 +25,7 @@ import (
 
 // roleChoiceFlag is a flag.Value that accumulates `-<name> role=value`
 // occurrences into a role -> value map -- `factoryd submit -model
-// execution=sonnet -model planning=opus`, `-harness execution=pifork`. A
+// execution=sonnet -model planning=opus`, `-harness execution=codex`. A
 // repeated role (the same key passed twice) overwrites rather than erroring:
 // the last one wins, the same behavior every other flag.FlagSet flag already
 // has. Validated against the session's own roles.<role>.allowed /
@@ -342,7 +342,7 @@ func newSubmitFlags() (flags *flag.FlagSet, requestFile, issue, verifyCommand, d
 	flags.String("plan-dir", "", "With -spec-file (required), hand over the plan too: a directory of tickets 001.spec.md, 002.spec.md, ... in dependency order, in the ticket format, covering every acceptance criterion of the spec.")
 	flags.Bool("bug", false, "The request fixes a bug. Ticket 1 must add a test that fails on the base commit and passes on the result, and may not declare Tests-Required: no.")
 	flags.Bool("plan-review", false, "Review before building: wait at plan_review even for a one-ticket plan, and at spec_review for a spec given with -spec-file. A plan of several tickets always waits.")
-	flags.Var(&roleChoiceFlag{name: "harness", example: "pifork"}, "harness", "Coding-agent harness for one role of this request, as role=name (e.g. -harness execution=pifork), within roles.<role>.allowed_harnesses. The role is planning or execution. Repeatable.")
+	flags.Var(&roleChoiceFlag{name: "harness", example: "codex"}, "harness", "Coding-agent harness for one role of this request, as role=name (e.g. -harness execution=codex), within roles.<role>.allowed_harnesses. The role is planning or execution. Repeatable.")
 	flags.Var(&roleChoiceFlag{name: "model", example: "sonnet"}, "model", "Model for one role of this request, as role=model (e.g. -model execution=sonnet), within roles.<role>.allowed. The role is planning or execution. Repeatable.")
 	flags.String("config", "", "Session config file or profile name. Empty uses the active profile, then the default paths. Its roles block is validated and bounds -model and -harness.")
 	dataDir = flags.String("data-dir", "data", "internal: the data dir to use in place of the session config's data_dir")

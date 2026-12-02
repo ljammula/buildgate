@@ -686,7 +686,7 @@ func TestRunCorrectiveRoundCarriesExecutionHarness(t *testing.T) {
 		{ID: "thread-1", Path: "a.go", Line: 10, Author: "alice", Body: "please rename this", CommentID: 111},
 	}
 	r, dataDir := requestdrivertest.StubPRReviewTestFixture(t, 1)
-	r.Harnesses = map[string]string{"execution": "pifork"}
+	r.Harnesses = map[string]string{"execution": "codex"}
 	pushed := stubPRReviewDeps(dp, t, forge.ReviewState{State: "OPEN", BlocksReadyThreads: threads, ActionableThreads: threads}, nil)
 
 	var capturedArgs []string
@@ -717,8 +717,8 @@ func TestRunCorrectiveRoundCarriesExecutionHarness(t *testing.T) {
 		t.Fatalf("advancePRReview: %v", err)
 	}
 
-	if got := requestdrivertest.ArgValue(capturedArgs, "-execution-harness"); got != "pifork" {
-		t.Errorf("-execution-harness = %q, want %q (from r.Harnesses[execution])", got, "pifork")
+	if got := requestdrivertest.ArgValue(capturedArgs, "-execution-harness"); got != "codex" {
+		t.Errorf("-execution-harness = %q, want %q (from r.Harnesses[execution])", got, "codex")
 	}
 }
 

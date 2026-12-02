@@ -455,7 +455,7 @@ var legacyRoutingKeys = []string{
 // (internal/prices/prices.yml) -- since 2026-09-28: a real provider price is
 // no longer a session-config knob at all, operator-set or defaulted.
 var legacyRoutingKeyHint = map[string]string{
-	"engine":                                "moved to roles.<role>.harness (pi or pifork; see USAGE_REFERENCE.md \"Model routes\")",
+	"engine":                                "moved to roles.<role>.harness (pi, codex or copilot; see USAGE_REFERENCE.md \"Model routes\")",
 	"relay_cost_per_input_token_micro_usd":  "moved to internal/prices/prices.yml (see USAGE_REFERENCE.md \"Model prices\")",
 	"relay_cost_per_output_token_micro_usd": "moved to internal/prices/prices.yml (see USAGE_REFERENCE.md \"Model prices\")",
 	"relay_image":                           "deleted with the inference relay (OpenShell is the sandbox runtime); remove this line",

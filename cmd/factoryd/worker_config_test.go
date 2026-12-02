@@ -109,22 +109,9 @@ func TestWorkerConfigRejectsResponsesWithoutWorkerModelWhenDoctorSkipped(t *test
 func TestWorkerConfigHasNoEngineFlag(t *testing.T) {
 	dp := newTestDeps(t)
 	isolateSessionConfig(t)
-	_, _, err := loadTestWorkerConfig(dp, []string{"-data-dir", t.TempDir(), "-skip-doctor", "-engine", "pifork", "-max-review-rounds", "0"})
+	_, _, err := loadTestWorkerConfig(dp, []string{"-data-dir", t.TempDir(), "-skip-doctor", "-engine", "codex", "-max-review-rounds", "0"})
 	if err == nil || !strings.Contains(err.Error(), "flag provided but not defined: -engine") {
 		t.Fatalf("workerMain -engine = %v, want the unknown-flag refusal", err)
-	}
-}
-
-// TestWorkerConfigRequiresSandboxImageForARoleHarnessThatNeedsOne: a session
-// whose execution role runs pifork without an explicit sandbox_image is
-// refused at startup, naming the role.
-func TestWorkerConfigRequiresSandboxImageForARoleHarnessThatNeedsOne(t *testing.T) {
-	dp := newTestDeps(t)
-	path := isolateSessionConfig(t)
-	writeSessionConfig(t, path, "roles:\n  execution:\n    model: m\n    harness: pifork\nmodels:\n  m:\n    id: gpt-x\n    routes: [r]\nroutes:\n  r:\n    credential_mode: static\n    upstream: https://r.example.invalid\n    credential_file: "+testRouteKeyPath("QR_TEST_KEY")+"\n")
-	_, _, err := loadTestWorkerConfig(dp, []string{"-data-dir", t.TempDir(), "-skip-doctor", "-max-review-rounds", "0"})
-	if err == nil || !strings.Contains(err.Error(), "roles.execution: harness pifork requires an explicit digest-pinned sandbox_image") {
-		t.Fatalf("workerMain = %v, want the role-naming sandbox image refusal", err)
 	}
 }
 

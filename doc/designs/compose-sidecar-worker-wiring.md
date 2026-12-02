@@ -48,8 +48,8 @@ worker:    bg-forward -- <command>
   machine reaches the sidecar with no configuration. A Kafka broker that
   advertises `localhost:<published port>` works too: the client's reconnect
   comes back through the same forward.
-- `bg-forward` (`cmd/bg-forward`) is baked into the worker image; the pifork
-  and project images build `FROM` it. It dials only the run's own services,
+- `bg-forward` (`cmd/bg-forward`) is baked into the worker image; the project
+  images build `FROM` it. It dials only the run's own services,
   which the worker's policy already admits by address, so it adds no route.
 - Not forwarded: a mapping with no host port (`"6379"`, a random host port)
   or a UDP one. Two services publishing the same host port reject the

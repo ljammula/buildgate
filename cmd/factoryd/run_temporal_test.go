@@ -38,7 +38,7 @@ func TestBuildRunWorkflowInputCarriesRoutesModeRelayFields(t *testing.T) {
 		DataDir:             dataDir,
 		BuildAppInterpreter: "/bin/sh",
 		BuildAppScript:      "/build_app.py",
-		Harness:             "pifork",
+		Harness:             "codex",
 		ReviewHarness:       "pi",
 		CodeReviewPolicy:    "off",
 		VerifyCommand:       "true",
@@ -52,8 +52,8 @@ func TestBuildRunWorkflowInputCarriesRoutesModeRelayFields(t *testing.T) {
 		ReviewRelayPolicy:   reviewPolicy,
 	}.workflowInput()
 
-	if input.Harness != "pifork" || input.ReviewHarness != "pi" {
-		t.Errorf("Harness = %q, ReviewHarness = %q, want the execution role's pifork and the review role's pi carried per execution", input.Harness, input.ReviewHarness)
+	if input.Harness != "codex" || input.ReviewHarness != "pi" {
+		t.Errorf("Harness = %q, ReviewHarness = %q, want the execution role's codex and the review role's pi carried per execution", input.Harness, input.ReviewHarness)
 	}
 	if input.RoutePolicy == nil || input.RoutePolicy.Route != "primary" {
 		t.Errorf("RoutePolicy.Route = %+v, want %q", input.RoutePolicy, "primary")

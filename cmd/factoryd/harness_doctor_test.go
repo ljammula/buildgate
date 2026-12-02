@@ -12,18 +12,18 @@ import (
 	"buildgate/internal/sessionconfig"
 )
 
-func TestDoctorChecksForPiforkRequiresImageAndModel(t *testing.T) {
+func TestDoctorChecksForCopilotRequiresWorkerModel(t *testing.T) {
 	t.Parallel()
 	settings := sessionconfig.DefaultSettings()
 	settings.Routes = map[string]sessionconfig.Route{
 		"local": {AllowNoCredential: true, Upstream: "https://model-a.example.invalid"},
 	}
 	settings.Models = map[string]sessionconfig.Model{
-		// No id: -- proves the "pifork worker model" check fires when
+		// No id: -- proves the "copilot worker model" check fires when
 		// the role's harness RequiresWorkerModel and the resolved model has no id.
 		"m": {Routes: []string{"local"}},
 	}
-	settings.Roles = &sessionconfig.Roles{Execution: &sessionconfig.RoleConfig{Model: "m", Harness: "pifork"}}
+	settings.Roles = &sessionconfig.Roles{Execution: &sessionconfig.RoleConfig{Model: "m", Harness: "copilot"}}
 	checks := doctorChecksFor(context.Background(), doctorInputs{
 		sandboxDocker: filepathDoesNotExist(t),
 		settings:      settings,
@@ -34,11 +34,8 @@ func TestDoctorChecksForPiforkRequiresImageAndModel(t *testing.T) {
 		names = append(names, check.Name)
 	}
 	joined := strings.Join(names, "\n")
-	if !strings.Contains(joined, "pifork worker image") {
-		t.Fatalf("doctor checks = %v, want the pifork worker-image check", names)
-	}
-	if !strings.Contains(joined, "pifork worker model") {
-		t.Fatalf("doctor checks = %v, want the pifork worker-model check", names)
+	if !strings.Contains(joined, "copilot worker model") {
+		t.Fatalf("doctor checks = %v, want the copilot worker-model check", names)
 	}
 }
 
@@ -59,7 +56,7 @@ func TestDoctorChecksForUnsupportedHarnessRefusesClosed(t *testing.T) {
 	if len(checks) != 1 || checks[0].Name != "harness" || checks[0].Err == nil {
 		t.Fatalf("doctor checks = %v, want a single failing \"harness\" check", checks)
 	}
-	if !strings.Contains(checks[0].Err.Error(), "pi, pifork") {
+	if !strings.Contains(checks[0].Err.Error(), "codex, copilot, pi") {
 		t.Fatalf("checks[0].Err = %v, want the registry's own message naming the valid harnesses", checks[0].Err)
 	}
 }
@@ -69,15 +66,15 @@ func TestDoctorChecksForUnsupportedHarnessRefusesClosed(t *testing.T) {
 func TestDoctorRoleHarnessSummaryNamesEachConfiguredRole(t *testing.T) {
 	t.Parallel()
 	s := sessionconfig.Settings{Roles: &sessionconfig.Roles{
-		Execution: &sessionconfig.RoleConfig{Model: "m", Harness: "pifork"},
+		Execution: &sessionconfig.RoleConfig{Model: "m", Harness: "copilot"},
 		Review:    &sessionconfig.RoleConfig{Model: "m"},
 	}}
-	if got, want := doctorRoleHarnessSummary(s), "execution: pifork, review: pi"; got != want {
+	if got, want := doctorRoleHarnessSummary(s), "execution: copilot, review: pi"; got != want {
 		t.Fatalf("doctorRoleHarnessSummary = %q, want %q", got, want)
 	}
 	var out strings.Builder
-	runDoctorChecks([]doctorCheck{{Name: "roles resolve", Detail: "execution: pifork"}}, &out)
-	if !strings.Contains(out.String(), "ok    roles resolve (execution: pifork)") {
+	runDoctorChecks([]doctorCheck{{Name: "roles resolve", Detail: "execution: copilot"}}, &out)
+	if !strings.Contains(out.String(), "ok    roles resolve (execution: copilot)") {
 		t.Fatalf("output = %q, want the harness detail printed on the ok line", out.String())
 	}
 }
@@ -91,20 +88,20 @@ func TestDoctorCheckHarnessInImageRunsTheBinary(t *testing.T) {
 	if err := writeExecutable(docker, []byte("#!/bin/sh\necho \"$@\" >> "+filepath.Join(dir, "argv")+"\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	pifork, _ := harness.Lookup("pifork")
-	if c := doctorCheckHarnessInImage(context.Background(), docker, "img@sha256:aa", pifork); c.Err != nil {
+	copilot, _ := harness.Lookup("copilot")
+	if c := doctorCheckHarnessInImage(context.Background(), docker, "img@sha256:aa", copilot); c.Err != nil {
 		t.Fatalf("check = %+v, want ok", c)
 	}
 	argv, _ := os.ReadFile(filepath.Join(dir, "argv"))
-	if !strings.Contains(string(argv), "pifork --version") {
-		t.Errorf("docker argv = %q, want it to run `pifork --version`", argv)
+	if !strings.Contains(string(argv), "copilot --version") {
+		t.Errorf("docker argv = %q, want it to run `copilot --version`", argv)
 	}
 	failing := filepath.Join(dir, "docker-fail")
-	if err := writeExecutable(failing, []byte("#!/bin/sh\necho 'pifork: not found'\nexit 127\n"), 0o755); err != nil {
+	if err := writeExecutable(failing, []byte("#!/bin/sh\necho 'copilot: not found'\nexit 127\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	c := doctorCheckHarnessInImage(context.Background(), failing, "img@sha256:aa", pifork)
-	if c.Err == nil || !strings.Contains(c.Err.Error(), "pifork --version") || c.Fix == "" {
+	c := doctorCheckHarnessInImage(context.Background(), failing, "img@sha256:aa", copilot)
+	if c.Err == nil || !strings.Contains(c.Err.Error(), "copilot --version") || c.Fix == "" {
 		t.Fatalf("check = %+v, want a failure naming the binary with a fix", c)
 	}
 }

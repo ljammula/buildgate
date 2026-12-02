@@ -9,11 +9,7 @@ import (
 
 // imageReuseCandidateKinds lists the image kinds whose buildgate.inputs-hash
 // label covers every real build input, so an unchanged hash really does mean
-// an unchanged image and skipping a rebuild is safe. pifork is deliberately
-// excluded: imageinputs.hash folds in only the worker hash
-// (internal/imageinputs/imageinputs.go), never the operator's own
-// Dockerfile or fork checkout, which live outside this repository -- a
-// change to either would hash the same and wrongly reuse a now-stale image.
+// an unchanged image and skipping a rebuild is safe.
 var imageReuseCandidateKinds = map[string]bool{
 	"worker":         true,
 	"meter":          true,
@@ -39,8 +35,7 @@ func imageReuseDecision(ctx context.Context, dockerBinary, kind, ref, freshHash 
 
 // imageReuseMain implements the hidden `factoryd image-reuse` subcommand:
 // reports whether a local image tag can skip its rebuild, used by the
-// Makefile's sandbox-image/meter-image/registry-proxy-image targets
-// (pifork-image never calls this -- see imageReuseCandidateKinds).
+// Makefile's sandbox-image/meter-image/registry-proxy-image targets.
 // Prints "reuse" to stdout when the build can be
 // skipped and nothing when it can't; both exit 0, so the Makefile branches
 // on stdout and a non-nil error means only a usage/flag mistake.

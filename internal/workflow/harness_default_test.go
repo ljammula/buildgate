@@ -111,7 +111,7 @@ func TestEmptyHarnessResolvesToPiInCommandAndEnvironment(t *testing.T) {
 	if len(executionHarnessEnv(in)) != 0 || len(reviewHarnessEnv(in)) != 0 {
 		t.Error("an empty harness got a worker environment, but resolves to pi")
 	}
-	if harnessArg(" pifork ") != "pifork" || harnessArg("bogus") != "bogus" {
-		t.Errorf("harnessArg canonicalisation wrong: %q %q", harnessArg(" pifork "), harnessArg("bogus"))
+	if harnessArg(" codex ") != "codex" || harnessArg("bogus") != "bogus" {
+		t.Errorf("harnessArg canonicalisation wrong: %q %q", harnessArg(" codex "), harnessArg("bogus"))
 	}
 }

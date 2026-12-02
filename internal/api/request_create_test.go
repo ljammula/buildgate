@@ -465,7 +465,7 @@ func TestAPICreateRequestHarnessesField(t *testing.T) {
 	workspace := initGitWorkspace(t, "app")
 	writeCreateTestFactoryYML(t, workspace, "verify_command: \"make ci-verify\"\n")
 	settings := createTestRoutesModeSettingsWithAllowedSonnet()
-	settings.Roles.Execution.AllowedHarnesses = []string{"pi", "pifork"}
+	settings.Roles.Execution.AllowedHarnesses = []string{"pi", "codex"}
 	server := NewServer(dataDir, WithOverrideToken("test-token"), WithWorkspaces([]string{workspace}), WithSessionRoles(settings))
 
 	post := func(harnesses string) *httptest.ResponseRecorder {
@@ -475,7 +475,7 @@ func TestAPICreateRequestHarnessesField(t *testing.T) {
 		return recorder
 	}
 
-	ok := post(`{"execution":"pifork"}`)
+	ok := post(`{"execution":"codex"}`)
 	if ok.Code != http.StatusCreated {
 		t.Fatalf("status = %d, want %d: %s", ok.Code, http.StatusCreated, ok.Body.String())
 	}
@@ -487,13 +487,13 @@ func TestAPICreateRequestHarnessesField(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reload request: %v", err)
 	}
-	if reloaded.Harnesses["execution"] != "pifork" {
-		t.Errorf("persisted Harnesses = %v, want execution=pifork", reloaded.Harnesses)
+	if reloaded.Harnesses["execution"] != "codex" {
+		t.Errorf("persisted Harnesses = %v, want execution=codex", reloaded.Harnesses)
 	}
 
-	bad := post(`{"planning":"pifork"}`)
+	bad := post(`{"planning":"codex"}`)
 	if bad.Code != http.StatusUnprocessableEntity || !strings.Contains(bad.Body.String(), "roles.planning") {
-		t.Errorf("planning=pifork: status = %d body = %s, want 422 refusing a harness the role does not allow", bad.Code, bad.Body.String())
+		t.Errorf("planning=codex: status = %d body = %s, want 422 refusing a harness the role does not allow", bad.Code, bad.Body.String())
 	}
 }
 

@@ -22,7 +22,7 @@ func TestIntegrationExecutionRoleHarnessReachesBuildAppArgvAndAttempt(t *testing
 		"routes:\n  litellm:\n    credential_mode: static\n    upstream: https://litellm.example.invalid\n    credential_file: " + testRouteKeyPath("INTEGRATION_HARNESS_TEST_KEY") + "\n" +
 		"models:\n  luna:\n    id: gpt-9000\n    api: openai-completions\n    routes: [litellm]\n" +
 		"  other:\n    id: gpt-9001\n    api: openai-completions\n    routes: [litellm]\n" +
-		"roles:\n  execution:\n    model: luna\n    harness: pifork\n    allowed_harnesses: [pifork, pi]\n" +
+		"roles:\n  execution:\n    model: luna\n    harness: copilot\n    allowed_harnesses: [copilot, pi]\n" +
 		"  review:\n    model: other\n    harness: pi\n"
 
 	for _, tc := range []struct {
@@ -30,7 +30,7 @@ func TestIntegrationExecutionRoleHarnessReachesBuildAppArgvAndAttempt(t *testing
 		extra []string
 		want  string
 	}{
-		{"role default", nil, "pifork"},
+		{"role default", nil, "copilot"},
 		{"per-run choice", []string{"-execution-harness", "pi"}, "pi"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

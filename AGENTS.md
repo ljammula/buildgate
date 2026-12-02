@@ -68,11 +68,11 @@ security boundary, not a bug.
 | `cmd/factoryd/` | The daemon's CLI entry points and subcommands (the dispatch table is `subcommands`, `cmd/factoryd/main.go`) |
 | `cmd/factoryd-meter/`, `cmd/registry-proxy/`, `cmd/bg-forward/` | The three other binaries, each built into an image: the spend meter the OpenShell supervisor calls, the per-run package-registry proxy, and the forwarder that gives a worker's `localhost` the run's Compose sidecars |
 | `internal/` | Go orchestration: run state machine, policy gates, sandbox launcher, Temporal workflows, evidence, release/kill-switch, request pipeline |
-| `agent/pi/` | Vendored build-loop scripts (Python) that `factoryd` shells out to, for every harness: each job passes its role's `--harness pi\|pifork\|codex\|copilot`, which selects the adapter in `scripts/harness_adapters.py`. Has its own `README.md` and test suite |
+| `agent/pi/` | Vendored build-loop scripts (Python) that `factoryd` shells out to, for every harness: each job passes its role's `--harness pi\|codex\|copilot`, which selects the adapter in `scripts/harness_adapters.py`. Has its own `README.md` and test suite |
 | `console/` | React + TypeScript operator console (Vite; Node 20+ and npm). Its own `README.md` is the module map and conventions |
 | `internal/operatorskill/buildgate/SKILL.md` | The `buildgate` agent skill operators install with `factoryd install-skill`: an allowlist of `factoryd` commands their Copilot/Claude Code/Codex may run. Embedded in the binary, so it must match the CLI of the same commit |
-| `doc/designs/` | Living design docs for shipped subsystems (e.g. the pifork harness) |
-| `scripts/` | What the `Makefile` targets run: the sharded test runner, install steps, and the live checks (`live-smoke.sh`, `live_round.py`, `proving-ground.sh`). Their own tests are `scripts/tests/` (the `*-test` make targets). `scripts/validation/` has its own `README.md` |
+| `doc/designs/` | Living design docs for shipped subsystems (e.g. the progress contract) |
+| `scripts/` | What the `Makefile` targets run: the sharded test runner, install steps, and the live checks (`live-smoke.sh`, `live_round.py`). Their own tests are `scripts/tests/` (the `*-test` make targets). `scripts/validation/` has its own `README.md` |
 | `testdata/fixtures/` | The small target repositories the live checks and integration tests build in. Not this module's source: the `internal/claims` scans of Go code skip every `testdata` directory. `TestNoPrivateNotesReferences` still reads every tracked file |
 | `embed.go`, `docker-compose.temporal.yml`, `docker-compose.openshell.yml`, `openshell-gateway.toml.tmpl` | The stack files at the repository root, embedded in the binary (`embed.go`) so `factoryd` can start Temporal and the OpenShell gateway from an installed binary |
 | `demo/`, `DEMO.md`, `assets/` | The demo page, recording and script README links to, and the brand images |
@@ -102,7 +102,7 @@ go doc ./internal/<package>                                       # the whole pa
 | A console screen or API route | `console/README.md`'s module layout; the route in `internal/api` |
 | A prompt a model job sends | `agent/pi/scripts/*.prompt.md`, and `agent/pi/README.md` |
 
-Dated, closed-out planning/review docs (gap analyses, proving-ground
+Dated, closed-out planning/review docs (gap analyses, validation
 run summaries, superseded plans) do not live in this repo. If you're
 about to write a dated `plan-YYYY-MM-DD-*.md` or a one-off validation
 record, keep it out of here. Don't cite such docs from code or docs
@@ -156,10 +156,6 @@ Test gotchas that have broken `main` before:
 - `make verify-live` fails loudly without Docker or the `temporal` CLI: it
   starts its own test Temporal server (below). On colima it roots scratch
   dirs under `~/buildgate` so the VM can see them.
-- `make proving-ground` runs the fixtures in
-  `scripts/proving-ground/fixtures.json`, each pinned to a `base_ref`, one at
-  a time. `PROVING_GROUND_TEMPORAL=<addr>` also runs each through Temporal as
-  a separate `path: temporal` row.
 - The `internal/claims` guards scan **tracked** files (`git ls-files`):
   `git add` a new file before running them. `TestNoPrivateNotesReferences`
   also rejects finding labels such as a capital letter plus a number unless
@@ -357,17 +353,11 @@ Record dated runs of the broader (not just the fast standing set)
 validation set as dated write-ups kept outside this repo — a rising number over
 successive runs is the signal this repository's pipeline is improving.
 
-`make baseline` (`scripts/baseline.py`) reads the run records under
-`BASELINE_DIRS` (default `~/buildgate` and `data`) and prints a one-shot
-acceptance rate over them, overall and per project, with rounds to green, the
-share of consecutive failed rounds that failed the same way, and the checks
-that quarantined runs. It counts every record it finds, smoke fixtures and
-fixtures built to fail included: read the per-project rows or pass `--project`.
-It makes no model call and gates nothing; run it before and after a change
-meant to move one of those numbers, and compare like with like (see its doc
-comment). `factoryd stats` shows the same numbers per repository for the
-current data dir (USAGE_REFERENCE's "Is it getting better");
-`make baseline` stays for several data dirs and older record shapes.
+`factoryd stats` prints the same numbers per repository for the data dir
+(one-shot acceptance rate, rounds to green, repeated failures, the checks that
+quarantined runs; USAGE_REFERENCE's "Is it getting better"). It makes no model
+call and gates nothing; run it before and after a change meant to move one of
+those numbers, and compare like with like.
 
 ## Conventions
 

@@ -21,7 +21,7 @@ type profileFixture struct {
 	roots map[string]string // profile name -> data dir
 }
 
-var profileRoutesYAML = "roles:\n  execution:\n    model: m\n    harness: pifork\nmodels:\n  m:\n    id: gpt-x\n    routes: [r]\nroutes:\n  r:\n    credential_mode: static\n    upstream: https://r.example.invalid\n    credential_file: " + testRouteKeyPath("PROFILE_TEST_KEY") + "\n"
+var profileRoutesYAML = "roles:\n  execution:\n    model: m\n    harness: copilot\nmodels:\n  m:\n    id: gpt-x\n    routes: [r]\nroutes:\n  r:\n    credential_mode: static\n    upstream: https://r.example.invalid\n    credential_file: " + testRouteKeyPath("PROFILE_TEST_KEY") + "\n"
 
 // newProfileFixture writes one profile per name (config.yml for "default")
 // under a fresh temp XDG dir, each with a distinct data dir, and clears
@@ -103,7 +103,7 @@ func TestUseListsProfilesWithActiveMarkerRouteAndLiveness(t *testing.T) {
 		if !strings.Contains(lines[i], f.roots[name]) {
 			t.Errorf("line %d lacks data dir %s: %s", i, f.roots[name], lines[i])
 		}
-		if !strings.Contains(lines[i], "static · gpt-x · pifork") {
+		if !strings.Contains(lines[i], "static · gpt-x · copilot") {
 			t.Errorf("line %d lacks route · model · harness: %s", i, lines[i])
 		}
 	}

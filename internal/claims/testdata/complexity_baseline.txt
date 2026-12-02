@@ -1,4 +1,4 @@
-40 cmd/factoryd/api_start.go apiStartStarter
+36 cmd/factoryd/api_start.go apiStartStarter
 33 cmd/factoryd/cost_cmd_test.go TestBuildCostReportAggregatesAcrossRequests
 42 cmd/factoryd/doctor.go doctorMain
 27 cmd/factoryd/doctor_list_models.go doctorListModels

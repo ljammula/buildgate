@@ -78,9 +78,6 @@ func TestWorkerImageCarriesEveryHarnessAtAnExactVersion(t *testing.T) {
 	// on the smoke line.
 	for _, name := range harness.Names() {
 		d, _ := harness.Lookup(name)
-		if d.RequiresSandboxImage {
-			continue
-		}
 		if !strings.Contains(text, "ln -s ") || !strings.Contains(text, "/usr/local/bin/"+d.Binary) {
 			t.Errorf("Dockerfile does not link harness binary %q into /usr/local/bin", d.Binary)
 		}

@@ -32,7 +32,6 @@ var uninstallImages = []string{
 	"localhost:5050/buildgate-worker:local",
 	"localhost:5050/factoryd-meter:local",
 	"localhost:5050/factoryd-registry-proxy:local",
-	"localhost:5050/buildgate-pifork:local",
 	"localhost:5050/project-worker:local",
 }
 

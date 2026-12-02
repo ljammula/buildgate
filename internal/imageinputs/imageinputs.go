@@ -30,11 +30,6 @@ var imagePaths = map[string][]string{
 	"worker":         {"internal/sandbox/Dockerfile", "go.mod", "go.sum", "cmd/bg-forward"},
 	"meter":          {"go.mod", "go.sum", "cmd/factoryd-meter", "internal/meter"},
 	"registry-proxy": {"go.mod", "go.sum", "cmd/registry-proxy", "internal/registryproxy"},
-	// A pifork image is the operator's own Dockerfile layered onto the
-	// worker image (ARG BASE_IMAGE). That Dockerfile and the fork live outside
-	// this repository, so the only input hashed is the worker's own hash,
-	// which Hash folds in below.
-	"pifork": {},
 }
 
 // Images lists every image name Hash accepts, sorted, for a caller (e.g.
@@ -52,37 +47,7 @@ func Images() []string {
 // inputs under repoRoot. Two checkouts with byte-identical inputs (in any
 // file order) produce the same hash; changing, adding, or removing a
 // single byte anywhere in those inputs changes it.
-//
-// For pifork, this always folds in the CURRENT checkout's own worker hash
-// (a recursive Hash(repoRoot, "worker") call) -- deliberately, even though
-// the image actually built may have used a different BASE_IMAGE (see
-// HashWithBase for that): this is the function the later staleness check
-// (image_staleness.go) uses, and it must compare a pifork image against
-// what the checkout would build *today*, so an old BASE_IMAGE that no
-// longer matches the checkout's own current worker inputs is correctly
-// reported stale.
 func Hash(repoRoot, image string) (string, error) {
-	return hash(repoRoot, image, "")
-}
-
-// HashWithBase is Hash, except for pifork it folds in baseInputsHash (the
-// actual BASE_IMAGE's own stamped buildgate.inputs-hash label) instead of
-// recomputing the current checkout's own worker hash. This is the
-// build-time hash: the Makefile's pifork-image target resolves BASE_IMAGE
-// (an explicit -sandbox-image, or a fresh `make sandbox-image` build),
-// reads that image's own stamped inputs-hash label via `docker image
-// inspect`, and passes it here (via the hidden `factoryd
-// image-inputs-hash -base-inputs-hash` flag) so the label actually
-// stamped onto the built image reflects the BASE_IMAGE really used, not
-// whatever the checkout's worker sources happen to hash to right now --
-// those can differ (an operator building from an explicit, older
-// BASE_IMAGE ref). baseInputsHash empty, or image not pifork, behaves
-// exactly like Hash.
-func HashWithBase(repoRoot, image, baseInputsHash string) (string, error) {
-	return hash(repoRoot, image, baseInputsHash)
-}
-
-func hash(repoRoot, image, baseInputsHash string) (string, error) {
 	paths, ok := imagePaths[image]
 	if !ok {
 		return "", fmt.Errorf("imageinputs: unknown image %q (want one of %s)", image, strings.Join(Images(), ", "))
@@ -94,17 +59,6 @@ func hash(repoRoot, image, baseInputsHash string) (string, error) {
 			return "", err
 		}
 		lines = append(lines, fileLines...)
-	}
-	if image == "pifork" {
-		workerHash := baseInputsHash
-		if workerHash == "" {
-			var err error
-			workerHash, err = Hash(repoRoot, "worker")
-			if err != nil {
-				return "", err
-			}
-		}
-		lines = append(lines, "worker "+workerHash)
 	}
 	// Sorted before hashing so the combined result never depends on
 	// filepath.WalkDir's own enumeration order or imagePaths' own

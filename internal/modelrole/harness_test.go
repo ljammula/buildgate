@@ -19,11 +19,11 @@ func TestSelectRouteHarnessDefaultsToPi(t *testing.T) {
 
 func TestSelectRouteHarnessFromRoleAndRequestChoice(t *testing.T) {
 	s := routesModeSettings()
-	s.Roles.Execution.Harness = "pifork"
-	s.Roles.Execution.AllowedHarnesses = []string{"pifork", "pi"}
+	s.Roles.Execution.Harness = "copilot"
+	s.Roles.Execution.AllowedHarnesses = []string{"copilot", "pi"}
 	sel, err := SelectRoute(s, RoleExecution, "", "", "", alwaysOK)
-	if err != nil || sel.Harness != "pifork" {
-		t.Fatalf("role default: sel.Harness = %q, err = %v, want pifork", sel.Harness, err)
+	if err != nil || sel.Harness != "copilot" {
+		t.Fatalf("role default: sel.Harness = %q, err = %v, want copilot", sel.Harness, err)
 	}
 	sel, err = SelectRoute(s, RoleExecution, "", "PI", "", alwaysOK)
 	if err != nil || sel.Harness != "pi" {
@@ -33,7 +33,7 @@ func TestSelectRouteHarnessFromRoleAndRequestChoice(t *testing.T) {
 
 func TestSelectRouteHarnessChoiceOutsideAllowedErrors(t *testing.T) {
 	s := routesModeSettings()
-	_, err := SelectRoute(s, RoleExecution, "", "pifork", "", alwaysOK)
+	_, err := SelectRoute(s, RoleExecution, "", "copilot", "", alwaysOK)
 	if err == nil || !strings.Contains(err.Error(), "roles.execution.allowed_harnesses") {
 		t.Fatalf("SelectRoute = %v, want a refusal naming roles.execution.allowed_harnesses", err)
 	}

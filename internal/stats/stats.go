@@ -5,10 +5,7 @@
 // a pure function of run records: nothing is stored, no model is called and
 // nothing is gated.
 //
-// scripts/baseline.py computes the same family of numbers over several data
-// directories and older record shapes; this package reads the run records of
-// one data directory as they are written now. Where a number is defined
-// differently, its field's doc comment says so.
+// It reads the run records of one data directory as they are written now.
 package stats
 
 import (
@@ -46,8 +43,7 @@ const (
 // followUpRun matches the suffix of a run that follows a ticket's own run: a
 // PR-review, conformity, corrective or advice round, each possibly with
 // -fix<N>, or a restack's replay run. The suffix follows the ticket's three-digit index, so a ticket
-// merely named "api-review1" keeps its name (the same rule as
-// scripts/baseline.py).
+// merely named "api-review1" keeps its name.
 var followUpRun = regexp.MustCompile(`(-\d{3})-(review|conformity|corrective|advice|restack)\d+(?:-fix\d+)?$`)
 
 // isPRReviewRound reports whether r is a PR-review round of its ticket. An
@@ -175,26 +171,21 @@ type Metrics struct {
 	// Tickets is the number of series.
 	Tickets int `json:"tickets"`
 	// OneShot is the series that have one run only, accepted with no override
-	// or rescue and at most one recorded build round. baseline.py counts a
-	// first run accepted without override or rescue, whatever followed or how
-	// many rounds it took.
+	// or rescue and at most one recorded build round.
 	OneShot     int      `json:"one_shot"`
 	OneShotRate *float64 `json:"one_shot_rate"`
-	// Accepted is the series whose last run is accepted. baseline.py has no
-	// such number.
+	// Accepted is the series whose last run is accepted.
 	Accepted     int      `json:"accepted"`
 	AcceptedRate *float64 `json:"accepted_rate"`
 	// RoundsToGreen is, over the accepted series that recorded any round, the
-	// build rounds summed across all its runs. baseline.py takes the rounds of
-	// each accepted run.
+	// build rounds summed across all its runs.
 	RoundsToGreen Spread `json:"rounds_to_green"`
 	// FailedRoundPairs is the consecutive failed rounds within one run.
 	FailedRoundPairs int `json:"failed_round_pairs"`
 	// ComparablePairs is the failed-round pairs whose two rounds both
 	// recorded a failure signature; SameFailurePairs is those whose
-	// signatures are equal. baseline.py also derives a signature from the
-	// build report for a round that recorded none and keeps recorded and
-	// derived pairs apart; this counts recorded signatures only.
+	// signatures are equal. Only recorded signatures
+	// count.
 	ComparablePairs  int `json:"comparable_pairs"`
 	SameFailurePairs int `json:"same_failure_pairs"`
 	// NoChangePairs is the failed-round pairs whose second round changed no
@@ -209,7 +200,7 @@ type Metrics struct {
 	HaltedBy         []Count    `json:"halted_by"`
 	CorrectiveBuilds Corrective `json:"corrective_builds"`
 	// PullRequests is the series that reached a pull request and those sent
-	// back after it. scripts/baseline.py has no such number.
+	// back after it.
 	PullRequests PullRequests `json:"pull_requests"`
 	// AdviceRounds counts the advice rounds' runs: ran and accepted (whether
 	// an accepted one was pushed is on the request, not the run).
@@ -262,7 +253,7 @@ func Compute(runs []*run.Run, opts Options) Report {
 	var kept []series
 	for _, s := range groupSeries(report.admit(runs, opts)) {
 		// A ticket whose first run is still in progress is not counted yet,
-		// whatever its later runs did (as in scripts/baseline.py); a later run
+		// whatever its later runs did; a later run
 		// still in progress is left out of its series.
 		if !finished(s.runs[0].State) || !inWindow(s.start, opts) {
 			continue

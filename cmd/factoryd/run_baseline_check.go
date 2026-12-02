@@ -120,7 +120,7 @@ func (tr *ticketRun) requireBaselineCommitAtBranchTip() error {
 }
 
 // finishBaselineCheck removes the check's run records first, so nothing that
-// counts runs (make baseline reads every runs/*/run.json under ~/buildgate)
+// counts runs (`factoryd stats` reads every runs/*/run.json)
 // ever counts a check, then the rest of its directory, unless the run halted:
 // a halt keeps the logs and names them. A check that reported a pass
 // (baselineCheckPassedMarker) calls recordPass first, which writes the

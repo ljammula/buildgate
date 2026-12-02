@@ -23,7 +23,7 @@ func TestValidateRoutingRejectsUnknownHarness(t *testing.T) {
 	s := routesModeSettings()
 	s.Roles.Execution.Harness = "nope"
 	err := ValidateRouting(s)
-	if err == nil || !strings.Contains(err.Error(), "roles.execution") || !strings.Contains(err.Error(), "codex, copilot, pi, pifork") {
+	if err == nil || !strings.Contains(err.Error(), "roles.execution") || !strings.Contains(err.Error(), "codex, copilot, pi") {
 		t.Fatalf("ValidateRouting = %v, want a refusal naming the role and the valid harnesses", err)
 	}
 	s = routesModeSettings()
@@ -33,15 +33,26 @@ func TestValidateRoutingRejectsUnknownHarness(t *testing.T) {
 	}
 }
 
-func TestValidateRoutingHarnessMustBeInAllowedHarnesses(t *testing.T) {
+// TestValidateRoutingRefusesTheRemovedPiforkHarness: a config that still names
+// the pifork harness goes through the unknown-harness refusal.
+func TestValidateRoutingRefusesTheRemovedPiforkHarness(t *testing.T) {
 	s := routesModeSettings()
 	s.Roles.Execution.Harness = "pifork"
+	err := ValidateRouting(s)
+	if err == nil || !strings.Contains(err.Error(), `unsupported harness "pifork"`) {
+		t.Fatalf("ValidateRouting = %v, want the unknown-harness refusal naming pifork", err)
+	}
+}
+
+func TestValidateRoutingHarnessMustBeInAllowedHarnesses(t *testing.T) {
+	s := routesModeSettings()
+	s.Roles.Execution.Harness = "copilot"
 	s.Roles.Execution.AllowedHarnesses = []string{"pi"}
 	err := ValidateRouting(s)
 	if err == nil || !strings.Contains(err.Error(), "allowed_harnesses") {
 		t.Fatalf("ValidateRouting = %v, want a refusal naming allowed_harnesses", err)
 	}
-	s.Roles.Execution.AllowedHarnesses = []string{"pi", "pifork"}
+	s.Roles.Execution.AllowedHarnesses = []string{"pi", "copilot"}
 	if err := ValidateRouting(s); err != nil {
 		t.Fatalf("ValidateRouting = %v, want nil", err)
 	}
@@ -108,14 +119,14 @@ func TestValidateRoutingCodexNeedsAResponsesRoute(t *testing.T) {
 
 func TestValidateRequestHarnesses(t *testing.T) {
 	s := routesModeSettingsWithPlanningAndAllowed()
-	s.Roles.Execution.AllowedHarnesses = []string{"pi", "pifork"}
+	s.Roles.Execution.AllowedHarnesses = []string{"pi", "copilot"}
 	s.Roles.Review = &RoleConfig{Model: "luna"}
 
 	if err := ValidateRequestHarnesses(s, nil); err != nil {
 		t.Fatalf("empty: %v", err)
 	}
-	if err := ValidateRequestHarnesses(s, map[string]string{"execution": "pifork"}); err != nil {
-		t.Fatalf("execution=pifork: %v, want nil", err)
+	if err := ValidateRequestHarnesses(s, map[string]string{"execution": "copilot"}); err != nil {
+		t.Fatalf("execution=copilot: %v, want nil", err)
 	}
 	if err := ValidateRequestHarnesses(s, map[string]string{"planning": "pi"}); err != nil {
 		t.Fatalf("planning=pi: %v, want nil (the default is always allowed)", err)
@@ -124,9 +135,9 @@ func TestValidateRequestHarnesses(t *testing.T) {
 		in   map[string]string
 		want string
 	}{
-		"outside allowed": {map[string]string{"planning": "pifork"}, "roles.planning.allowed_harnesses"},
+		"outside allowed": {map[string]string{"planning": "copilot"}, "roles.planning.allowed_harnesses"},
 		"review":          {map[string]string{"review": "pi"}, "never requester-selectable"},
-		"unknown":         {map[string]string{"execution": "nope"}, "pi, pifork"},
+		"unknown":         {map[string]string{"execution": "nope"}, "codex, copilot, pi"},
 		"unknown role":    {map[string]string{"other": "pi"}, "not selectable"},
 	} {
 		err := ValidateRequestHarnesses(s, tc.in)
@@ -141,7 +152,7 @@ func TestValidateRequestHarnesses(t *testing.T) {
 
 func TestLoadRefusesTheRetiredEngineKey(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(path, []byte("engine: pifork\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("engine: copilot\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	_, err := Load(path)
@@ -152,7 +163,7 @@ func TestLoadRefusesTheRetiredEngineKey(t *testing.T) {
 
 func TestLoadReadsRoleHarness(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	body := "roles:\n  execution:\n    model: luna\n    harness: pifork\n    allowed_harnesses: [pifork, pi]\n"
+	body := "roles:\n  execution:\n    model: luna\n    harness: copilot\n    allowed_harnesses: [copilot, pi]\n"
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +172,7 @@ func TestLoadReadsRoleHarness(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 	rc := cfg.Roles.Execution
-	if rc.Harness != "pifork" || len(rc.AllowedHarnesses) != 2 {
+	if rc.Harness != "copilot" || len(rc.AllowedHarnesses) != 2 {
 		t.Fatalf("role = %#v", rc)
 	}
 }

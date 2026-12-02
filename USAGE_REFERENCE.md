@@ -1520,7 +1520,7 @@ window keeps each request smaller).
 | `thinkingLevelMap.off: null` | The worker never sends thinking `disabled`, which Claude Opus 5.5 and Sonnet 5.5 refuse |
 | `maxTokens` | Pi caps a model it does not know at 16384 output tokens |
 
-Live-proven on the `pi` harness; `pifork` and `copilot` pass config
+Live-proven on the `pi` harness; `copilot` passes config
 validation with it but have not run it; `codex` speaks only
 `openai-responses`. Only a `static` route carries it, and the worker's
 network policy admits exactly `POST /v1/messages`. The meter reads Anthropic's request and usage shapes,
@@ -1801,7 +1801,7 @@ roles:
   `run -execution-model <escalation.model> -execution-thinking <level>`;
   `-execution-thinking` accepts only `roles.execution.thinking`, or, with the
   escalation's model, the escalation's level.
-- The coding-agent CLI (the harness: `pi` by default, or `pifork`, `codex`,
+- The coding-agent CLI (the harness: `pi` by default, or `codex`,
   `copilot`) is chosen
   per role: `roles.<role>.harness`, with `allowed_harnesses` the closed set a
   request may pick from (empty means just `[harness]`; `harness` must be in it).
@@ -1813,9 +1813,7 @@ roles:
   role's harness (build and corrective rounds: execution; review:
   review; spec and plan drafting: planning --
   a role with no `roles:` entry uses `pi`, except drafting/review jobs whose
-  role is unset, which run as the execution role). A role whose harness needs
-  its own worker image (`pifork`) requires an explicit digest-pinned
-  `sandbox_image`; for `codex` and `copilot` see "Codex and Copilot
+  role is unset, which run as the execution role). For `codex` and `copilot` see "Codex and Copilot
   harnesses"; the retired top-level `engine:` key is refused at load.
 - Any model in `roles.review`'s own `allowed` list resolving to the same
   **backend** as any model in `roles.execution.allowed` -- compared by
@@ -1886,37 +1884,6 @@ gpt-6-luna:
   (`models.<m>.cost_per_input_token_micro_usd`/
   `cost_per_output_token_micro_usd`) are refused at load, naming
   `internal/prices/prices.yml` as where pricing now lives.
-
-## pifork harness (opt-in)
-
-Pi is the default harness. `pifork` runs a fork of Pi from a worker image
-you build yourself (`make pifork-image PIFORK_DOCKERFILE=<your Dockerfile>`).
-Image contract, an example Dockerfile and containment:
-[`doc/designs/pifork-harness.md`](doc/designs/pifork-harness.md). Then:
-
-```yaml
-sandbox_image: localhost:5050/buildgate-pifork@sha256:<digest>
-routes:
-  copilot:
-    credential_mode: github-copilot
-models:
-  luna:
-    id: <usable Copilot model id>
-    # api: openai-responses   # only for a Responses-only model
-    routes: [copilot]
-    context_window: 131072
-roles:                  # harness is per role; repeat it on planning/review to run them on pifork too
-  execution:
-    model: luna
-    harness: pifork
-registry_proxy: true   # optional: npm/PyPI/Go/Maven/RubyGems via the run-scoped proxy
-```
-
-```sh
-factoryd doctor \
-  -sandbox-image localhost:5050/buildgate-pifork@sha256:<digest>
-factoryd worker
-```
 
 ## Codex and Copilot harnesses (opt-in)
 
@@ -2013,7 +1980,7 @@ launch of a model-backed job (build, review, spec/plan drafting)
   └─ host: resolve the job's role skills, snapshot them under the job's log dir,
            SHA-256 the snapshot ── a refusal below fails the launch
   └─ worker: snapshot mounted read-only at /inputs/skills
-       pi, pifork    --skill /inputs/skills/<name>
+       pi            --skill /inputs/skills/<name>
        codex, copilot fresh copy into <session home>/skills/<name> every round
                       (codex's own bundled skills are off)
 ```
@@ -2031,7 +1998,7 @@ skills, which the harness finds in `/workspace` itself.
 
 | Harness | Repo skills it loads | In which jobs |
 |---|---|---|
-| pi, pifork | `.agents/skills` (passed as `--skill`, at most 64; pi skips project skills on its own in non-interactive mode) | The build only. Review, spec drafting and planning take the operator's skills alone |
+| pi | `.agents/skills` (passed as `--skill`, at most 64; pi skips project skills on its own in non-interactive mode) | The build only. Review, spec drafting and planning take the operator's skills alone |
 | codex | `.agents/skills` | Every job: the CLI reads the folder itself |
 | copilot | `.agents/skills`, `.github/skills`, `.claude/skills` | Every job: the CLI reads the folders itself |
 
@@ -2100,10 +2067,7 @@ and no handoff or later build is told.
 The list of instruction paths is a table in the code: a harness that loads a
 path not on it is not covered. `make probe-instruction-paths` measures what
 the pinned `pi`, `codex` and `copilot` harnesses load from a workspace (no
-model call, no network) against that table, and `pifork` when
-`scripts/probe_instruction_paths.py --pifork-image <ref>` names an image with
-its launcher. A fork of `pi` that loads
-a path `pi` does not is measured only from the operator's own image.
+model call, no network) against that table.
 
 ## Repository memory (`factoryd memory`)
 
@@ -2211,7 +2175,7 @@ What stays, and who reads it:
 
 | Kept | Read by |
 |---|---|
-| `run.json`, `request.json` | `factoryd stats`, `status`, `watch`, `inspect`, `cost`, `scripts/baseline.py`, the console API, evidence |
+| `run.json`, `request.json` | `factoryd stats`, `status`, `watch`, `inspect`, `cost`, the console API, evidence |
 | Activity logs, `progress.jsonl`, `BUILD_EVIDENCE.json`, `diff.patch` | `logs`, `watch`, `inspect`'s triage sentence, the console |
 | `prompts/` | `factoryd logs -list`, the console's prompts view |
 | Every branch | The commits are the work; a pushed one is its pull request's, an unpushed retry branch may hold work nothing else has |
@@ -2267,24 +2231,24 @@ or PR-review round (a run named `<ticket>-corrective1`,
 A ticket belongs to the bucket its first run began in; buckets are UTC days,
 oldest first, empty ones kept, at most 26 (the newest).
 
-| Field | Definition | Against `scripts/baseline.py` |
-|---|---|---|
-| `tickets` | Series counted | Same |
-| `one_shot`, `one_shot_rate` | Series with one run only, accepted, no override or rescue, at most one recorded round. A round whose verify command failed and passed when the build ran it a second time on the unchanged workspace is a passed round, here and in `rounds_to_green` and a project's observations; the round's `verify_rerun` in the run's `BUILD_EVIDENCE.json` records it | baseline counts a first run accepted with no override or rescue, whatever followed or however many rounds it took |
-| `accepted`, `accepted_rate` | Series whose last run is accepted | Not in baseline |
-| `rounds_to_green` | Over accepted series that recorded a round: rounds summed across all its runs; `median` (mean of the two middle values for an even count) and nearest-rank `p90` | baseline takes the rounds of each accepted run |
-| `failed_round_pairs` | Consecutive failed rounds within one run | Same |
-| `comparable_pairs`, `same_failure_pairs` | Failed-round pairs whose rounds both recorded a failure signature, and those with equal signatures | baseline also derives a signature from the build report for older records and reports recorded and derived apart; stats counts recorded only |
-| `no_change_pairs` | Failed-round pairs whose second round changed no file | Same |
-| `quarantined_by` | Quarantined runs per failed check, a run once per check; a run with none counts under its reason code in brackets; at most 10, largest first | baseline lists every check |
-| `halted_by` | Halted runs per reason code, else the first line of the triage sentence; at most 10 | baseline lists every reason |
-| `corrective_builds` | `ran`: runs after a series' first, advice rounds and accepted restack replay runs (`<request>-<ticket>-restack<n>`; one that did not end accepted counts here and is its ticket's last run) left out; `accepted`: how many of them ended accepted | Not in baseline |
-| `pull_requests` | `opened`: series with an accepted run that recorded a pull request URL (a PR-review round does not count as the opener); `sent_back`: of those, series with a PR-review round (`-review<N>`) run after the first such run; `sent_back_rate`: `sent_back` over `opened`, null with none opened. Advice rounds are left out of both. Lower is better | Not in baseline |
-| `advice_rounds` | `ran`: advice rounds' runs (`<request>-<ticket>-advice<k>`), in their ticket's series but deciding nothing of its one-shot or accepted outcome or its pull request counts; `accepted`: how many ended accepted (whether one was pushed is on the request) | Not in baseline |
-| `spend` | Relay tokens and micro-USD summed over the runs' attempts, `runs_with_spend`, and cost per accepted series. Not drafting: `factoryd cost` is the full account | Not in baseline |
-| `sandbox_peak_memory` (`trend`: top level; `/stats`: in `overall` and each of `projects`) | Over every finished run of the counted series, one reading per sandbox (build, verify, gates, review, challenger), taken by the meter from the worker's cgroup before the sandbox is deleted and kept in the run's `sandbox_memory.jsonl`: `launches`; the `median_bytes` (mean of the two middle values for an even count), nearest-rank `p90_bytes` and `max_bytes` of the cgroup's `memory.peak`, which includes page cache and so reaches a sandbox's limit whenever the cache filled it (an upper bound, not what the command needed); `stall_known_launches`, `stalled_launches` (of those, the ones in which a task waited for memory at all) and `max_stall_ms` from `memory.pressure`: a limit that is short shows here. Needs cgroup v2 on Linux 5.19 or later; elsewhere nothing is recorded | Not in baseline |
-| `excluded_runs` | Runs whose ticket (or id) starts with `live-smoke-`; counted only without `-all` / `all=1` | baseline counts every record |
-| `unfinished` | Runs still in progress, left out | Same |
+| Field | Definition |
+|---|---|
+| `tickets` | Series counted |
+| `one_shot`, `one_shot_rate` | Series with one run only, accepted, no override or rescue, at most one recorded round. A round whose verify command failed and passed when the build ran it a second time on the unchanged workspace is a passed round, here and in `rounds_to_green` and a project's observations; the round's `verify_rerun` in the run's `BUILD_EVIDENCE.json` records it |
+| `accepted`, `accepted_rate` | Series whose last run is accepted |
+| `rounds_to_green` | Over accepted series that recorded a round: rounds summed across all its runs; `median` (mean of the two middle values for an even count) and nearest-rank `p90` |
+| `failed_round_pairs` | Consecutive failed rounds within one run |
+| `comparable_pairs`, `same_failure_pairs` | Failed-round pairs whose rounds both recorded a failure signature, and those with equal signatures |
+| `no_change_pairs` | Failed-round pairs whose second round changed no file |
+| `quarantined_by` | Quarantined runs per failed check, a run once per check; a run with none counts under its reason code in brackets; at most 10, largest first |
+| `halted_by` | Halted runs per reason code, else the first line of the triage sentence; at most 10 |
+| `corrective_builds` | `ran`: runs after a series' first, advice rounds and accepted restack replay runs (`<request>-<ticket>-restack<n>`; one that did not end accepted counts here and is its ticket's last run) left out; `accepted`: how many of them ended accepted |
+| `pull_requests` | `opened`: series with an accepted run that recorded a pull request URL (a PR-review round does not count as the opener); `sent_back`: of those, series with a PR-review round (`-review<N>`) run after the first such run; `sent_back_rate`: `sent_back` over `opened`, null with none opened. Advice rounds are left out of both. Lower is better |
+| `advice_rounds` | `ran`: advice rounds' runs (`<request>-<ticket>-advice<k>`), in their ticket's series but deciding nothing of its one-shot or accepted outcome or its pull request counts; `accepted`: how many ended accepted (whether one was pushed is on the request) |
+| `spend` | Relay tokens and micro-USD summed over the runs' attempts, `runs_with_spend`, and cost per accepted series. Not drafting: `factoryd cost` is the full account |
+| `sandbox_peak_memory` (`trend`: top level; `/stats`: in `overall` and each of `projects`) | Over every finished run of the counted series, one reading per sandbox (build, verify, gates, review, challenger), taken by the meter from the worker's cgroup before the sandbox is deleted and kept in the run's `sandbox_memory.jsonl`: `launches`; the `median_bytes` (mean of the two middle values for an even count), nearest-rank `p90_bytes` and `max_bytes` of the cgroup's `memory.peak`, which includes page cache and so reaches a sandbox's limit whenever the cache filled it (an upper bound, not what the command needed); `stall_known_launches`, `stalled_launches` (of those, the ones in which a task waited for memory at all) and `max_stall_ms` from `memory.pressure`: a limit that is short shows here. Needs cgroup v2 on Linux 5.19 or later; elsewhere nothing is recorded |
+| `excluded_runs` | Runs whose ticket (or id) starts with `live-smoke-`; counted only without `-all` / `all=1` |
+| `unfinished` | Runs still in progress, left out |
 
 | Flag | Meaning |
 |---|---|

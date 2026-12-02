@@ -1,4 +1,4 @@
-.PHONY: checks checks-test test-sharded-test meter-proto with-spinner-test console-walk test vet fmt-check verify verify-live coverage console-test console-build console-build-optional agent-pi-test ci install-prereqs install-prereqs-test live-smoke live-compose live-private-module live-install-cache live-smoke-results live-smoke-test live-round live-round-results live-round-test live-challenge live-challenge-test live-oversize live-oversize-test proving-ground proving-ground-results proving-ground-test baseline baseline-test install temporal-up local-images ghcr-images sandbox-image pifork-image project-sandbox-image meter-image openshell-images registry-proxy-image .local-registry probe-instruction-paths
+.PHONY: checks checks-test test-sharded-test meter-proto with-spinner-test console-walk test vet fmt-check verify verify-live coverage console-test console-build console-build-optional agent-pi-test ci install-prereqs install-prereqs-test live-smoke live-compose live-private-module live-install-cache live-smoke-results live-smoke-test live-round live-round-results live-round-test live-challenge live-challenge-test live-oversize live-oversize-test install temporal-up local-images ghcr-images sandbox-image project-sandbox-image meter-image openshell-images registry-proxy-image .local-registry probe-instruction-paths
 
 # source remains the default for development checkouts. Release users can
 # install the published, digest-pinned images with IMAGE_SOURCE=ghcr.
@@ -31,7 +31,7 @@ BUILD_CA_BUNDLE ?= $(eval export BUILD_CA_BUNDLE := $(shell go run ./cmd/factory
 # DOCKER_CONTEXT that contradicts the config; that refusal stops make. The
 # result is exported, so a sub-make does not ask again.
 FACTORYD_DOCKER_CONTEXT ?= $(eval export FACTORYD_DOCKER_CONTEXT := $(shell go run ./cmd/factoryd docker-context $(if $(FACTORYD_CONFIG),-config "$(firstword $(FACTORYD_CONFIG))") || echo '!'))$(if $(filter !,$(FACTORYD_DOCKER_CONTEXT)),$(error factoryd docker-context failed: see the line above))$(FACTORYD_DOCKER_CONTEXT)
-DOCKER_TARGETS = temporal-up local-images ghcr-images openshell-images .local-registry sandbox-image pifork-image meter-image registry-proxy-image project-sandbox-image
+DOCKER_TARGETS = temporal-up local-images ghcr-images openshell-images .local-registry sandbox-image meter-image registry-proxy-image project-sandbox-image
 $(DOCKER_TARGETS): export DOCKER_CONTEXT = $(FACTORYD_DOCKER_CONTEXT)
 
 # Without the proxy's CA, npm cannot verify the registry; under some Node
@@ -301,50 +301,6 @@ install-prereqs-test:
 with-spinner-test:
 	python3 -m unittest scripts/tests/test_with_spinner.py -v
 
-# proving-ground: the standing corpus of pre-approved ticket specs on
-# testdata/fixtures (scripts/proving-ground/fixtures.json, plus an operator's
-# own via PROVING_GROUND_EXTRA_FIXTURES), including deliberate
-# should-quarantine fixtures, driven one at a time through factoryd. Every run is auto-classified against its fixture's declared outcome
-# and appended to PROVING_GROUND_RESULTS_FILE; the confidence bar (false
-# accepts, factoryd-caused false quarantines, non-acceptance classification
-# coverage, one-shot acceptance rate) prints at the end. Needs Docker and a
-# working model route and sandbox runtime, each fixture's source repo, and makes
-# real model calls -- not part of verify or live-smoke. See
-# scripts/proving-ground.sh's own top-of-file comment; `scripts/proving-ground.sh
-# --list` and `make proving-ground-test` need neither.
-proving-ground:
-	scripts/proving-ground.sh
-
-# proving-ground-results prints recent recorded proving-ground runs, grouped
-# by run date/SHA, with the confidence bar for each group. Needs no Docker,
-# factoryd, or network.
-proving-ground-results:
-	scripts/proving-ground.sh --results
-
-# proving-ground-test: offline tests for the classifier (scripts/
-# proving_ground_lib.py), the fixtures file's own schema and every fixture's
-# ticket spec parse-ability (factoryd check-ticket), and proving-ground.sh's
-# result-recording plumbing against a stub FACTORYD_BIN -- no Docker, no real
-# factoryd route, no real fixture repos, no model calls. See
-# scripts/tests/test_proving_ground.py.
-proving-ground-test:
-	python3 -m unittest discover -s scripts/tests -p 'test_proving_ground.py' -v
-
-# baseline: what the recorded runs under BASELINE_DIRS say about how builds go:
-# one-shot acceptance rate, rounds to green, the share of consecutive failed
-# rounds with the same failure, and which checks quarantine runs, overall and
-# summarised per project. It counts every record, fixtures included. Reads
-# run records and the build report and progress feed beside them; needs no
-# Docker, factoryd or network and gates nothing. See scripts/baseline.py's
-# own top-of-file comment.
-BASELINE_DIRS ?= $(HOME)/buildgate data
-baseline:
-	python3 scripts/baseline.py $(BASELINE_DIRS)
-
-# baseline-test: offline tests for scripts/baseline.py.
-baseline-test:
-	python3 -m unittest scripts/tests/test_baseline.py -v
-
 # Brings up the local Temporal server (docker-compose.temporal.yml:
 # Postgres-backed, `restart: unless-stopped`) so it's already running by
 # the time `factoryd quickstart`/`<run>` looks for it at -temporal-address's
@@ -515,14 +471,14 @@ install: install-prereqs docker-buildx-check temporal-up local-images openshell-
 # doctor`/`quickstart` can tell whether this image is stale against the
 # checkout it was built from, and a buildgate.image=worker label
 # naming which kind of image this is to hash against -- Docker inherits
-# labels through FROM, so a derived image (project-sandbox-image,
-# pifork-image) must override this label with its own kind, or the
+# labels through FROM, so a derived image (project-sandbox-image)
+# must override this label with its own kind, or the
 # staleness check would wrongly hash it as a plain worker.
 #
 # Skips `docker build` when the hidden `factoryd image-reuse` subcommand
 # reports the local image already carries this exact inputs hash (see
 # cmd/factoryd/image_reuse.go for why that is safe for
-# worker/meter/registry-proxy but not pifork). The push still runs:
+# worker/meter/registry-proxy). The push still runs:
 # it is a no-op for an unchanged image, returns the same digest, and puts
 # the image back if the local registry lost it. FORCE_IMAGE_BUILD=1 always
 # rebuilds.
@@ -543,60 +499,6 @@ sandbox-image: .local-registry
 	digest="$$(printf '%s\n' "$$push_output" | grep -oE 'sha256:[0-9a-f]+' | tail -1)"; \
 	if [ -z "$$digest" ]; then echo "could not read a digest from docker push output" >&2; exit 1; fi; \
 	echo "localhost:5050/buildgate-worker@$$digest"
-
-# Builds a worker image for the pifork harness (a fork of Pi) from the
-# operator's own Dockerfile, on top of the plain sandbox worker image
-# (BASE_IMAGE; built fresh via `make sandbox-image` when left unset).
-# PIFORK_DOCKERFILE is mandatory; PIFORK_CONTEXT is the build context
-# (default: the Dockerfile's directory); PIFORK_BUILD_ARGS is passed to
-# `docker build` unchanged (build args, secrets). The Dockerfile starts with
-# `ARG BASE_IMAGE` / `FROM ${BASE_IMAGE}` and must meet the image contract in
-# doc/designs/pifork-harness.md. Nothing about the fork lives in this
-# repository, so the stamped inputs hash covers the base worker image only.
-pifork-image: .local-registry
-	@if [ -z "$(PIFORK_DOCKERFILE)" ]; then \
-	  echo "usage: make pifork-image PIFORK_DOCKERFILE=<your Dockerfile> [PIFORK_CONTEXT=<build context>] [PIFORK_BUILD_ARGS='--build-arg ...'] [BASE_IMAGE=<digest-pinned worker ref>]" >&2; exit 1; \
-	fi
-	@set -e; \
-	test -f "$(PIFORK_DOCKERFILE)" || { echo "$(PIFORK_DOCKERFILE) is not a readable Dockerfile" >&2; exit 1; }; \
-	context="$(PIFORK_CONTEXT)"; \
-	if [ -z "$$context" ]; then context="$$(dirname "$(PIFORK_DOCKERFILE)")"; fi; \
-	test -d "$$context" || { echo "$$context is not a directory" >&2; exit 1; }; \
-	base_image="$(BASE_IMAGE)"; \
-	if [ -z "$$base_image" ]; then \
-	  if ! sandbox_build_out="$$($(MAKE) sandbox-image)"; then \
-	    echo "make sandbox-image failed while resolving BASE_IMAGE:" >&2; \
-	    printf '%s\n' "$$sandbox_build_out" >&2; \
-	    exit 1; \
-	  fi; \
-	  base_image="$$(printf '%s\n' "$$sandbox_build_out" | tail -1)"; \
-	fi; \
-	case "$$base_image" in \
-	  *@sha256:*) ;; \
-	  *) echo "BASE_IMAGE resolved to \"$$base_image\", which is not a digest-pinned ref (@sha256:...)" >&2; exit 1 ;; \
-	esac; \
-	base_inputs_hash="$$(docker image inspect --format '{{ index .Config.Labels "buildgate.inputs-hash" }}' "$$base_image")"; \
-	if [ -z "$$base_inputs_hash" ] || [ "$$base_inputs_hash" = "<no value>" ]; then \
-	  base_inputs_hash="$$(docker image inspect --format '{{ index .Config.Labels "software-factory.inputs-hash" }}' "$$base_image")"; \
-	fi; \
-	if [ -z "$$base_inputs_hash" ] || [ "$$base_inputs_hash" = "<no value>" ]; then \
-	  echo "BASE_IMAGE $$base_image has no buildgate.inputs-hash label -- it wasn't built by this Makefile's own sandbox-image target, so the pifork image's stamped hash could not be tied to it" >&2; exit 1; \
-	fi; \
-	inputs_hash="$$(go run ./cmd/factoryd image-inputs-hash -repo-root . -base-inputs-hash "$$base_inputs_hash" pifork)"; \
-	if [ -z "$$inputs_hash" ]; then echo "image-inputs-hash failed or printed nothing for pifork" >&2; exit 1; fi; \
-	docker build --build-arg BASE_IMAGE="$$base_image" $(PIFORK_BUILD_ARGS) \
-	  --label buildgate.inputs-hash="$$inputs_hash" \
-	  --label buildgate.image=pifork \
-	  -f "$(PIFORK_DOCKERFILE)" -t localhost:5050/buildgate-pifork:local "$$context"; \
-	docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges --network none --user 65532 \
-	  --tmpfs /home/worker:rw,exec,nosuid,mode=1777,size=64m --env PI_CODING_AGENT_DIR=/home/worker/.pi/agent \
-	  --entrypoint /bin/sh localhost:5050/buildgate-pifork:local -c 'pifork --version' >/dev/null \
-	  || { echo "the built image does not run \`pifork --version\` as the worker (uid 65532, read-only root, no network): see the image contract in doc/designs/pifork-harness.md" >&2; exit 1; }; \
-	push_output="$$(docker push localhost:5050/buildgate-pifork:local)"; \
-	echo "$$push_output"; \
-	digest="$$(printf '%s\n' "$$push_output" | grep -oE 'sha256:[0-9a-f]+' | tail -1)"; \
-	if [ -z "$$digest" ]; then echo "could not read a digest from docker push output" >&2; exit 1; fi; \
-	echo "localhost:5050/buildgate-pifork@$$digest"
 
 # Builds buildgate's own meter image (internal/meter/Dockerfile) locally and
 # pushes it through the local registry above, printing a real, digest-pinned

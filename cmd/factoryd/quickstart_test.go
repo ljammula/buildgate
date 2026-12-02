@@ -392,7 +392,7 @@ func TestQuickstartBuildConfigNonInteractiveCopilotRequiresModelIDAndCredential(
 	dp := newTestDeps(t)
 	t.Setenv("GITHUB_COPILOT_TOKEN", "")
 	// HOME sandboxed to an empty temp dir so quickstartDetectCopilotLogin
-	// never discovers a real pi/pifork login on the machine running this
+	// never discovers a real pi login on the machine running this
 	// test (and never makes a real network call to list its models) --
 	// see quickstartDetectCopilotLogin's own doc comment.
 	t.Setenv("HOME", t.TempDir())
@@ -585,7 +585,7 @@ func TestQuickstartBuildConfigCopilotResponsesOnlyModelWithExplicitContextWindow
 // TestQuickstartBuildConfigCopilotWarnsWhenNoListingRan is the regression
 // test for the "could not verify (no listing)" warning: with no token
 // available from any source (-credential, GITHUB_COPILOT_TOKEN, or a
-// discovered pi/pifork login), the listing never runs at all, so
+// discovered pi login), the listing never runs at all, so
 // quickstart must warn that the worker API couldn't be verified instead
 // of silently writing an unverified completions config -- even though
 // this non-interactive case still ultimately fails on the later
@@ -927,38 +927,6 @@ func TestQuickstartOfferStaleRebuildExplicitRepoRootWinsOverImageSourceRoot(t *t
 	}
 	if len(*calls) != 1 || (*calls)[0][0] != explicitRoot {
 		t.Errorf("doctorMakeImage calls = %v, want repoRoot %q (the explicit -repo-root)", *calls, explicitRoot)
-	}
-}
-
-// TestQuickstartOfferStaleRebuildPiforkSandboxImageSkipsLocalImages is the
-// regression test for a real finding from adversarial review, 2026-09-25
-// (Round 2 of the ghcr-removal change): a stale pifork sandbox_image used
-// to trigger the same `make local-images` rebuild as a stale plain worker
-// image, which doesn't build pifork at all and would silently replace it
-// with a plain worker image. It must instead print the real
-// `make pifork-image` guidance and run nothing.
-func TestQuickstartOfferStaleRebuildPiforkSandboxImageSkipsLocalImages(t *testing.T) {
-	dp := newTestDeps(t)
-	sourceRoot := t.TempDir()
-	configDir := t.TempDir()
-	configPath := filepath.Join(configDir, "config.yml")
-	sandboxImage := "pifork-worker@sha256:" + strings.Repeat("a", 64)
-	writeSessionConfig(t, configPath, "sandbox_image: "+sandboxImage+"\n")
-	existing := &sessionconfig.Config{SandboxImage: &sandboxImage, ImageSourceRoot: &sourceRoot}
-	docker := writeFakeDockerLabels(t, "pifork", "some-hash")
-
-	calls := stubDoctorMakeImageWithConfigRewrite(dp, t, configPath, sandboxImage)
-	opts := &quickstartOptions{BuildImages: true, SandboxDocker: docker}
-	var out bytes.Buffer
-	err := quickstartOfferStaleRebuild(dp, opts, newQuickstartPrompter(strings.NewReader("")), &out, configPath, existing, []doctorCheck{staleImageCheck(sourceRoot)}, sandboxImage, sourceRoot)
-	if err != nil {
-		t.Fatalf("quickstartOfferStaleRebuild: %v", err)
-	}
-	if len(*calls) != 0 {
-		t.Fatalf("doctorMakeImage calls = %v, want none -- `make local-images` must never rebuild a pifork sandbox_image", *calls)
-	}
-	if !strings.Contains(out.String(), "make pifork-image") {
-		t.Errorf("output = %q, want it to name `make pifork-image`", out.String())
 	}
 }
 

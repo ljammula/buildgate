@@ -31,8 +31,6 @@ read gets its chance).
     python3 scripts/probe_instruction_paths.py --list     # candidates, no Docker
     --image REF       worker image (default: sandbox_image in
                       ~/.config/factoryd/config.yml)
-    --pifork-image REF  image that carries the `pifork` launcher (without it
-                      pifork is not probed)
     --harness NAME    probe only this harness (repeatable)
     --write-fixture PATH  rewrite agent/pi/tests/fixtures/instruction_paths.json
                       from the result (a harness not probed keeps its entry)
@@ -58,11 +56,11 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GO_TABLE = ROOT / "internal" / "sandbox" / "review_instructions.go"
 SCRATCH = pathlib.Path("~/buildgate/instruction-probe").expanduser()
-HARNESSES = ("pi", "pifork", "codex", "copilot")
+HARNESSES = ("pi", "codex", "copilot")
 TURNS = ("review", "build", "lazy", "control")
 # The turn kinds a table path is judged on: what a buildgate turn really gets.
 REAL_TURNS = ("review", "build", "lazy")
-APIS = {"pi": "openai-completions", "pifork": "openai-completions", "codex": "openai-responses", "copilot": "openai-completions"}
+APIS = {"pi": "openai-completions", "codex": "openai-responses", "copilot": "openai-completions"}
 TIMEOUT_S = 240
 LAZY_FILE = "pkg/lazy.txt"
 
@@ -402,9 +400,7 @@ FIXTURE_NOTE = ("Instruction paths each harness loads from a workspace, measured
 	"is .github/instructions. source probed means measured; documented means read from the harness documentation. "
 	"trust_gated lists table paths a harness loads only when the project is trusted, which a worker turn never grants. "
 	"uncovered lists paths outside the review snapshot's table that a harness loaded in a worker turn, "
-	"uncovered_trust_gated those it loads only in a trusted project. pifork is the operator's own fork of pi, outside "
-	"this repository: it was measured as buildgate launches it, with the pinned pi behind the image contract's launcher, "
-	"so what a fork adds to pi's own loading is not measured. unprobed lists the table paths no probed harness was "
+	"uncovered_trust_gated those it loads only in a trusted project. unprobed lists the table paths no probed harness was "
 	"observed loading.")
 
 
@@ -717,7 +713,6 @@ def main():
 	ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
 	ap.add_argument("--list", action="store_true")
 	ap.add_argument("--image")
-	ap.add_argument("--pifork-image")
 	ap.add_argument("--harness", action="append", choices=HARNESSES)
 	ap.add_argument("--mode", default="text", choices=("fail", "text", "tool"))
 	ap.add_argument("--inner", action="store_true")
@@ -753,16 +748,15 @@ def main():
 	image = args.image or default_image()
 	result = {"image": image, "candidates": [{k: c[k] for k in ("slug", "path", "kind", "table_path")} for c in candidates], "harnesses": {}}
 	for harness in args.harness or HARNESSES:
-		h_image = args.pifork_image if harness == "pifork" else image
-		entry = {"version": image_version(h_image, harness) if h_image else None, "turns": {}}
+		entry = {"version": image_version(image, harness) if image else None, "turns": {}}
 		result["harnesses"][harness] = entry
-		if h_image is None or not has_launcher(h_image, harness):
-			entry["skipped"] = "no image carrying the `pifork` launcher" if harness == "pifork" else f"no {harness} launcher in the image"
+		if image is None or not has_launcher(image, harness):
+			entry["skipped"] = f"no {harness} launcher in the image"
 			print(f"{harness}: skipped ({entry['skipped']})", file=sys.stderr)
 			continue
 		for turn in TURNS:
 			mode = "tool" if turn == "lazy" else args.mode
-			obs = run_one(h_image, harness, turn, candidates, mode, SCRATCH)
+			obs = run_one(image, harness, turn, candidates, mode, SCRATCH)
 			entry["turns"][turn] = obs
 			summary = {v: (r["exit"], r["model_requests"]) for v, r in obs["runs"].items()}
 			print(f"{harness}/{turn}: (exit, model requests) per variant {summary}", file=sys.stderr)

@@ -1,5 +1,5 @@
 // Package verify holds the reference-oracle check for the
-// json-merge-patch-rfc7396 proving-ground ticket (differential/
+// json-merge-patch-rfc7396 ticket (differential/
 // reference-oracle testing).
 //
 // This file is NOT agent-authored and is NOT in the ticket's

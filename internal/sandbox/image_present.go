@@ -9,7 +9,7 @@ import (
 // LocalRegistryHost is the host:port every image ref this repo builds
 // names for the local, insecure Docker registry the Makefile's own
 // .local-registry target runs on this machine -- see .local-registry and
-// the sandbox-image/pifork-image/meter-image/
+// the sandbox-image/meter-image/
 // registry-proxy-image targets, which all push through it under this
 // exact host:port. It is the only registry host ImagePresent is ever
 // allowed to pull from.

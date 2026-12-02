@@ -25,7 +25,7 @@ models:
 roles:
   execution:
     model: luna
-    harness: pifork
+    harness: codex
   review:
     model: luna
     allow_shared_model: true
@@ -34,7 +34,7 @@ roles:
 		t.Fatal(err)
 	}
 	got := strings.Join(rolesStatusLines(path), "\n")
-	want := "execution: luna (gpt-5.6-luna, harness pifork)\nreview: luna (gpt-5.6-luna, harness pi)"
+	want := "execution: luna (gpt-5.6-luna, harness codex)\nreview: luna (gpt-5.6-luna, harness pi)"
 	if got != want {
 		t.Errorf("rolesStatusLines() = %q, want %q", got, want)
 	}
@@ -45,10 +45,10 @@ roles:
 // recorded before Attempt.Harness existed.
 func TestRelayModelEffortLineNamesTheAttemptsHarness(t *testing.T) {
 	got := relayModelEffortLine([]run.Attempt{
-		{Kind: "build", RelayWorkerModelID: "gpt-5.6-luna", Harness: "pifork", RelayReasoningEffort: "medium"},
+		{Kind: "build", RelayWorkerModelID: "gpt-5.6-luna", Harness: "codex", RelayReasoningEffort: "medium"},
 		{Kind: "spec_conformity", RelayWorkerModelID: "gpt-5.6-luna", RelayReasoningEffort: "max"},
 	})
-	want := "build gpt-5.6-luna via pifork (effort medium) · spec_conformity gpt-5.6-luna (effort max)"
+	want := "build gpt-5.6-luna via codex (effort medium) · spec_conformity gpt-5.6-luna (effort max)"
 	if got != want {
 		t.Errorf("relayModelEffortLine() = %q, want %q", got, want)
 	}

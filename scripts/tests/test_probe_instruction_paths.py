@@ -139,7 +139,7 @@ class Fixture(unittest.TestCase):
 			"build": {"outcomes": {"agents": "request", "pi-x": no, "hooks": no, "other": "request"}},
 			"control": {"outcomes": {"agents": "request", "pi-x": "request", "hooks": "executed", "other": no}},
 		}
-		result = {"candidates": cands, "harnesses": {"pi": {"version": "0.9.1", "turns": turns}, "pifork": {"version": None, "turns": {}}}}
+		result = {"candidates": cands, "harnesses": {"pi": {"version": "0.9.1", "turns": turns}, "copilot": {"version": None, "turns": {}}}}
 		old = {n: {"version": "1.2.3", "source": "documented", "paths": ["AGENTS.md"]} for n in probe.HARNESSES}
 		fixture = probe.fixture_from_result(result, TABLE, old)
 		self.assertEqual(fixture["pi"]["source"], "probed")
@@ -147,7 +147,7 @@ class Fixture(unittest.TestCase):
 		self.assertEqual(fixture["pi"]["paths"], ["AGENTS.md"])
 		self.assertEqual(fixture["pi"]["trust_gated"], [".pi", ".github/hooks"])
 		self.assertEqual(fixture["pi"]["uncovered"], [{"path": ".cursorrules", "turns": ["build"], "how": ["request"]}])
-		self.assertEqual(fixture["pifork"], old["pifork"])
+		self.assertEqual(fixture["copilot"], old["copilot"])
 		self.assertEqual(fixture["codex"], old["codex"])
 		self.assertNotIn("AGENTS.md", fixture["unprobed"])
 		self.assertIn(".mcp.json", fixture["unprobed"])

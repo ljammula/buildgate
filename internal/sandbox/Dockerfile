@@ -36,7 +36,7 @@ FROM golang@sha256:9fdc884aacc3bec89b20ffc69f4bb369c78210e3e4f600387b5128b12c199
 # bg-forward (cmd/bg-forward): wraps the worker command when the run's
 # compose file publishes ports, so localhost:<published port> reaches the
 # sidecar. Standard library only; static, so the final image needs nothing
-# else for it. The pifork and project images build FROM this one.
+# else for it. The project images build FROM this one.
 FROM golang AS bg-forward
 WORKDIR /src
 COPY go.mod go.sum ./

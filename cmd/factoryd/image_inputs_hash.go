@@ -19,9 +19,8 @@ import (
 func imageInputsHashMain(args []string) error {
 	flags := flag.NewFlagSet("image-inputs-hash", flag.ContinueOnError)
 	repoRoot := flags.String("repo-root", "", "this repository's checkout; defaults to $FACTORYD_REPO_ROOT, then the running binary's parent directory when that holds the Makefile")
-	baseInputsHash := flags.String("base-inputs-hash", "", "pifork only: the actual BASE_IMAGE's own stamped buildgate.inputs-hash label (read via `docker image inspect`), folded in instead of recomputing the current checkout's own worker hash -- see imageinputs.HashWithBase's own doc comment for why. Ignored for worker/relay/registry-proxy.")
 	flags.Usage = func() {
-		fmt.Fprintf(flags.Output(), "usage: factoryd image-inputs-hash [-repo-root <path>] [-base-inputs-hash <hash>] <%s>\n", strings.Join(imageinputs.Images(), "|"))
+		fmt.Fprintf(flags.Output(), "usage: factoryd image-inputs-hash [-repo-root <path>] <%s>\n", strings.Join(imageinputs.Images(), "|"))
 	}
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -42,7 +41,7 @@ func imageInputsHashMain(args []string) error {
 		root = resolved
 	}
 
-	hash, err := imageinputs.HashWithBase(root, image, *baseInputsHash)
+	hash, err := imageinputs.Hash(root, image)
 	if err != nil {
 		return err
 	}

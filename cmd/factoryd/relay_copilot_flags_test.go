@@ -60,7 +60,7 @@ func TestRunMainWithReadyRefusesInvalidRolesBlock(t *testing.T) {
 	}
 }
 
-func TestRunMainWithReadyUsesPiforkSessionDefaults(t *testing.T) {
+func TestRunMainWithReadyUsesCopilotSessionDefaults(t *testing.T) {
 	dp := newTestDeps(t)
 	t.Setenv("GITHUB_COPILOT_TOKEN", "")
 	configPath := isolateSessionConfig(t)
@@ -76,20 +76,20 @@ models:
 roles:
   execution:
     model: m
-    harness: pifork
+    harness: copilot
 `)
 	err := runMainWithReady(dp, context.Background(), []string{
 		"-ticket", "t", "-workspace", "/does/not/exist", "-spec", "/does/not/exist",
 	}, nil)
 	if err == nil {
-		t.Fatal("runMainWithReady with pifork session defaults: err = nil, want a host-only Copilot auth failure")
+		t.Fatal("runMainWithReady with copilot session defaults: err = nil, want a host-only Copilot auth failure")
 	}
 	if strings.Contains(err.Error(), "entitled-copilot-model") {
 		t.Fatalf("runMainWithReady error leaked the configured model id: error = %v", err)
 	}
 }
 
-func TestRunMainWithReadyPreservesPiforkSessionRelayPath(t *testing.T) {
+func TestRunMainWithReadyPreservesCopilotSessionRelayPath(t *testing.T) {
 	dp := newTestDeps(t)
 	t.Setenv("GITHUB_COPILOT_TOKEN", "test-token")
 	configPath := isolateSessionConfig(t)
@@ -107,7 +107,7 @@ models:
 roles:
   execution:
     model: m
-    harness: pifork
+    harness: copilot
 `)
 	err := runMainWithReady(dp, context.Background(), []string{
 		"-ticket", "t", "-workspace", "/does/not/exist", "-spec", "/does/not/exist",
@@ -123,7 +123,7 @@ roles:
 	// refusal names the configured route, not by asserting on
 	// ErrNoRouteAvailable.
 	if err == nil || !strings.Contains(err.Error(), "copilot") {
-		t.Fatalf("runMainWithReady with a pifork session relay path: error = %v, want a refusal naming the configured route", err)
+		t.Fatalf("runMainWithReady with a copilot session relay path: error = %v, want a refusal naming the configured route", err)
 	}
 }
 

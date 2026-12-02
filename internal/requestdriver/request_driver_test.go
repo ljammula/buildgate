@@ -474,13 +474,13 @@ func TestBuildRequestBuildArgsCarriesRequestHarness(t *testing.T) {
 	ticket := request.Ticket{Index: 1, SpecPath: specPath}
 	cfg := requestdriver.WorkerConfig{}
 
-	withOverrides := &request.Request{ID: "req-1", Workspace: "/repos/app", Project: "app", Harnesses: map[string]string{"execution": "pifork", "planning": "pi"}}
+	withOverrides := &request.Request{ID: "req-1", Workspace: "/repos/app", Project: "app", Harnesses: map[string]string{"execution": "codex", "planning": "pi"}}
 	args, err := requestdriver.BuildRequestBuildArgs("data", withOverrides, ticket, cfg)
 	if err != nil {
 		t.Fatalf("buildRequestBuildArgs: %v", err)
 	}
-	if !requestdrivertest.ContainsArg(args, "-execution-harness", "pifork") {
-		t.Errorf("args = %v, want -execution-harness pifork", args)
+	if !requestdrivertest.ContainsArg(args, "-execution-harness", "codex") {
+		t.Errorf("args = %v, want -execution-harness codex", args)
 	}
 
 	unset := &request.Request{ID: "req-2", Workspace: "/repos/app", Project: "app"}

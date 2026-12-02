@@ -18,7 +18,7 @@ local-model-bench (commits 8531917/dfe4620), generalized from
 
 Usage:
     python3 build_app.py --workspace /path/to/app --spec spec.md \
-        [--max-rounds 3] [--timeout-minutes 45] [--harness pi|pifork]
+        [--max-rounds 3] [--timeout-minutes 45] [--harness pi|codex|copilot]
 
 The installed Pi thinking policy is inherited by default. `--review-policy`
 defaults to advisory: the whole-diff reviewer is recorded when present, but

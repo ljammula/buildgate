@@ -64,16 +64,13 @@ func TestImageReuseDecisionForceAlwaysBuilds(t *testing.T) {
 	}
 }
 
-func TestImageReuseDecisionPiforkNeverReused(t *testing.T) {
+func TestImageReuseDecisionProjectNeverReused(t *testing.T) {
 	t.Parallel()
-	// pifork's inputs hash ignores its build-time version args (see
-	// imageReuseCandidateKinds' own doc comment) -- reuse must never be
-	// offered for it even when the label matches.
+	// A project image's inputs are not in the inputs hash, so reuse must
+	// never be offered for it even when the label matches.
 	docker := writeFakeDockerReuse(t, "samehash")
-	for _, kind := range []string{"pifork"} {
-		if imageReuseDecision(context.Background(), docker, kind, "localhost:5050/buildgate-"+kind+":local", "samehash", false) {
-			t.Errorf("%s: reuse = true, want false: version build args aren't in the inputs hash", kind)
-		}
+	if imageReuseDecision(context.Background(), docker, "project", "localhost:5050/project-worker:local", "samehash", false) {
+		t.Error("project: reuse = true, want false: a project image is not covered by the inputs hash")
 	}
 }
 

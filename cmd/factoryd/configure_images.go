@@ -199,13 +199,11 @@ func configureImagesAt(path string, f configureImagesFlags, w io.Writer) error {
 // to the make target that actually rebuilds an image of that kind. Never
 // "local-images": that target only rebuilds the plain worker/relay/
 // registry-proxy trio (Makefile's own local-images), and running it against
-// a project/pifork sandbox_image would silently replace it with a plain
+// a project sandbox_image would silently replace it with a plain
 // worker image, discarding whatever project dependencies or engine
 // packaging it was built with.
 func nonWorkerRebuildTarget(kind string) string {
 	switch kind {
-	case "pifork":
-		return "pifork-image"
 	case projectImageKind:
 		return "project-sandbox-image"
 	default:
@@ -222,8 +220,8 @@ func nonWorkerRebuildTarget(kind string) string {
 // image it just built (Makefile's own local-images target) and calls this
 // command with it -- correct for an operator whose sandbox_image is
 // already that plain worker, but wrong for one who deliberately configured
-// a project or pifork sandbox_image: local-images doesn't build either of
-// those, so blindly overwriting would silently downgrade the
+// a project sandbox_image: local-images doesn't build it,
+// so blindly overwriting would silently downgrade the
 // configured image to a plain worker on every `make install` re-run. This
 // centralizes the fix here rather than in quickstart/local-images
 // separately, so a bare `factoryd configure-images -sandbox-image ...`
@@ -233,7 +231,7 @@ func nonWorkerRebuildTarget(kind string) string {
 // labels).
 //
 // A retiredImageKind ("copilot") sandbox_image is the one non-worker kind
-// this deliberately does NOT keep: unlike project/pifork, there is no
+// this deliberately does NOT keep: unlike project, there is no
 // `make copilot-image` any more to rebuild it with (the copilot harness itself
 // is gone) and nothing would ever un-stale or
 // replace it if left alone, so it is treated like "worker" (safe,

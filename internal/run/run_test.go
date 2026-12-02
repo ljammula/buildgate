@@ -1230,7 +1230,7 @@ func TestRunHarnessEvalNilWithoutAgentEvidenceStillSumsAttempts(t *testing.T) {
 			{Kind: "build", RelayConsumedInputTokens: 7, RelayConsumedOutputTokens: 3},
 		},
 	}
-	got := BuildHarnessEval(r, "pifork")
+	got := BuildHarnessEval(r, "codex")
 	if got == nil {
 		t.Fatal("BuildHarnessEval() = nil, want a populated HarnessEval (harness alone is enough)")
 	}
@@ -1292,16 +1292,16 @@ func TestListByRequestIDGroupsByRequestAndSkipsUntagged(t *testing.T) {
 // behavior: a recorded harness round-trips, and an attempt recorded before the
 // field existed marshals without the key.
 func TestAttemptHarnessRoundTrip(t *testing.T) {
-	got, err := json.Marshal(Attempt{Kind: "build", Role: AttemptRoleExecution, Harness: "pifork"})
+	got, err := json.Marshal(Attempt{Kind: "build", Role: AttemptRoleExecution, Harness: "codex"})
 	if err != nil {
 		t.Fatalf("Marshal: %v", err)
 	}
-	if !strings.Contains(string(got), `"harness":"pifork"`) {
+	if !strings.Contains(string(got), `"harness":"codex"`) {
 		t.Fatalf("Marshal = %s, want the harness key", got)
 	}
 	var back Attempt
-	if err := json.Unmarshal(got, &back); err != nil || back.Harness != "pifork" {
-		t.Fatalf("round trip = %+v, %v, want Harness pifork", back, err)
+	if err := json.Unmarshal(got, &back); err != nil || back.Harness != "codex" {
+		t.Fatalf("round trip = %+v, %v, want Harness codex", back, err)
 	}
 	legacy, err := json.Marshal(Attempt{Kind: "build"})
 	if err != nil {

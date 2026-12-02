@@ -722,26 +722,13 @@ func TestBuildActivityArgsOmitsThinkingWhenEmpty(t *testing.T) {
 // carries the execution role's, every review step the review role's, and the
 // two can differ inside one execution.
 func TestBuildAndReviewArgsCarryTheirOwnRolesHarness(t *testing.T) {
-	got := buildActivityArgs("/path/build_app.py", "/ws", "/ws/spec.md", 3, 45, "deadbeef", "", "", "", "pifork")
-	if n := len(got); n < 2 || got[n-2] != "--harness" || got[n-1] != "pifork" {
-		t.Fatalf("buildActivityArgs() = %v, want it to end with --harness pifork", got)
+	got := buildActivityArgs("/path/build_app.py", "/ws", "/ws/spec.md", 3, 45, "deadbeef", "", "", "", "codex")
+	if n := len(got); n < 2 || got[n-2] != "--harness" || got[n-1] != "codex" {
+		t.Fatalf("buildActivityArgs() = %v, want it to end with --harness codex", got)
 	}
-	in := ReviewStepInput{RunWorkflowInput: RunWorkflowInput{Harness: "pifork", ReviewHarness: "pi"}}
+	in := ReviewStepInput{RunWorkflowInput: RunWorkflowInput{Harness: "codex", ReviewHarness: "pi"}}
 	args := reviewStepArgs(in, "/path/script.py")
 	if n := len(args); n < 2 || args[n-2] != "--harness" || args[n-1] != "pi" {
 		t.Errorf("reviewStepArgs = %v, want it to end with --harness pi (the review role's, not the execution role's)", args)
-	}
-}
-
-// TestWorkerEnvComesFromTheJobsOwnHarness pins the per-role worker
-// environment: the execution role's pifork harness gives the build worker
-// pifork's environment while the review role's pi harness adds none.
-func TestWorkerEnvComesFromTheJobsOwnHarness(t *testing.T) {
-	in := RunWorkflowInput{Harness: "pifork", ReviewHarness: "pi"}
-	if env := executionHarnessEnv(in); len(env) == 0 || env[0] != "PI_CODING_AGENT_DIR=/home/worker/.pi/agent" {
-		t.Errorf("executionHarnessEnv = %v, want pifork's worker environment", env)
-	}
-	if env := reviewHarnessEnv(in); len(env) != 0 {
-		t.Errorf("reviewHarnessEnv = %v, want none for pi", env)
 	}
 }

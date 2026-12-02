@@ -584,22 +584,22 @@ class MountedSkillsTests(unittest.TestCase):
 
 	def test_absent_or_empty_mount_adds_nothing(self):
 		self.assertEqual(harness_adapters.mounted_skills(), [])
-		for name in ("pi", "pifork"):
+		for name in ("pi",):
 			self.assertNotIn("--skill", self.argv(name))
 		self.mount.mkdir()
-		for name in ("pi", "pifork", "codex", "copilot"):
+		for name in ("pi", "codex", "copilot"):
 			self.argv(name)
 		self.assertFalse((self.session / "codex-home" / "skills").exists())
 		self.assertFalse((self.session / "copilot-home" / "skills").exists())
 
-	def test_pi_and_pifork_get_one_skill_flag_each_before_the_prompt(self):
+	def test_pi_gets_one_skill_flag_each_before_the_prompt(self):
 		self.add_skill("b")
 		self.add_skill("a")
-		for name in ("pi", "pifork"):
+		for name in ("pi",):
 			got = self.argv(name)
 			self.assertEqual(got[-5:], ["--skill", str(self.mount / "a"), "--skill", str(self.mount / "b"), "p"])
 
-	def test_pi_and_pifork_also_load_the_repos_agents_skills(self):
+	def test_pi_also_loads_the_repos_agents_skills(self):
 		self.add_skill("op")
 		workspace = self.tmp / "ws"
 		for name in ("repo-b", "repo-a"):
@@ -609,7 +609,7 @@ class MountedSkillsTests(unittest.TestCase):
 		(workspace / ".agents" / "skills" / "no-skill-md").mkdir()
 		(workspace / ".github" / "skills" / "elsewhere").mkdir(parents=True)
 		(workspace / ".github" / "skills" / "elsewhere" / "SKILL.md").write_text("x")
-		for name in ("pi", "pifork"):
+		for name in ("pi",):
 			with route("openai-completions"):
 				got = harness_adapters.get(name).invocation(
 					workspace, prompt="p", session_dir=self.session, continue_session=False, thinking=None,

@@ -28,7 +28,7 @@ func TestAttachHarnessEvalPopulatesFromOwningRequest(t *testing.T) {
 		RequestID: "req-1",
 		State:     run.StateAccepted,
 		Attempts: []run.Attempt{
-			{Kind: "build", Role: run.AttemptRoleExecution, Harness: "pifork", RelayConsumedInputTokens: 12, RelayConsumedOutputTokens: 4},
+			{Kind: "build", Role: run.AttemptRoleExecution, Harness: "codex", RelayConsumedInputTokens: 12, RelayConsumedOutputTokens: 4},
 			{Kind: "spec_conformity", Role: run.AttemptRoleReview, Harness: "pi"},
 		},
 	}
@@ -38,8 +38,8 @@ func TestAttachHarnessEvalPopulatesFromOwningRequest(t *testing.T) {
 	if r.HarnessEval == nil {
 		t.Fatal("attachHarnessEval left HarnessEval nil, want it populated from the owning request")
 	}
-	if r.HarnessEval.Harness != "pifork" {
-		t.Errorf("HarnessEval = %+v, want Harness=pifork (the execution role's, not the review role's)", r.HarnessEval)
+	if r.HarnessEval.Harness != "codex" {
+		t.Errorf("HarnessEval = %+v, want Harness=codex (the execution role's, not the review role's)", r.HarnessEval)
 	}
 	if r.HarnessEval.Outcome != string(run.StateAccepted) {
 		t.Errorf("HarnessEval.Outcome = %q, want %q", r.HarnessEval.Outcome, run.StateAccepted)
