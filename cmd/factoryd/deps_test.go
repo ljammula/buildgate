@@ -35,16 +35,21 @@ type fakeDocker struct {
 	toolImageFn        func(ctx context.Context, dockerBinary string, base string, buildArgs []string) (string, error)
 	memTotalFn         func(ctx context.Context, dockerBinary string, timeout time.Duration) (int64, error)
 	runningFn          func(ctx context.Context, dockerBinary string, dockerContext string) ([]string, error)
+	existingFn         func(ctx context.Context, dockerBinary string) ([]string, error)
 	requiredBinariesFn func(ctx context.Context, dockerBinary string, image string, user string, names []string) ([]string, error)
 	workerChecksFn     func(ctx context.Context, in doctorInputs) []doctorCheck
 	installImagesFn    func() workflow.InstallImages
 	buildgateImagesFn  func(ctx context.Context, dockerBinary string) ([]dockerImage, error)
 	removeImageFn      func(ctx context.Context, dockerBinary string, refs []string) error
+	removeContainersFn func(ctx context.Context, dockerBinary string, names []string) error
 	imagesBytesFn      func(ctx context.Context, dockerBinary string) (int64, error)
 }
 
 func (f *fakeDocker) buildgateImages(ctx context.Context, dockerBinary string) ([]dockerImage, error) {
 	return f.buildgateImagesFn(ctx, dockerBinary)
+}
+func (f *fakeDocker) removeContainers(ctx context.Context, dockerBinary string, names []string) error {
+	return f.removeContainersFn(ctx, dockerBinary, names)
 }
 func (f *fakeDocker) removeImage(ctx context.Context, dockerBinary string, refs []string) error {
 	return f.removeImageFn(ctx, dockerBinary, refs)
@@ -97,6 +102,9 @@ func (f *fakeDocker) requiredBinaries(ctx context.Context, dockerBinary string, 
 }
 func (f *fakeDocker) runningContainers(ctx context.Context, dockerBinary string, dockerContext string) ([]string, error) {
 	return f.runningFn(ctx, dockerBinary, dockerContext)
+}
+func (f *fakeDocker) existingContainers(ctx context.Context, dockerBinary string) ([]string, error) {
+	return f.existingFn(ctx, dockerBinary)
 }
 func (f *fakeDocker) memTotal(ctx context.Context, dockerBinary string, timeout time.Duration) (int64, error) {
 	return f.memTotalFn(ctx, dockerBinary, timeout)
@@ -293,6 +301,7 @@ type fakeHost struct {
 	sleepFn              func(d time.Duration)
 	spawnServeFn         func(w io.Writer, binaryPath string, configPath string, dataDir string, addr string) error
 	spawnWorkerFn        func(w io.Writer, binaryPath string, configPath string, dataDir string, credentialEnv []string, pidPath string, temporalAddress string) error
+	spawnTemporalFn      func(w io.Writer, binaryPath string, args []string, pidPath string, logPath string) error
 	tlsRootFn            func(ctx context.Context, host string) (*x509.Certificate, error)
 }
 
@@ -364,6 +373,9 @@ func (f *fakeHost) tlsRoot(ctx context.Context, host string) (*x509.Certificate,
 func (f *fakeHost) spawnServe(w io.Writer, binaryPath string, configPath string, dataDir string, addr string) error {
 	return f.spawnServeFn(w, binaryPath, configPath, dataDir, addr)
 }
+func (f *fakeHost) spawnTemporal(w io.Writer, binaryPath string, args []string, pidPath string, logPath string) error {
+	return f.spawnTemporalFn(w, binaryPath, args, pidPath, logPath)
+}
 func (f *fakeHost) spawnWorker(w io.Writer, binaryPath string, configPath string, dataDir string, credentialEnv []string, pidPath string, temporalAddress string) error {
 	return f.spawnWorkerFn(w, binaryPath, configPath, dataDir, credentialEnv, pidPath, temporalAddress)
 }
@@ -414,6 +426,8 @@ func fakeSandboxOf(dp *deps) *fakeSandboxRuntime { return dp.sandbox.(*fakeSandb
 type fakeTemporal struct {
 	dialTerminatorFn func(ctx context.Context, address string) (workflowTerminator, func(), error)
 	ensureFn         func(ctx context.Context, w io.Writer) string
+	ensureBinaryFn   func(ctx context.Context) (string, error)
+	serverVersionFn  func(ctx context.Context, addr string) (string, error)
 	healthyFn        func(ctx context.Context, addr string) error
 	stillRunningFn   func(temporalClient client.Client, execution client.WorkflowRun) bool
 	wakeRequestFn    func(ctx context.Context, dataDir string, requestID string) error
@@ -423,6 +437,12 @@ func (f *fakeTemporal) dialTerminator(ctx context.Context, address string) (work
 	return f.dialTerminatorFn(ctx, address)
 }
 func (f *fakeTemporal) ensure(ctx context.Context, w io.Writer) string { return f.ensureFn(ctx, w) }
+func (f *fakeTemporal) ensureBinary(ctx context.Context) (string, error) {
+	return f.ensureBinaryFn(ctx)
+}
+func (f *fakeTemporal) serverVersion(ctx context.Context, addr string) (string, error) {
+	return f.serverVersionFn(ctx, addr)
+}
 func (f *fakeTemporal) healthy(ctx context.Context, addr string) error { return f.healthyFn(ctx, addr) }
 func (f *fakeTemporal) stillRunning(temporalClient client.Client, execution client.WorkflowRun) bool {
 	return f.stillRunningFn(temporalClient, execution)
@@ -443,8 +463,12 @@ func fakeTemporalOf(dp *deps) *fakeTemporal { return dp.temporal.(*fakeTemporal)
 //	docker.docker.colimaBinary  the operator's Colima VM: a binary that does not exist
 //	docker.contextFacts  asks the operator's docker contexts: none listed
 //	host.chdir           changes the test process's directory: recorded, not changed
-//	temporal.ensure      starts containers: no address
+//	temporal.ensure      starts a server: no address
+//	temporal.ensureBinary  downloads the Temporal CLI: refused
+//	temporal.serverVersion  dials a server: refused
 //	temporal.healthy     dials a server: unhealthy
+//	host.spawnTemporal   starts a process: refused
+//	docker.removeContainers  removes containers: refused
 //	host.spawnWorker     starts a process: refused
 //	host.spawnServe      starts a process: refused
 //	forge.userLogin      calls `gh api user`: refused
@@ -476,6 +500,10 @@ func newTestDeps(t testing.TB) *deps {
 		runningFn: func(context.Context, string, string) ([]string, error) {
 			return nil, errors.New("test docker: no containers are listed")
 		},
+		// Nor the stopped ones.
+		existingFn: func(context.Context, string) ([]string, error) {
+			return nil, errors.New("test docker: no containers are listed")
+		},
 		workerChecksFn:  realDocker.workerChecks,
 		installImagesFn: func() workflow.InstallImages { return refusingInstallImages{} },
 		buildgateImagesFn: func(context.Context, string) ([]dockerImage, error) {
@@ -483,6 +511,9 @@ func newTestDeps(t testing.TB) *deps {
 		},
 		removeImageFn: func(context.Context, string, []string) error {
 			return errors.New("test docker: no image is removed")
+		},
+		removeContainersFn: func(context.Context, string, []string) error {
+			return errors.New("test docker: no container is removed")
 		},
 		imagesBytesFn: func(context.Context, string) (int64, error) {
 			return 0, errors.New("test docker: Docker's disk use is not read")
@@ -635,6 +666,9 @@ func newTestDeps(t testing.TB) *deps {
 		sleepFn:       realHost.sleep,
 		spawnServeFn:  realHost.spawnServe,
 		spawnWorkerFn: realHost.spawnWorker,
+		spawnTemporalFn: func(io.Writer, string, []string, string, string) error {
+			return errors.New("tests start no real Temporal server")
+		},
 	}
 	realSandbox := realSandboxRuntime{dp: dp}
 	dp.sandbox = &fakeSandboxRuntime{
@@ -654,9 +688,15 @@ func newTestDeps(t testing.TB) *deps {
 	dp.temporal = &fakeTemporal{
 		dialTerminatorFn: realTemporal.dialTerminator,
 		ensureFn:         realTemporal.ensure,
-		healthyFn:        realTemporal.healthy,
-		stillRunningFn:   realTemporal.stillRunning,
-		wakeRequestFn:    realTemporal.wakeRequest,
+		ensureBinaryFn: func(context.Context) (string, error) {
+			return "", errors.New("tests download no Temporal CLI")
+		},
+		serverVersionFn: func(context.Context, string) (string, error) {
+			return "", errors.New("tests ask no Temporal server its version")
+		},
+		healthyFn:      realTemporal.healthy,
+		stillRunningFn: realTemporal.stillRunning,
+		wakeRequestFn:  realTemporal.wakeRequest,
 	}
 	fakeDockerOf(dp).colimaBinaryFn = func() string { return "factoryd-test-no-such-colima" }
 	// No test asks the machine's Docker which backend it is: one it could

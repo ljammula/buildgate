@@ -97,12 +97,18 @@ type dockerBoundary interface {
 	// dockerContext ("" is the current one): `docker --context <c> ps`, a
 	// read that changes nothing.
 	runningContainers(ctx context.Context, dockerBinary string, dockerContext string) ([]string, error)
+	// existingContainers names every container of the current docker
+	// context, stopped ones included (`docker ps -a`).
+	existingContainers(ctx context.Context, dockerBinary string) ([]string, error)
 	// buildgateImages lists the images that carry a buildgate kind label,
 	// with the containers that use each and the bytes only it holds;
 	// removeImage runs `docker image rm` (no force) on refs; imagesBytes is
 	// the total size of every image. `factoryd prune` uses the three.
 	buildgateImages(ctx context.Context, dockerBinary string) ([]dockerImage, error)
 	removeImage(ctx context.Context, dockerBinary string, refs []string) error
+	// removeContainers runs `docker rm -f` on exactly names: the retired
+	// Temporal stack's containers (retireLegacyTemporal).
+	removeContainers(ctx context.Context, dockerBinary string, names []string) error
 	imagesBytes(ctx context.Context, dockerBinary string) (int64, error)
 }
 
@@ -256,6 +262,9 @@ type hostBoundary interface {
 	// tailscale runs the operator's tailscale CLI and returns its output.
 	tailscale(ctx context.Context, args ...string) ([]byte, error)
 	spawnWorker(w io.Writer, binaryPath string, configPath string, dataDir string, credentialEnv []string, pidPath string, temporalAddress string) error
+	// spawnTemporal starts the Temporal server detached, when no service
+	// manager runs it.
+	spawnTemporal(w io.Writer, binaryPath string, args []string, pidPath string, logPath string) error
 	tlsRoot(ctx context.Context, host string) (*x509.Certificate, error)
 }
 
@@ -286,6 +295,11 @@ type sandboxRuntimeBoundary interface {
 type temporalBoundary interface {
 	dialTerminator(ctx context.Context, address string) (workflowTerminator, func(), error)
 	ensure(ctx context.Context, w io.Writer) string
+	// ensureBinary installs the pinned `temporal` CLI when it is missing:
+	// a download, checked against the compiled-in SHA-256.
+	ensureBinary(ctx context.Context) (string, error)
+	// serverVersion is the version of the server answering at addr.
+	serverVersion(ctx context.Context, addr string) (string, error)
 	healthy(ctx context.Context, addr string) error
 	stillRunning(temporalClient client.Client, execution client.WorkflowRun) bool
 	wakeRequest(ctx context.Context, dataDir string, requestID string) error

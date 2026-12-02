@@ -4,7 +4,7 @@ import (
 	"buildgate/internal/hostcontrol"
 	"buildgate/internal/hostcontrol/hostcontroltest"
 	"bytes"
-	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,6 +22,7 @@ func newColimaFake(dp *deps, t *testing.T, ctxName string, infoDown bool, ps ...
 		fakeDockerOf(dp).dockerBinaryFn, fakeDockerOf(dp).colimaBinaryFn = func() string { return prevD }, func() string { return prevC }
 	})
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir()) // the Temporal directory is under HOME, not XDG_CONFIG_HOME
 	return f
 }
 
@@ -119,12 +120,14 @@ func TestStopAllKeepsColimaWhenTemporalWasNotStopped(t *testing.T) {
 	dp := newTestDeps(t)
 	t.Setenv(hostcontrol.AutostartEnvVar, "1")
 	f := newColimaFake(dp, t, "colima", false)
-	// A docker that fails compose stop: Temporal was not stopped.
-	script := "#!/bin/sh\ncase \"$1\" in context) echo colima ;; compose) echo boom >&2; exit 1 ;; esac\nexit 0\n"
-	if err := writeExecutable(dp.docker.dockerBinary(), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	// A service manager that refuses to stop the running server: Temporal
+	// was not stopped.
 	stubStopSeams(dp, t)
+	fakeHostOf(dp).serviceManagerFn = func() hostcontrol.ServiceManager { return hostcontrol.Launchd }
+	fakeHostOf(dp).launchdServicePIDFn = func(domain string) (int, bool) {
+		return 4242, strings.HasSuffix(domain, "/"+hostcontrol.TemporalService.Label)
+	}
+	fakeHostOf(dp).launchctlFn = func(...string) ([]byte, error) { return []byte("boom"), errors.New("exit status 1") }
 	newProfileFixture(t, "default")
 	t.Setenv("HOME", t.TempDir())
 	if err := stopRun(dp, []string{"-all"}, &bytes.Buffer{}); err == nil {
@@ -149,9 +152,6 @@ func TestUninstallStopLeavesColimaRunning(t *testing.T) {
 	if f.ColimaCalls() != "" {
 		t.Errorf("uninstall stopped colima: %q", f.ColimaCalls())
 	}
-	if log, _ := os.ReadFile(f.DockerLog); !strings.Contains(string(log), "compose") {
-		t.Errorf("uninstall's stop did not reach Temporal:\n%s", log)
-	}
 }
 
 // TestStopAllWithoutAPinStopsNoColima: the current context's VM may be
@@ -173,36 +173,5 @@ func TestStopAllWithoutAPinStopsNoColima(t *testing.T) {
 				t.Errorf("colima calls = %q\n%s", f.ColimaCalls(), out)
 			}
 		})
-	}
-}
-
-func TestAutostartRestartsColimaThatStopAllStopped(t *testing.T) {
-	dp := newTestDeps(t)
-	t.Setenv(hostcontrol.AutostartEnvVar, "1")
-	f := newColimaFake(dp, t, "colima-work", false)
-	pinWork(dp)
-	f.SetList(t, `{"name":"work","status":"Stopped","memory":4294967296}`)
-	fakeHostOf(dp).hostResourcesFn = func() (uint64, int, error) { return 96 << 30, 28, nil }
-	fakeHostOf(dp).vmStatFn = vmStatAvailable(40)
-	out := runStopAll(dp, t, "-all")
-	if !strings.Contains(out, "colima: stopped (profile work)") {
-		t.Fatalf("VM not stopped:\n%s", out)
-	}
-	if err := os.WriteFile(f.InfoFail, nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	xdg := os.Getenv("XDG_CONFIG_HOME")
-	stubTemporalProbe(dp, t, func() bool {
-		log, _ := os.ReadFile(f.DockerLog)
-		return strings.Contains(string(log), "up -d")
-	})
-	t.Setenv("XDG_CONFIG_HOME", xdg) // the Temporal stack's dir lives under it
-	fakeDockerOf(dp).dockerBinaryFn = func() string { return filepath.Join(f.Dir, "docker") }
-	var o bytes.Buffer
-	if got := hostcontrol.StartTemporal(dp, context.Background(), &o); got == "" {
-		t.Fatalf("startTemporal failed:\n%s", o.String())
-	}
-	if got := f.ColimaCalls(); !strings.HasSuffix(strings.TrimSpace(got), "start --profile work --activate=false") {
-		t.Errorf("colima calls = %q", got)
 	}
 }

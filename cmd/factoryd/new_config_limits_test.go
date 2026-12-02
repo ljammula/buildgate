@@ -19,7 +19,7 @@ func TestFittingLimits(t *testing.T) {
 	}{
 		{"the defaults fit", 10 * gib, 2, "4g", true},
 		{"one job keeps the default limit", 7 * gib, 1, "4g", true},
-		{"one job gets what is left, in 512 MiB steps", 3*gib + 3*gib/4, 1, "2g", true},
+		{"one job gets what is left, in 512 MiB steps", 3*gib + gib/2, 1, "2g", true},
 		{"a 4 GiB Docker", 4 * gib, 1, "2560m", true},
 		{"nothing fits", 2 * gib, 0, "", false},
 	}
@@ -47,8 +47,8 @@ func TestNewConfigLimitsSizeForTheVMBuildgateCreates(t *testing.T) {
 		wantOK     bool
 	}{
 		// SizeVM: a 4 GiB VM; Docker sees about 3.75 GiB of it.
-		{"16 GiB laptop", 16 * gib, 1, "2g", true},
-		{"32 GiB laptop", 32 * gib, 1, "2g", true},
+		{"16 GiB laptop", 16 * gib, 1, "2560m", true},
+		{"32 GiB laptop", 32 * gib, 1, "2560m", true},
 		// An 8 GiB VM holds one job at the default limit.
 		{"64 GiB Mac", 64 * gib, 1, "4g", true},
 		// A 12 GiB VM holds the defaults: the config states neither.
@@ -81,10 +81,10 @@ func TestApplyNewConfigLimitsKeepsWhatTheConfigStates(t *testing.T) {
 	var out bytes.Buffer
 	cfg := &sessionconfig.Config{}
 	applyNewConfigLimits(dp, cfg, &out, "darwin")
-	if cfg.MaxParallelJobs == nil || *cfg.MaxParallelJobs != 1 || cfg.SandboxMemory == nil || *cfg.SandboxMemory != "2g" {
+	if cfg.MaxParallelJobs == nil || *cfg.MaxParallelJobs != 1 || cfg.SandboxMemory == nil || *cfg.SandboxMemory != "2560m" {
 		t.Fatalf("limits = %v, %v", cfg.MaxParallelJobs, cfg.SandboxMemory)
 	}
-	if !strings.Contains(out.String(), "max_parallel_jobs 1, sandbox_memory 2g") {
+	if !strings.Contains(out.String(), "max_parallel_jobs 1, sandbox_memory 2560m") {
 		t.Errorf("output = %q", out.String())
 	}
 	three := 3

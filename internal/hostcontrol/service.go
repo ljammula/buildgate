@@ -34,17 +34,19 @@ func ServiceManagerFor(goos string) ServiceManager {
 	return NoServiceManager
 }
 
-// Service is one of the two services service install installs, with its
-// name under each manager.
+// Service is one of the services factoryd keeps running (the worker and
+// serve that service install installs, and the Temporal server that autostart
+// installs), with its name under each manager.
 type Service struct {
-	// Kind is "worker" or "serve".
+	// Kind is "worker", "serve" or "temporal".
 	Kind string
 	// Label is the LaunchAgent label, and Unit the systemd user unit.
 	Label string
 	Unit  string
 }
 
-// WorkerService and ServeService are the two services.
+// WorkerService and ServeService are the two services service install
+// installs; TemporalService (temporal.go) is the third.
 var (
 	WorkerService = Service{Kind: "worker", Label: WorkerServiceLabel, Unit: "factoryd-worker.service"}
 	ServeService  = Service{Kind: "serve", Label: ServeServiceLabel, Unit: "factoryd-serve.service"}
@@ -64,8 +66,11 @@ func (m ServiceManager) Name(s Service) string {
 func (m ServiceManager) DefinitionPath(s Service) (string, error) {
 	switch m {
 	case Launchd:
-		if s.Kind == "serve" {
+		switch s.Kind {
+		case "serve":
 			return ServePlistPath()
+		case "temporal":
+			return TemporalPlistPath()
 		}
 		return WorkerPlistPath()
 	case Systemd:

@@ -13,7 +13,6 @@ import (
 
 	"go.temporal.io/sdk/client"
 
-	"buildgate"
 	"buildgate/internal/consolelink"
 	"buildgate/internal/spinner"
 )
@@ -28,6 +27,12 @@ type Deps interface {
 	ColimaBinary() string
 	DockerBinary() string
 	EnsureTemporal(ctx context.Context, w io.Writer) string
+	// EnsureTemporalBinary returns the pinned `temporal` CLI, downloading and
+	// hash-checking it first when it is not installed (FetchTemporalBinary).
+	EnsureTemporalBinary(ctx context.Context) (string, error)
+	// LegacyTemporalContainers names the containers of the retired Docker
+	// Temporal stack that are running.
+	LegacyTemporalContainers(ctx context.Context) []string
 	// GatewayHealthy returns nil when the OpenShell gateway completes an mTLS
 	// handshake on the VM's loopback.
 	GatewayHealthy(ctx context.Context) error
@@ -50,8 +55,14 @@ type Deps interface {
 	ServeVerifiedOurs(dataDir string, addr string) (int, bool)
 	Sleep(d time.Duration)
 	SpawnServe(w io.Writer, binaryPath string, configPath string, dataDir string, addr string) error
+	// SpawnTemporal starts the Temporal server detached when no service
+	// manager runs it (RealSpawnTemporal).
+	SpawnTemporal(w io.Writer, binaryPath string, args []string, pidPath string, logPath string) error
 	SpawnWorker(w io.Writer, binaryPath string, configPath string, dataDir string, credentialEnv []string, pidPath string, temporalAddress string) error
 	TemporalHealthy(ctx context.Context, addr string) error
+	// TemporalServerVersion is the server version the Temporal at addr
+	// reports.
+	TemporalServerVersion(ctx context.Context, addr string) (string, error)
 	// HostResources is this machine's physical memory in bytes and its CPU
 	// count (sysctl on a Mac).
 	HostResources() (memory uint64, cpus int, err error)
@@ -85,15 +96,12 @@ const (
 	// temporalDialTimeout mirrors run_ticket.go's -temporal-address dial
 	// timeout: short enough that an absent server does not stall a command.
 	TemporalDialTimeout = 3 * time.Second
-	// temporalComposeUpTimeout bounds `docker compose up -d`, which pulls
-	// images on the first start.
-	temporalComposeUpTimeout = 10 * time.Minute
 )
 
 // Package vars so tests can steer the probes and timings without a real
-// Temporal server, Docker daemon or minutes of waiting.
+// Temporal server or minutes of waiting.
 var (
-	TemporalStartTimeout = 3 * time.Minute
+	TemporalStartTimeout = 2 * time.Minute
 	TemporalPollInterval = time.Second
 )
 
@@ -114,70 +122,46 @@ func RealHealthy(dp Deps, ctx context.Context, addr string) error {
 }
 
 // ensure is StartTemporal, indirected so tests can stub it: the real
-// one starts containers.
+// one downloads and starts a server.
 func RealEnsure(dp Deps, ctx context.Context, w io.Writer) string {
 	return StartTemporal(dp, ctx, w)
 }
 
 // StartTemporal returns the address runs execute through, or "" when
-// Temporal is unavailable (builds cannot run without it). When no server answers at the default
-// address it starts the embedded compose stack (autostart on and Docker
-// reachable), waits for it to become healthy behind a spinner, and prints one
-// final line saying what happened.
+// Temporal is unavailable (builds cannot run without it). A server answering
+// at the default address must be the pinned one (CheckTemporalServer). When
+// none answers it installs the pinned `temporal` CLI and starts it under the
+// service manager (autostart on), waits for it to become healthy behind a
+// spinner, and prints one final line saying what happened.
 func StartTemporal(dp Deps, ctx context.Context, w io.Writer) string {
 	addr := client.DefaultHostPort
 	if dp.TemporalHealthy(ctx, addr) == nil {
-		fmt.Fprintf(w, "Temporal detected at %s -- runs will execute through it.\n", addr)
-		return addr
+		err := CheckTemporalServer(dp, ctx, addr)
+		if err == nil {
+			fmt.Fprintf(w, "Temporal detected at %s -- runs will execute through it.\n", addr)
+			return addr
+		}
+		// Buildgate's own service at an older pinned version is restarted
+		// on the new binary; any other server is not ours to replace.
+		if !temporalServiceHoldsPort(dp) {
+			fmt.Fprintf(w, "Temporal not available (%v) -- builds cannot run without Temporal\n", err)
+			return ""
+		}
 	}
 	sp := spinner.New(w, spinner.IsTerminal(os.Stdout))
-	if err := startTemporalStack(dp, ctx, w, sp, addr); err != nil {
+	warning, err := startTemporalServer(dp, ctx, sp, addr)
+	if err != nil {
 		sp.Stop(fmt.Sprintf("Temporal not available (%v) -- builds cannot run without Temporal", err))
+		if warning != "" {
+			fmt.Fprintln(w, warning)
+		}
 		return ""
 	}
 	sp.Stop(fmt.Sprintf("Temporal started at %s -- runs will execute through it.", addr))
+	if warning != "" {
+		fmt.Fprintln(w, warning)
+	}
 	return addr
-}
-
-// startTemporalStack brings up the embedded compose stack and waits until
-// addr is healthy. When Docker is down and Colima provides it, Colima is
-// started first (startColima, w for its spinner). Reached from StartTemporal
-// only, behind AutostartEnabled: worker and single-ticket runs
-// (ResolveTemporalAddress), EnsureWorkerAndServe and doctor -fix via
-// temporal.ensure. The returned error is the one-line reason it could not.
-func startTemporalStack(dp Deps, ctx context.Context, w io.Writer, sp *spinner.Spinner, addr string) error {
-	if !AutostartEnabled() {
-		return fmt.Errorf("not reachable at %s and %s=0", addr, AutostartEnvVar)
-	}
-	if err := ensureDocker(dp, ctx, w, fmt.Sprintf("not reachable at %s", addr)); err != nil {
-		return err
-	}
-	dir, err := TemporalStackDir()
-	if err != nil {
-		return err
-	}
-	composePath := filepath.Join(dir, "docker-compose.yml")
-	if err := writeIfChanged(composePath, buildgate.TemporalCompose); err != nil {
-		return err
-	}
-	logPath := filepath.Join(dir, "compose-up.log")
-	sp.Start("starting Temporal (first start pulls images)")
-	if err := composeUp(dp, ctx, composePath, logPath); err != nil {
-		return fmt.Errorf("docker compose up failed: %v; see %s", err, logPath)
-	}
-	deadline := time.Now().Add(TemporalStartTimeout)
-	for {
-		if dp.TemporalHealthy(ctx, addr) == nil {
-			return nil
-		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("not healthy at %s within %s; see %s", addr, TemporalStartTimeout, logPath)
-		}
-		time.Sleep(TemporalPollInterval)
-	}
 }
 
 // ensureDocker leaves a usable Docker daemon, starting the Colima VM that
@@ -208,29 +192,31 @@ func ensureDocker(dp Deps, ctx context.Context, w io.Writer, subject string) err
 	return nil
 }
 
-// TemporalStackPath is where the compose file and its log live:
-// $XDG_CONFIG_HOME (default ~/.config, like the session config) /factoryd/temporal,
-// without creating it.
+// TemporalStackPath is where the Temporal server's binary, database, log and
+// lock live, and the machine-wide marker files of the idle VM stop:
+// ~/.config/factoryd/temporal, without creating it. It does not follow
+// XDG_CONFIG_HOME: the server and its service are one per machine, and a shell
+// with another XDG_CONFIG_HOME must not point the service at another database.
 func TemporalStackPath() (string, error) {
-	base := os.Getenv("XDG_CONFIG_HOME")
-	if base == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", fmt.Errorf("resolve config directory: %w", err)
-		}
-		base = filepath.Join(home, ".config")
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("resolve home directory: %w", err)
 	}
-	return filepath.Join(base, "factoryd", "temporal"), nil
+	return filepath.Join(home, ".config", "factoryd", "temporal"), nil
 }
 
-// TemporalStackDir is TemporalStackPath, created.
+// TemporalStackDir is TemporalStackPath, created private to the user (0700):
+// the database and log hold run content.
 func TemporalStackDir() (string, error) {
 	dir, err := TemporalStackPath()
 	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", fmt.Errorf("create %s: %w", dir, err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return "", fmt.Errorf("chmod %s: %w", dir, err)
 	}
 	return dir, nil
 }
@@ -243,20 +229,6 @@ func writeIfChanged(path string, content []byte) error {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return nil
-}
-
-func composeUp(dp Deps, ctx context.Context, composePath, logPath string) error {
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-	if err != nil {
-		return err
-	}
-	defer logFile.Close()
-	ctx, cancel := context.WithTimeout(ctx, temporalComposeUpTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, dp.DockerBinary(), "compose", "-f", composePath, "up", "-d")
-	cmd.Stdout = logFile
-	cmd.Stderr = logFile
-	return cmd.Run()
 }
 
 // ResolveTemporalAddress settles the Temporal address for worker and the run

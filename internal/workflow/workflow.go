@@ -265,8 +265,8 @@ const (
 // filtered by ticket/project/factoryd run id, instead of only an opaque
 // workflow id (USAGE_REFERENCE.md, "Observe a run in Temporal"). The server must be configured to
 // accept these exact custom search attribute names before a start using
-// them succeeds — see docker-compose.temporal.yml's own comment on
-// registering them, and IsInvalidSearchAttributeError for the fallback a
+// them succeeds — see `temporal server start-dev --search-attribute` (what
+// hostcontrol.TemporalServerArgs passes) for registering them, and IsInvalidSearchAttributeError for the fallback a
 // caller needs against a server that isn't.
 var (
 	FactoryTicketSearchAttribute  = temporal.NewSearchAttributeKeyKeyword("FactoryTicket")

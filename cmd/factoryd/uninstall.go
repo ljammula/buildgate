@@ -17,10 +17,10 @@ import (
 	"time"
 )
 
-// uninstallComposeProject is the compose project name docker-compose.
-// temporal.yml declares (`name: buildgate`), shared by `make install`'s
-// temporal-up and factoryd's own autostart, so one `compose -p` call reaches
-// the stack whichever started it.
+// uninstallComposeProject is the compose project of the Docker Temporal stack
+// an earlier install left (containers buildgate-temporal-1 and its
+// siblings, volumes buildgate_temporal-*): the Temporal server now runs on
+// the host, so only a machine that still has that project needs it removed.
 const uninstallComposeProject = "buildgate"
 
 // uninstallLocalRegistry is the container `make install` starts to push
@@ -49,7 +49,7 @@ func newUninstallFlags() (flags *flag.FlagSet, yes, dryRun, purge, force *bool) 
 	flags = flag.NewFlagSet("uninstall", flag.ContinueOnError)
 	yes = flags.Bool("yes", false, "do not ask for confirmation (required when stdin is not a terminal)")
 	dryRun = flags.Bool("dry-run", false, "print what would be removed and change nothing")
-	purge = flags.Bool("purge", false, "also delete the session config (~/.config/factoryd), the data directory (~/buildgate), the Temporal volumes, the OpenShell gateway's state and the worker scratch volumes on the Docker VM. Irreversible")
+	purge = flags.Bool("purge", false, "also delete the session config and Temporal's database (~/.config/factoryd), the data directory (~/buildgate), the OpenShell gateway's state and the worker scratch volumes. Irreversible")
 	force = flags.Bool("force", false, "stop daemons even when a request is building (its build is cancelled)")
 	finishFlags(flags)
 	return
@@ -72,6 +72,9 @@ type uninstallEnv struct {
 	force   bool
 	stop    func(args []string) error
 	service func() error
+	// temporalService stops and removes the Temporal server's service
+	// definition.
+	temporalService func() error
 	// manager supervises service install's services on this machine.
 	manager hostcontrol.ServiceManager
 	// backend is the Docker the gateway runs on: it decides where the
@@ -111,13 +114,14 @@ func uninstallMain(dp *deps, args []string) error {
 
 func newUninstallEnv(dp *deps, home, exe string, out io.Writer) *uninstallEnv {
 	env := &uninstallEnv{
-		home:    home,
-		docker:  dp.docker.dockerBinary(),
-		exePath: exe,
-		stop:    func(a0 []string) error { return stopKeepingColima(dp, a0) },
-		service: func() error { return uninstallServiceMain(dp, nil) },
-		manager: dp.host.serviceManager(),
-		backend: dp.docker.backend(context.Background(), dp.docker.dockerBinary()).Backend,
+		home:            home,
+		docker:          dp.docker.dockerBinary(),
+		exePath:         exe,
+		stop:            func(a0 []string) error { return stopKeepingColima(dp, a0) },
+		service:         func() error { return uninstallServiceMain(dp, nil) },
+		temporalService: func() error { return hostcontrol.RemoveTemporalService(dp, out) },
+		manager:         dp.host.serviceManager(),
+		backend:         dp.docker.backend(context.Background(), dp.docker.dockerBinary()).Backend,
 		colimaProfile: func() string {
 			profile, _ := hostcontrol.PinnedColimaProfile(dp)
 			return profile
@@ -184,6 +188,48 @@ func (e *uninstallEnv) serviceDefinitions() []string {
 		}
 	}
 	return found
+}
+
+// temporalDir is the Temporal server's directory: its binary, database, log
+// and pid file.
+func (e *uninstallEnv) temporalDir() string {
+	return filepath.Join(e.home, ".config", "factoryd", "temporal")
+}
+
+// temporalServerSteps removes the Temporal server's service definition and
+// its downloaded CLI. The database stays (it is workflow history) until a
+// purge deletes the whole config directory.
+func (e *uninstallEnv) temporalServerSteps() []uninstallStep {
+	var steps []uninstallStep
+	if def := e.temporalDefinition(); def != "" {
+		steps = append(steps, uninstallStep{
+			desc: "remove the " + string(e.manager) + " service of the Temporal server: " + def,
+			run:  e.temporalService,
+		})
+	}
+	bin := filepath.Join(e.temporalDir(), "bin")
+	if _, err := os.Lstat(bin); err == nil {
+		steps = append(steps, uninstallStep{desc: "remove the downloaded Temporal CLI " + bin, run: func() error { return os.RemoveAll(bin) }})
+	}
+	return steps
+}
+
+// temporalDefinition is the installed plist or unit of the Temporal server,
+// "" when there is none.
+func (e *uninstallEnv) temporalDefinition() string {
+	var p string
+	switch e.manager {
+	case hostcontrol.Launchd:
+		p = filepath.Join(e.home, "Library", "LaunchAgents", hostcontrol.TemporalService.Label+".plist")
+	case hostcontrol.Systemd:
+		p = filepath.Join(e.home, ".config", "systemd", "user", hostcontrol.TemporalService.Unit)
+	default:
+		return ""
+	}
+	if _, err := os.Lstat(p); err != nil {
+		return ""
+	}
+	return p
 }
 
 // skillDirs returns the buildgate skill directories that exist and are
@@ -282,8 +328,8 @@ func (e *uninstallEnv) scratchVolumePurgeSteps() []uninstallStep {
 	}}
 }
 
-// temporalVolumes are the volumes of buildgate's Temporal compose project
-// that exist on the Docker the purge reaches: exactly the names the project
+// temporalVolumes are the volumes of the Docker Temporal compose project an
+// earlier install left that exist on the Docker the purge reaches: exactly the names the project
 // gives them, nothing else.
 func (e *uninstallEnv) temporalVolumes() []string {
 	owned := map[string]bool{
@@ -326,7 +372,12 @@ func (e *uninstallEnv) temporalVolumePurgeSteps() []uninstallStep {
 
 func (e *uninstallEnv) purgeTargets() []string {
 	var found []string
-	for _, p := range []string{filepath.Join(e.xdgConfg, "factoryd"), filepath.Join(e.home, "buildgate")} {
+	candidates := []string{filepath.Join(e.xdgConfg, "factoryd"), filepath.Join(e.home, "buildgate")}
+	// Temporal's directory is under HOME whatever XDG_CONFIG_HOME says.
+	if temporal := e.temporalDir(); !strings.HasPrefix(temporal, candidates[0]+string(filepath.Separator)) {
+		candidates = append(candidates, temporal)
+	}
+	for _, p := range candidates {
 		if _, err := os.Lstat(p); err == nil {
 			found = append(found, p)
 		}
@@ -385,9 +436,10 @@ func (e *uninstallEnv) plan() []uninstallStep {
 			run:  e.service,
 		})
 	}
+	steps = append(steps, e.temporalServerSteps()...)
 	dockerUp := e.dockerUsable()
 	if dockerUp && e.composeProjectPresent(uninstallComposeProject) {
-		desc := "remove the Temporal containers (docker compose -p " + uninstallComposeProject + " down)"
+		desc := "remove the Docker Temporal containers an earlier install left (docker compose -p " + uninstallComposeProject + " down)"
 		args := []string{"compose", "-p", uninstallComposeProject, "down"}
 		if e.purge {
 			desc += " and its volumes (workflow history)"

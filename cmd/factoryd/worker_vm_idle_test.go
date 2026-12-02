@@ -71,6 +71,7 @@ func newIdleRig(t *testing.T, after time.Duration) *idleRig {
 	t.Helper()
 	t.Setenv(hostcontrol.AutostartEnvVar, "1")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir()) // the Temporal directory is under HOME, not XDG_CONFIG_HOME
 	dp := newTestDeps(t)
 	rig := &idleRig{dp: dp, dir: t.TempDir(), lister: &fakeWorkflowLister{}, now: time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC)}
 	var err error
@@ -322,6 +323,7 @@ func TestVMIdleWakeAtStartFinishesTheWakeUnderAMarker(t *testing.T) {
 
 func TestVMIdleMarkerRefusesNewSteps(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir()) // the Temporal directory is under HOME, not XDG_CONFIG_HOME
 	a := &requestActivities{dataDir: t.TempDir(), vmStopping: hostcontrol.VMIdleMarkerPresent}
 	if err := a.refuseWhileDraining(); err != nil {
 		t.Fatalf("refused with no marker: %v", err)
@@ -363,6 +365,7 @@ func TestVMIdleGateDropsTicksWhileQuiet(t *testing.T) {
 func TestVMIdleInfoLineNamesTheStopOnlyWhileStopped(t *testing.T) {
 	t.Setenv(hostcontrol.AutostartEnvVar, "1")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir()) // the Temporal directory is under HOME, not XDG_CONFIG_HOME
 	now := time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC)
 	if got := vmIdleInfoLine(now); got != "" {
 		t.Errorf("line with no marker = %q", got)
@@ -395,7 +398,14 @@ func (r *idleRig) withRuntime() {
 func TestVMIdleFailedStopAfterTheStacksStoppedIsUndoneInTheSameTick(t *testing.T) {
 	rig := newIdleRig(t, 30*time.Minute)
 	ctx := context.Background()
-	// A foreign container shows up only once Temporal's stack was stopped.
+	// A foreign container shows up only once the OpenShell stack was stopped.
+	openshell, err := hostcontrol.OpenShellStackPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(openshell, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	fakeTemporalOf(rig.dp).ensureFn = func(context.Context, io.Writer) string { rig.ensured++; return "localhost:7233" }
 	rig.colima = hostcontroltest.NewColima(t, "colima-buildgate", false, "factoryd-local-registry", "someones-db")
 	rig.colima.SetList(t, `{"name":"buildgate","status":"Running","memory":8589934592}`)

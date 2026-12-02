@@ -14,8 +14,8 @@ import (
 // buildgateStackContainers are buildgate's containers that publish host
 // ports: the OpenShell gateway and meter (compose project
 // buildgate-openshell, 17670-17672), the local image registry (5050) and
-// Temporal with its Postgres and UI (compose project buildgate, 7233 and the
-// UI's). Colima forwards a guest port to the host for the VM that bound it
+// the Docker Temporal stack an earlier install left (compose project
+// buildgate, 7233 and the UI's), which the supervised host server replaces. Colima forwards a guest port to the host for the VM that bound it
 // first, so one of these running in another VM may answer on its host port
 // in place of the pinned VM's, even while the pinned VM runs its own.
 var buildgateStackContainers = []string{
@@ -23,9 +23,9 @@ var buildgateStackContainers = []string{
 	"buildgate-temporal-1", "buildgate-postgresql-1", "buildgate-temporal-ui-1",
 }
 
-// buildgateTemporalContainers are the ones that hold Temporal's history,
-// which moves with the recipe in USAGE.md ("Move an existing install into
-// buildgate's VM") before they are stopped.
+// buildgateTemporalContainers are the ones of that Docker Temporal stack:
+// their history is not migrated to the host server (doctor -fix removes them,
+// retireLegacyTemporal).
 var buildgateTemporalContainers = []string{"buildgate-temporal-1", "buildgate-postgresql-1", "buildgate-temporal-ui-1"}
 
 // runningContainers is the real dockerBoundary read: `docker [--context c]
@@ -40,6 +40,18 @@ func (impl realDocker) runningContainers(ctx context.Context, dockerBinary strin
 	out, err := exec.CommandContext(ctx, dockerBinary, append(args, "ps", "--format", "{{.Names}}")...).Output()
 	if err != nil {
 		return nil, fmt.Errorf("docker --context %s ps: %w", dockerContext, err)
+	}
+	return strings.Fields(string(out)), nil
+}
+
+// existingContainers is the real dockerBoundary read: `docker ps -a
+// --format {{.Names}}`.
+func (impl realDocker) existingContainers(ctx context.Context, dockerBinary string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, dockerBinary, "ps", "-a", "--format", "{{.Names}}").Output()
+	if err != nil {
+		return nil, fmt.Errorf("docker ps -a: %w", err)
 	}
 	return strings.Fields(string(out)), nil
 }
@@ -89,9 +101,6 @@ func staleStackIn(names, wanted []string) []string {
 func staleStackCheck(name, other, pinned string, stale []string) doctorCheck {
 	list := strings.Join(stale, " ")
 	fix := fmt.Sprintf("`docker --context %s update --restart=no %s && docker --context %s stop %s`, then `factoryd doctor -fix`", other, list, other, list)
-	if len(staleStackIn(stale, buildgateTemporalContainers)) > 0 {
-		fix = "move Temporal's history first (USAGE.md, \"Move an existing install into buildgate's VM\"), then " + fix
-	}
 	return doctorCheck{Name: name,
 		Err: fmt.Errorf("%s run in docker context %s as well as or instead of %s: colima forwards a host port from the VM that bound it first, so a health check or a build can reach that VM's", list, other, pinned),
 		Fix: fix}

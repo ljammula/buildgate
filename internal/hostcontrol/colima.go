@@ -78,7 +78,7 @@ func ColimaArgs(verb, profile string) []string {
 }
 
 // runColimaStart runs colima with args (a `start`), logging to
-// colima-start.log beside the Temporal stack's log, behind a spinner that
+// colima-start.log beside the Temporal server's log, behind a spinner that
 // says doing. The error is a one-line reason naming the log file.
 func runColimaStart(dp Deps, ctx context.Context, w io.Writer, profile string, args []string, timeout time.Duration, doing string) error {
 	dir, err := TemporalStackDir()

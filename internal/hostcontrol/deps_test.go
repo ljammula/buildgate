@@ -40,6 +40,10 @@ type fakeDeps struct {
 	colimaBinaryFn       func() string
 	dockerBinaryFn       func() string
 	ensureTemporalFn     func(ctx context.Context, w io.Writer) string
+	ensureBinaryFn       func(ctx context.Context) (string, error)
+	legacyContainersFn   func(ctx context.Context) []string
+	spawnTemporalFn      func(w io.Writer, binaryPath string, args []string, pidPath string, logPath string) error
+	serverVersionFn      func(ctx context.Context, addr string) (string, error)
 	gatewayHealthyFn     func(ctx context.Context) error
 	launchctlFn          func(args ...string) ([]byte, error)
 	launchdServicePIDFn  func(domain string) (int, bool)
@@ -81,6 +85,18 @@ func (f *fakeDeps) DockerBinary() string { return f.dockerBinaryFn() }
 func (f *fakeDeps) EnsureTemporal(ctx context.Context, w io.Writer) string {
 	return f.ensureTemporalFn(ctx, w)
 }
+func (f *fakeDeps) EnsureTemporalBinary(ctx context.Context) (string, error) {
+	return f.ensureBinaryFn(ctx)
+}
+func (f *fakeDeps) LegacyTemporalContainers(ctx context.Context) []string {
+	return f.legacyContainersFn(ctx)
+}
+func (f *fakeDeps) SpawnTemporal(w io.Writer, binaryPath string, args []string, pidPath string, logPath string) error {
+	return f.spawnTemporalFn(w, binaryPath, args, pidPath, logPath)
+}
+func (f *fakeDeps) TemporalServerVersion(ctx context.Context, addr string) (string, error) {
+	return f.serverVersionFn(ctx, addr)
+}
 func (f *fakeDeps) GatewayHealthy(ctx context.Context) error    { return f.gatewayHealthyFn(ctx) }
 func (f *fakeDeps) Launchctl(args ...string) ([]byte, error)    { return f.launchctlFn(args...) }
 func (f *fakeDeps) LaunchdServicePID(domain string) (int, bool) { return f.launchdServicePIDFn(domain) }
@@ -121,8 +137,12 @@ func (f *fakeDeps) WorkerServiceState(ctx context.Context, plistPath string) str
 // itself:
 //
 //	ColimaBinary        the operator's Colima VM: a binary that does not exist
-//	EnsureTemporal      starts containers: no address
+//	EnsureTemporal      starts a server: no address
+//	EnsureTemporalBinary  downloads the Temporal CLI: refused
 //	TemporalHealthy     dials a server: unhealthy
+//	TemporalServerVersion  dials a server: refused
+//	LegacyTemporalContainers  asks Docker: none
+//	SpawnTemporal       starts a process: refused
 //	GatewayHealthy, MeterHealthy  dial services: unhealthy
 //	SandboxNames        lists a gateway's sandboxes: none
 //	Launchctl           runs launchctl: refused
@@ -157,6 +177,16 @@ func newFakeDeps(t testing.TB) *fakeDeps {
 	f.colimaBinaryFn = func() string { return "hostcontrol-test-no-such-colima" }
 	f.ensureTemporalFn = func(context.Context, io.Writer) string { return "" }
 	f.temporalHealthyFn = func(context.Context, string) error { return errors.New("stubbed in tests") }
+	f.ensureBinaryFn = func(context.Context) (string, error) {
+		return "", errors.New("tests download no Temporal CLI")
+	}
+	f.legacyContainersFn = func(context.Context) []string { return nil }
+	f.serverVersionFn = func(context.Context, string) (string, error) {
+		return "", errors.New("tests ask no Temporal server its version")
+	}
+	f.spawnTemporalFn = func(io.Writer, string, []string, string, string) error {
+		return errors.New("tests start no real Temporal server")
+	}
 	f.gatewayHealthyFn = func(context.Context) error { return errors.New("stubbed in tests") }
 	f.meterHealthyFn = func(context.Context) error { return errors.New("stubbed in tests") }
 	f.sandboxNamesFn = func(context.Context) ([]string, error) { return nil, nil }

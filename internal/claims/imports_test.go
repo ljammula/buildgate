@@ -329,7 +329,7 @@ func TestPackageBoundaryRules(t *testing.T) {
 		// internal/hostcontrol starts, finds and stops the operator's
 		// processes and containers. It reaches the machine through the
 		// Deps its caller passes, so among buildgate packages it needs
-		// only the embedded Temporal compose file (the module root), the
+		// only the embedded OpenShell compose file (the module root), the
 		// heartbeat and console-address records it reads, and output
 		// helpers. It must never import the request pipeline, the
 		// workflows or the sandbox launcher, and never requestdriver.

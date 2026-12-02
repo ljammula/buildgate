@@ -39,21 +39,6 @@ func TestOpenShellStopTreatsAMissingDockerContextAsNotRunning(t *testing.T) {
 	}
 }
 
-func TestTemporalStopTreatsAMissingDockerContextAsNotRunning(t *testing.T) {
-	dp := newFakeDeps(t)
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	docker := missingContextDocker(t)
-	dp.dockerBinaryFn = func() string { return docker }
-	var out bytes.Buffer
-	stopped, err := StopTemporal(dp, &out)
-	if err != nil || stopped {
-		t.Fatalf("stopped=%v err=%v, want not running and no error\n%s", stopped, err, out.String())
-	}
-	if !strings.Contains(out.String(), `docker context "colima-buildgate" no longer exists`) {
-		t.Errorf("output lacks the reason:\n%s", out.String())
-	}
-}
-
 func TestMissingDockerContextIgnoresOtherDockerFailures(t *testing.T) {
 	for _, out := range []string{
 		"Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",

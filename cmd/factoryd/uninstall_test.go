@@ -23,6 +23,7 @@ type uninstallFixture struct {
 	env       *uninstallEnv
 	stopArgs  [][]string
 	serviceN  int
+	temporalN int
 }
 
 func newUninstallFixture(dp *deps, t *testing.T) *uninstallFixture {
@@ -57,6 +58,7 @@ exit 0
 	f.env.xdgConfg = filepath.Join(f.home, ".config")
 	f.env.stop = func(args []string) error { f.stopArgs = append(f.stopArgs, args); return nil }
 	f.env.service = func() error { f.serviceN++; return nil }
+	f.env.temporalService = func() error { f.temporalN++; return nil }
 	return f
 }
 
@@ -445,5 +447,86 @@ func TestUninstallRemovesSystemdUnitsWhenPresent(t *testing.T) {
 	}
 	if f.serviceN != 1 || !strings.Contains(f.out.String(), "remove systemd service(s): "+filepath.Join(dir, hostcontrol.ServeService.Unit)) {
 		t.Errorf("service remove ran %d times; plan:\n%s", f.serviceN, f.out.String())
+	}
+}
+
+// writeTemporalServer puts the Temporal server's footprint under the
+// fixture's home: its LaunchAgent, the downloaded CLI and the database.
+func writeTemporalServer(t *testing.T, f *uninstallFixture) {
+	t.Helper()
+	agents := filepath.Join(f.home, "Library", "LaunchAgents")
+	dir := filepath.Join(f.home, ".config", "factoryd", "temporal")
+	for _, d := range []string{agents, filepath.Join(dir, "bin")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range []string{filepath.Join(agents, hostcontrol.TemporalService.Label+".plist"), filepath.Join(dir, "bin", "temporal-1.9.1"), filepath.Join(dir, "temporal.db")} {
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestUninstallRemovesTheTemporalServiceAndPurgeItsDatabase(t *testing.T) {
+	dp := newTestDeps(t)
+	f := newUninstallFixture(dp, t)
+	f.env.manager = hostcontrol.Launchd
+	writeTemporalServer(t, f)
+	if err := uninstallRun(f.env, true, false, false, strings.NewReader("")); err != nil {
+		t.Fatal(err)
+	}
+	if f.temporalN != 1 {
+		t.Errorf("the Temporal service was removed %d times, want 1", f.temporalN)
+	}
+	if f.exists(".config/factoryd/temporal/bin") {
+		t.Error("the downloaded Temporal CLI was left")
+	}
+	if !f.exists(".config/factoryd/temporal/temporal.db") {
+		t.Error("an uninstall without -purge removed Temporal's database (workflow history)")
+	}
+	if !strings.Contains(f.out.String(), "service of the Temporal server") {
+		t.Errorf("the plan does not name the Temporal service:\n%s", f.out.String())
+	}
+
+	f = newUninstallFixture(dp, t)
+	f.env.manager = hostcontrol.Launchd
+	f.env.purge = true
+	writeTemporalServer(t, f)
+	if err := uninstallRun(f.env, true, false, false, strings.NewReader("")); err != nil {
+		t.Fatal(err)
+	}
+	if f.exists(".config/factoryd/temporal/temporal.db") || f.exists(".config/factoryd") {
+		t.Error("-purge left Temporal's database")
+	}
+}
+
+func TestUninstallPlansNoTemporalServiceWhenNoneIsInstalled(t *testing.T) {
+	dp := newTestDeps(t)
+	f := newUninstallFixture(dp, t)
+	f.env.manager = hostcontrol.Launchd
+	if err := uninstallRun(f.env, true, false, false, strings.NewReader("")); err != nil {
+		t.Fatal(err)
+	}
+	if f.temporalN != 0 || strings.Contains(f.out.String(), "Temporal server") {
+		t.Errorf("a Temporal step was planned with nothing installed (%d):\n%s", f.temporalN, f.out.String())
+	}
+}
+
+// TestUninstallPurgeRemovesTemporalsDatabaseWhateverXDGSays: the Temporal
+// directory is under HOME, so a shell with another XDG_CONFIG_HOME still
+// purges it.
+func TestUninstallPurgeRemovesTemporalsDatabaseWhateverXDGSays(t *testing.T) {
+	dp := newTestDeps(t)
+	f := newUninstallFixture(dp, t)
+	f.env.manager = hostcontrol.Launchd
+	f.env.purge = true
+	writeTemporalServer(t, f)
+	f.env.xdgConfg = filepath.Join(f.home, "elsewhere")
+	if err := uninstallRun(f.env, true, false, false, strings.NewReader("")); err != nil {
+		t.Fatal(err)
+	}
+	if f.exists(".config/factoryd/temporal/temporal.db") {
+		t.Error("-purge left Temporal's database under HOME")
 	}
 }
