@@ -98,8 +98,7 @@ fi
 # on every relevant PR, not just periodically -- see AGENTS.md's own
 # reasoning for why "fast enough to actually get run" mattered more than
 # broader coverage here. Add a fixture only if it stays in that spirit;
-# broader/slower validation belongs in a periodic proving-ground run,
-# not this one.
+# broader/slower validation does not belong in this one.
 # LIVE_SMOKE_FIXTURES overrides the fixture list wholesale -- used only by
 # scripts/tests/test_live_smoke_recording.py to drive this script against a
 # throwaway git fixture and a stub FACTORYD_BIN, offline, to test the

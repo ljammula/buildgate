@@ -503,12 +503,9 @@ make live-smoke          # real gateway/model/git end-to-end fixtures (AGENTS.md
 make live-compose        # one real todo-kafka-service ticket with Postgres/Kafka/Redis sidecars
 make live-smoke-results  # last 20 recorded live-smoke runs
 make live-smoke-test     # offline test of live-smoke.sh's result recording
-make proving-ground         # fixture corpus through factoryd, auto-classified (Docker + model); PROVING_GROUND_EXTRA_FIXTURES adds your own
-make proving-ground-results # recorded runs grouped by date/SHA, with the confidence bar
-make proving-ground-test    # offline tests: classifier, fixtures schema, ticket specs
 ```
 
-Sharding, live-test and proving-ground notes: [AGENTS.md § Build, test, verify](AGENTS.md#build-test-verify).
+Sharding and live-test notes: [AGENTS.md § Build, test, verify](AGENTS.md#build-test-verify).
 
 - **CI** (`.github/workflows/ci.yml`) runs `make verify` and the live Docker sandbox tests on every pull request to `main` (ubuntu-latest; a newer push cancels the superseded run), and on any branch by hand: `gh workflow run ci.yml --ref <branch>`. It does not run the console or Python checks: `make ci` before merging is still on the author. Push-to-`main` and nightly triggers exist but stay off unless the repository variable `SELF_HOSTED_RUNNER=true` and a self-hosted runner labelled `self-hosted`,`macOS` is registered (currently not used). That variable also retargets `verify` (never a pull request's) to the runner and enables the nightly `verify-live` job; unset it to revert.
 - **Optional: graphify.** `.graphifyignore` is committed, `graphify-out/` is gitignored. `graphify update .` refreshes the code graph (no LLM). Useful for "what depends on X"; grep is better for locating code.

@@ -72,7 +72,7 @@ security boundary, not a bug.
 | `console/` | React + TypeScript operator console (Vite; Node 20+ and npm). Its own `README.md` is the module map and conventions |
 | `internal/operatorskill/buildgate/SKILL.md` | The `buildgate` agent skill operators install with `factoryd install-skill`: an allowlist of `factoryd` commands their Copilot/Claude Code/Codex may run. Embedded in the binary, so it must match the CLI of the same commit |
 | `doc/designs/` | Living design docs for shipped subsystems (e.g. the pifork harness) |
-| `scripts/` | What the `Makefile` targets run: the sharded test runner, install steps, and the live checks (`live-smoke.sh`, `live_round.py`, `proving-ground.sh`). Their own tests are `scripts/tests/` (the `*-test` make targets). `scripts/validation/` has its own `README.md` |
+| `scripts/` | What the `Makefile` targets run: the sharded test runner, install steps, and the live checks (`live-smoke.sh`, `live_round.py`). Their own tests are `scripts/tests/` (the `*-test` make targets). `scripts/validation/` has its own `README.md` |
 | `testdata/fixtures/` | The small target repositories the live checks and integration tests build in. Not this module's source: the `internal/claims` scans of Go code skip every `testdata` directory. `TestNoPrivateNotesReferences` still reads every tracked file |
 | `embed.go`, `docker-compose.temporal.yml`, `docker-compose.openshell.yml`, `openshell-gateway.toml.tmpl` | The stack files at the repository root, embedded in the binary (`embed.go`) so `factoryd` can start Temporal and the OpenShell gateway from an installed binary |
 | `demo/`, `DEMO.md`, `assets/` | The demo page, recording and script README links to, and the brand images |
@@ -102,7 +102,7 @@ go doc ./internal/<package>                                       # the whole pa
 | A console screen or API route | `console/README.md`'s module layout; the route in `internal/api` |
 | A prompt a model job sends | `agent/pi/scripts/*.prompt.md`, and `agent/pi/README.md` |
 
-Dated, closed-out planning/review docs (gap analyses, proving-ground
+Dated, closed-out planning/review docs (gap analyses, validation
 run summaries, superseded plans) do not live in this repo. If you're
 about to write a dated `plan-YYYY-MM-DD-*.md` or a one-off validation
 record, keep it out of here. Don't cite such docs from code or docs
@@ -156,10 +156,6 @@ Test gotchas that have broken `main` before:
 - `make verify-live` fails loudly without Docker or the `temporal` CLI: it
   starts its own test Temporal server (below). On colima it roots scratch
   dirs under `~/buildgate` so the VM can see them.
-- `make proving-ground` runs the fixtures in
-  `scripts/proving-ground/fixtures.json`, each pinned to a `base_ref`, one at
-  a time. `PROVING_GROUND_TEMPORAL=<addr>` also runs each through Temporal as
-  a separate `path: temporal` row.
 - The `internal/claims` guards scan **tracked** files (`git ls-files`):
   `git add` a new file before running them. `TestNoPrivateNotesReferences`
   also rejects finding labels such as a capital letter plus a number unless

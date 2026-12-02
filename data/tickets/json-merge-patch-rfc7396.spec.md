@@ -1,6 +1,6 @@
 # Ticket: Implement RFC 7396 JSON Merge Patch
 
-This is a new, greenfield proving-ground repo, not an existing one.
+This is a new, greenfield repo, not an existing one.
 
 ## Why this ticket exists
 

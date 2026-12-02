@@ -1,4 +1,4 @@
-// Package greet is a proving-ground target whose one dependency is a module
+// Package greet is a fixture whose one dependency is a module
 // no public proxy has (private.example/acme/shout): a build of it passes only
 // when the sandbox is given that module.
 package greet

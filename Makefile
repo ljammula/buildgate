@@ -1,4 +1,4 @@
-.PHONY: checks checks-test test-sharded-test meter-proto with-spinner-test console-walk test vet fmt-check verify verify-live coverage console-test console-build console-build-optional agent-pi-test ci install-prereqs install-prereqs-test live-smoke live-compose live-private-module live-install-cache live-smoke-results live-smoke-test live-round live-round-results live-round-test live-challenge live-challenge-test live-oversize live-oversize-test proving-ground proving-ground-results proving-ground-test install temporal-up local-images ghcr-images sandbox-image pifork-image project-sandbox-image meter-image openshell-images registry-proxy-image .local-registry probe-instruction-paths
+.PHONY: checks checks-test test-sharded-test meter-proto with-spinner-test console-walk test vet fmt-check verify verify-live coverage console-test console-build console-build-optional agent-pi-test ci install-prereqs install-prereqs-test live-smoke live-compose live-private-module live-install-cache live-smoke-results live-smoke-test live-round live-round-results live-round-test live-challenge live-challenge-test live-oversize live-oversize-test install temporal-up local-images ghcr-images sandbox-image pifork-image project-sandbox-image meter-image openshell-images registry-proxy-image .local-registry probe-instruction-paths
 
 # source remains the default for development checkouts. Release users can
 # install the published, digest-pinned images with IMAGE_SOURCE=ghcr.
@@ -300,35 +300,6 @@ install-prereqs-test:
 # plain path, and the terminal path under a pty). No Docker.
 with-spinner-test:
 	python3 -m unittest scripts/tests/test_with_spinner.py -v
-
-# proving-ground: the standing corpus of pre-approved ticket specs on
-# testdata/fixtures (scripts/proving-ground/fixtures.json, plus an operator's
-# own via PROVING_GROUND_EXTRA_FIXTURES), including deliberate
-# should-quarantine fixtures, driven one at a time through factoryd. Every run is auto-classified against its fixture's declared outcome
-# and appended to PROVING_GROUND_RESULTS_FILE; the confidence bar (false
-# accepts, factoryd-caused false quarantines, non-acceptance classification
-# coverage, one-shot acceptance rate) prints at the end. Needs Docker and a
-# working model route and sandbox runtime, each fixture's source repo, and makes
-# real model calls -- not part of verify or live-smoke. See
-# scripts/proving-ground.sh's own top-of-file comment; `scripts/proving-ground.sh
-# --list` and `make proving-ground-test` need neither.
-proving-ground:
-	scripts/proving-ground.sh
-
-# proving-ground-results prints recent recorded proving-ground runs, grouped
-# by run date/SHA, with the confidence bar for each group. Needs no Docker,
-# factoryd, or network.
-proving-ground-results:
-	scripts/proving-ground.sh --results
-
-# proving-ground-test: offline tests for the classifier (scripts/
-# proving_ground_lib.py), the fixtures file's own schema and every fixture's
-# ticket spec parse-ability (factoryd check-ticket), and proving-ground.sh's
-# result-recording plumbing against a stub FACTORYD_BIN -- no Docker, no real
-# factoryd route, no real fixture repos, no model calls. See
-# scripts/tests/test_proving_ground.py.
-proving-ground-test:
-	python3 -m unittest discover -s scripts/tests -p 'test_proving_ground.py' -v
 
 # Brings up the local Temporal server (docker-compose.temporal.yml:
 # Postgres-backed, `restart: unless-stopped`) so it's already running by
