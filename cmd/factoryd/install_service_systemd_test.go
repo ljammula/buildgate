@@ -357,7 +357,12 @@ func TestUpgradeRestartsSystemdServicesInsteadOfSpawning(t *testing.T) {
 	writeSessionConfig(t, mustDefinitionPath(t, hostcontrol.ServeService), unit)
 	fakeHostOf(dp).systemctlFn = func(args ...string) ([]byte, error) {
 		if args[len(args)-1] == hostcontrol.ServeService.Unit {
-			return []byte("ActiveState=active\nMainPID=99\n"), nil
+			// The restart is confirmed by a new pid.
+			pid := "99"
+			if h.called("systemctl --user restart factoryd-serve.service") {
+				pid = "100"
+			}
+			return []byte("LoadState=loaded\nActiveState=active\nSubState=running\nMainPID=" + pid + "\n"), nil
 		}
 		return []byte("ActiveState=inactive\nMainPID=0\n"), nil
 	}

@@ -205,6 +205,38 @@ func doctorWorkerBinaryChecks(dp *deps, dataDir string, now time.Time) []doctorC
 	return nil
 }
 
+// doctorServiceRunningChecks is one row for each of the worker and serve
+// services installed for dataDir that its manager has loaded and is not
+// running: a launchd job the kernel refused to respawn (an executable
+// rewritten in place) or a unit that failed. A service that is not installed
+// for dataDir, or not loaded, has no row here (the service rows say so).
+func doctorServiceRunningChecks(dp *deps, dataDir string) []doctorCheck {
+	if dataDir == "" {
+		return nil
+	}
+	var out []doctorCheck
+	for _, svc := range []hostcontrol.Service{hostcontrol.WorkerService, hostcontrol.ServeService} {
+		if _, ok := hostcontrol.ServiceFor(dp, svc, dataDir); !ok {
+			continue
+		}
+		st := hostcontrol.ServiceStatusOf(dp, svc)
+		name := svc.Kind + " service running"
+		if !st.Loaded || st.Running {
+			continue
+		}
+		reason := st.Reason
+		if reason == "" {
+			reason = "the manager gives no reason"
+		}
+		out = append(out, doctorCheck{
+			Name: name,
+			Err:  fmt.Errorf("%s %s is loaded and not running (%s)", dp.host.serviceManager(), dp.host.serviceManager().Name(svc), sanitize.Line(reason)),
+			Fix:  "`factoryd restart` registers it again and starts it; if it still does not run, `factoryd service install -force`",
+		})
+	}
+	return out
+}
+
 // doctorCheckWorkerBinary compares the running worker of dataDir with this
 // binary. Skipped (ok false) when none is running. A worker of another
 // version, or one too old to say, warns: nothing is broken, but every fix
