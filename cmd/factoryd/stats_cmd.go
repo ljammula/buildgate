@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -39,7 +40,7 @@ func newStatsFlags() statsFlags {
 	f.since = flags.String("since", "", "count tickets whose first run began on/after this: a number of days such as 30d, or a date such as 2026-09-01; empty counts every ticket")
 	f.bucket = flags.Int("bucket", stats.DefaultBucketDays, "days in one row of the trend table")
 	f.all = flags.Bool("all", false, "also count the live-smoke tickets, which are built to prove the pipeline and some to fail")
-	f.request = flags.String("request", "", "show where this one request's time went: per ticket and round the minutes in each stage and waiting for the repository lock, the request's repository-busy waits, and the time no run covers")
+	f.request = flags.String("request", "", "show where a request's time went: its phases (person vs factory) and per-run stage minutes; a comma-separated list prints one summary row each plus medians")
 	f.jsonOutput = flags.Bool("json", false, "print machine-readable JSON instead of tables")
 	f.configPath = flags.String("config", "", "session config path or profile name, for the data dir; empty: the active profile, else the first of ~/.config/factoryd/config.yml and ~/.factory/config.yml that exists")
 	finishFlags(flags)
@@ -81,11 +82,15 @@ func statsRun(args []string, w io.Writer, now time.Time) error {
 				return fmt.Errorf("-request shows one request and cannot be combined with -%s", name)
 			}
 		}
-		id, err := resolveIDArg(f.set, *f.dataDir, *f.configPath, *f.request, idRequest)
-		if err != nil {
-			return err
+		var ids []string
+		for _, q := range strings.Split(*f.request, ",") {
+			id, err := resolveIDArg(f.set, *f.dataDir, *f.configPath, strings.TrimSpace(q), idRequest)
+			if err != nil {
+				return err
+			}
+			ids = append(ids, id)
 		}
-		return statsRequest(w, *f.dataDir, id, *f.jsonOutput)
+		return statsRequests(w, *f.dataDir, ids, *f.jsonOutput)
 	}
 	opts := stats.Options{Since: since, BucketDays: *f.bucket, Now: now, SandboxMemory: sandbox.WorkerMemoryOf(*f.dataDir)}
 	if !*f.all {

@@ -426,7 +426,6 @@ func subcommands() map[string]subcommand {
 		"override":         overrideMain,
 		"serve":            serveMain,
 		"reset-stop-line":  withoutDeps(resetStopLineMain),
-		"override-rate":    withoutDeps(overrideRateMain),
 		"check-ticket":     withoutDeps(checkTicketMain),
 		"ticket-template":  withoutDeps(ticketTemplateMain),
 		"doctor":           doctorMain,

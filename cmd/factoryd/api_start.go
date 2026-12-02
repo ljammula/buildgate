@@ -81,14 +81,8 @@ func apiProjectChecker() api.ProjectChecker {
 // serveMain). Scans every durable run record under dataDir belonging to
 // project -- the same run.Run.Project field getProjectRelease's own
 // GET /projects/{project}/release already trusts as the one authoritative
-// project identity -- and computes the same override-rate figure `factoryd override-rate`
-// (overrideRateMain) already reports repo-wide, promoted to a per-project
-// number, plus quarantine-cause and accepted-cost breakdowns that CLI tool
-// does not compute at all. Deliberately a separate implementation from
-// overrideRateMain rather than a refactor of it: that command's own
-// fixed-format stdout output and repo-wide scan are already tested and
-// working, and project-filtering it would change what it reports for
-// every existing caller of the CLI, not just add a new one.
+// project identity -- and computes the project's acceptance and override-rate
+// figures plus quarantine-cause and accepted-cost breakdowns.
 func apiProjectStatsProvider(dataDir string) api.ProjectStatsProvider {
 	return func(_ context.Context, project string) (api.ProjectStats, error) {
 		stats := api.ProjectStats{Project: project}

@@ -17,7 +17,7 @@ import (
 // the command does anything, so the first lines it prints name the command
 // that was reached.
 var dispatchGoldenSubcommands = []string{
-	"override", "serve", "reset-stop-line", "override-rate",
+	"override", "serve", "reset-stop-line",
 	"check-ticket", "ticket-template", "doctor",
 	"kill-switch", "reconcile", "status", "inbox", "inspect", "stop", "uninstall",
 	"upgrade", "use", "watch", "logs", "cost", "submit", "approve", "reject", "answer", "cancel",

@@ -111,8 +111,8 @@ type CriticalPath struct {
 	Start string `json:"start,omitempty"`
 	End   string `json:"end,omitempty"`
 	// SpanSeconds is End less Start. It includes any time the request spent
-	// waiting on a person (a pull request review), which no record here
-	// separates from other idle time.
+	// waiting on a person (a pull request review); IdleSeconds does not
+	// separate it, but PersonSeconds does.
 	SpanSeconds float64 `json:"span_seconds"`
 	RunSeconds  float64 `json:"run_seconds"`
 	// LockSeconds is the in-run lock waits' total (inside RunSeconds); BusySeconds
@@ -120,6 +120,11 @@ type CriticalPath struct {
 	LockSeconds float64 `json:"lock_seconds"`
 	BusySeconds float64 `json:"busy_seconds"`
 	IdleSeconds float64 `json:"idle_seconds"`
+	// PersonSeconds and FactorySeconds are the sums of the request's ended
+	// phases (Report.Phases) waiting on a person and on the factory, over the
+	// whole history, not only the span above.
+	PersonSeconds  float64 `json:"person_seconds"`
+	FactorySeconds float64 `json:"factory_seconds"`
 	// OpenWaits counts the waits whose end was never recorded (a finished
 	// run's lock wait, a repository-busy wait); OngoingWaits those of a run
 	// still in progress. Neither's time is in any total.
@@ -133,7 +138,10 @@ type Report struct {
 	State     string       `json:"state"`
 	Tickets   []TicketTime `json:"tickets"`
 	// Waits are the RepositoryBusy waits, oldest first.
-	Waits    []Wait       `json:"repository_busy_waits"`
+	Waits []Wait `json:"repository_busy_waits"`
+	// Phases are the request's own states in order, each with who it waited
+	// on.
+	Phases   []PhaseTime  `json:"phases"`
 	Critical CriticalPath `json:"critical_path"`
 }
 
@@ -181,7 +189,9 @@ func Compute(dataDir, id string) (*Report, error) {
 		rep.Tickets = append(rep.Tickets, TicketTime{Index: idx, Runs: runs})
 	}
 	sort.Slice(rep.Tickets, func(i, j int) bool { return rep.Tickets[i].Index < rep.Tickets[j].Index })
+	rep.Phases = phases(req)
 	rep.Critical = criticalPath(req, rep)
+	rep.Critical.PersonSeconds, rep.Critical.FactorySeconds = sumPhases(rep.Phases)
 	return rep, nil
 }
 

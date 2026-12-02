@@ -1,13 +1,10 @@
 package main
 
 import (
-	"errors"
 	"flag"
 	"fmt"
-	"io/fs"
 	"log"
 	"os"
-	"path/filepath"
 	"time"
 
 	"buildgate/internal/release"
@@ -146,80 +143,4 @@ func overrideObjectsDir(r *run.Run) string {
 		}
 	}
 	return r.ProjectPath
-}
-
-// overrideRateMain scans every durable run record under -data-dir and
-// reports how many required a human override to reach run.StateAccepted.
-//
-// Per the plan's 2026-08-28 Opus review, this is the single most
-// decision-relevant number the factory has produced and the one least
-// visible: it lives only in scattered run.json Overrides fields, nothing
-// surfaces it, and no test asserts on it. It is also the direct measure
-// of Phase 7's precondition ("N accepted slices with zero required human
-// interventions") — under an unattended multi-slice policy, every
-// override is a line stop, so this command exists to make that count
-// impossible to lose track of as real runs accumulate.
-// newOverrideRateFlags builds `factoryd override-rate`'s FlagSet in
-// isolation from parsing, so USAGE.md's doc-vs-flag drift test
-// (TestUSAGEDocFlagsExistOnSubcommand) can enumerate its real flags without
-// executing the command.
-func newOverrideRateFlags() (flags *flag.FlagSet, dataDir *string) {
-	flags = flag.NewFlagSet("override-rate", flag.ContinueOnError)
-	dataDir = flags.String("data-dir", "data", "internal: the data dir to use in place of the session config's data_dir")
-	finishFlags(flags)
-	return
-}
-
-func overrideRateMain(args []string) error {
-	flags, dataDir := newOverrideRateFlags()
-	if err := flags.Parse(args); err != nil {
-		return err
-	}
-	if err := resolveDataDirFromSessionConfig(flags, dataDir, ""); err != nil {
-		return err
-	}
-
-	entries, err := os.ReadDir(filepath.Join(*dataDir, "runs"))
-	if err != nil {
-		if os.IsNotExist(err) {
-			fmt.Println("no runs recorded yet")
-			return nil
-		}
-		return fmt.Errorf("read runs dir: %w", err)
-	}
-
-	var total, accepted, acceptedViaOverride, anyOverride int
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		r, err := run.Load(*dataDir, entry.Name())
-		if err != nil {
-			// errors.Is, not os.IsNotExist: run.Load wraps the read error.
-			if errors.Is(err, fs.ErrNotExist) {
-				continue // a run directory that never got a durable run.json
-			}
-			return fmt.Errorf("load run %q: %w", entry.Name(), err)
-		}
-		total++
-		hasOverride := len(r.Overrides) > 0
-		if hasOverride {
-			anyOverride++
-		}
-		if r.State == run.StateAccepted {
-			accepted++
-			if hasOverride {
-				acceptedViaOverride++
-			}
-		}
-	}
-
-	fmt.Printf("runs recorded: %d\n", total)
-	fmt.Printf("reached accepted: %d\n", accepted)
-	fmt.Printf("accepted via human override: %d\n", acceptedViaOverride)
-	fmt.Printf("any override recorded (accepted or not): %d\n", anyOverride)
-	if accepted > 0 {
-		fmt.Printf("override rate among accepted runs: %d%%\n", (100*acceptedViaOverride)/accepted)
-	}
-	return nil
 }
