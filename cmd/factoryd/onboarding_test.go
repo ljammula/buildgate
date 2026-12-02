@@ -48,6 +48,9 @@ type onboardingFixture struct {
 	onBaseline func()
 	runtime    *sandboxtest.WorkerRuntime
 	pushes     int
+	// leftPaths, when set, makes a scripted failing baseline one whose
+	// command passed and left these paths.
+	leftPaths []string
 }
 
 func newOnboardingFixture(t *testing.T, files map[string]string) *onboardingFixture {

@@ -1,0 +1,14 @@
+{
+  "verify_command": "npm test",
+  "setup": [],
+  "exit_code": 0,
+  "failing_tests": [],
+  "failing_count": 0,
+  "cause": "",
+  "cause_detail": "",
+  "setup_failed": "",
+  "left_out_of_scope": [
+    "package-lock.json"
+  ],
+  "log_tail": ""
+}
