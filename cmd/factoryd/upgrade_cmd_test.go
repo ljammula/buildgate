@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -520,8 +521,18 @@ func TestUpgradeKickstartsLaunchdServicesInsteadOfSpawning(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeSessionConfig(t, plist, "<plist><dict><key>ProgramArguments</key><array><string>/x/factoryd</string><string>serve</string><string>-data-dir</string><string>"+dir+"</string></array></dict></plist>")
+	// The pid changes once the service is kickstarted, as launchd's does.
+	pid := func() int {
+		if h.called("launchctl kickstart -k gui/") {
+			return 100
+		}
+		return 99
+	}
 	fakeHostOf(dp).launchdServicePIDFn = func(domain string) (int, bool) {
-		return 99, strings.HasSuffix(domain, "/"+hostcontrol.ServeServiceLabel)
+		return pid(), strings.HasSuffix(domain, "/"+hostcontrol.ServeServiceLabel)
+	}
+	fakeHostOf(dp).launchctlFn = func(args ...string) ([]byte, error) {
+		return []byte(fmt.Sprintf("gui/501/x = {\n\tstate = running\n\tpid = %d\n}", pid())), nil
 	}
 
 	out, err := h.run(dp, "-yes")
