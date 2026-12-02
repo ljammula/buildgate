@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // temporalRig is a fake host for starting the Temporal server: a service
@@ -498,7 +499,8 @@ func TestStopTemporalStopsTheService(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newTemporalRig(t, tc.manager)
-			r.dp.launchdServicePIDFn = func(string) (int, bool) { return 4242, true }
+			r.dp.sleepFn = func(time.Duration) {}
+			r.dp.launchdServicePIDFn = func(string) (int, bool) { return 4242, len(r.launchd) == 0 }
 			r.dp.systemctlFn = func(args ...string) ([]byte, error) {
 				r.systemd = append(r.systemd, args)
 				return []byte("MainPID=4242\nActiveState=active\n"), nil
@@ -569,8 +571,9 @@ func TestRemoveTemporalServiceRemovesTheDefinition(t *testing.T) {
 	r := newTemporalRig(t, Launchd)
 	StartTemporal(r.dp, context.Background(), io.Discard)
 	path, _ := TemporalPlistPath()
-	r.dp.launchdServicePIDFn = func(string) (int, bool) { return 4242, true }
+	r.dp.sleepFn = func(time.Duration) {}
 	r.launchd = nil
+	r.dp.launchdServicePIDFn = func(string) (int, bool) { return 4242, len(r.launchd) == 0 }
 	var out bytes.Buffer
 	if err := RemoveTemporalService(r.dp, &out); err != nil {
 		t.Fatal(err)
@@ -841,5 +844,133 @@ func TestStartTemporalEmptiesAnOversizedLog(t *testing.T) {
 	capTemporalLog(log, 50)
 	if info, _ := os.Stat(log); info.Size() != 0 {
 		t.Errorf("a log over the limit is %d bytes, want it emptied", info.Size())
+	}
+}
+
+// fakeLaunchd is launchd's view of one job: loaded or not, with a pid while
+// loaded. bootstrap loads it, bootout unloads it, kickstart needs it loaded.
+type fakeLaunchd struct {
+	loaded  bool
+	calls   []string
+	respawn int // bootouts after which launchd runs the job again once
+}
+
+func (l *fakeLaunchd) install(r *temporalRig) {
+	r.dp.launchdServicePIDFn = func(string) (int, bool) { return 4242, l.loaded }
+	r.dp.launchctlFn = func(args ...string) ([]byte, error) {
+		l.calls = append(l.calls, args[0])
+		switch args[0] {
+		case "bootstrap":
+			if l.loaded {
+				return []byte("already loaded"), errors.New("exit status 5")
+			}
+			l.loaded, r.started = true, true
+		case "bootout":
+			if !l.loaded {
+				return []byte("not loaded"), errors.New("exit status 3")
+			}
+			l.loaded = l.respawn > 0
+			if l.respawn > 0 {
+				l.respawn--
+			} else {
+				r.started = false
+			}
+		case "kickstart":
+			if !l.loaded {
+				return []byte("could not find service"), errors.New("exit status 113")
+			}
+		}
+		return nil, nil
+	}
+	r.dp.sleepFn = func(time.Duration) {}
+}
+
+// TestStopTemporalUnloadsTheJobAndTheNextStartBootstrapsIt: a stop that only
+// killed the job would be undone by KeepAlive; bootout unloads it, and the
+// start after it bootstraps (a kickstart of an unloaded job fails).
+func TestStopTemporalUnloadsTheJobAndTheNextStartBootstrapsIt(t *testing.T) {
+	r := newTemporalRig(t, Launchd)
+	l := &fakeLaunchd{}
+	l.install(r)
+	if got := StartTemporal(r.dp, context.Background(), io.Discard); got == "" || !l.loaded {
+		t.Fatalf("first start: %q loaded=%v", got, l.loaded)
+	}
+	l.calls = nil
+	var out bytes.Buffer
+	if stopped, err := StopTemporal(r.dp, &out); err != nil || !stopped {
+		t.Fatalf("stop: %v %v\n%s", stopped, err, out.String())
+	}
+	if strings.Join(l.calls, " ") != "bootout" || l.loaded {
+		t.Errorf("launchctl calls = %v loaded=%v, want one bootout and the job unloaded", l.calls, l.loaded)
+	}
+	path, _ := TemporalPlistPath()
+	if _, err := os.Stat(path); err != nil {
+		t.Error("the plist was removed by a stop: the next start has nothing to bootstrap")
+	}
+	l.calls = nil
+	if got := StartTemporal(r.dp, context.Background(), io.Discard); got == "" {
+		t.Fatal("start after stop failed")
+	}
+	if strings.Join(l.calls, " ") != "bootstrap" || !l.loaded {
+		t.Errorf("start after stop: calls = %v loaded=%v, want a bootstrap and no kickstart", l.calls, l.loaded)
+	}
+}
+
+// TestStopTemporalBootsOutAgainWhenLaunchdRunsTheJobAgain: launchd that
+// respawns the job once after the first bootout does not leave a server
+// behind a "stopped" line.
+func TestStopTemporalBootsOutAgainWhenLaunchdRunsTheJobAgain(t *testing.T) {
+	r := newTemporalRig(t, Launchd)
+	l := &fakeLaunchd{loaded: true, respawn: 1}
+	l.install(r)
+	var out bytes.Buffer
+	if stopped, err := StopTemporal(r.dp, &out); err != nil || !stopped {
+		t.Fatalf("stop: %v %v\n%s", stopped, err, out.String())
+	}
+	if l.loaded || strings.Join(l.calls, " ") != "bootout bootout" {
+		t.Errorf("calls = %v loaded=%v, want a second bootout and the job gone", l.calls, l.loaded)
+	}
+}
+
+func TestStopTemporalFailsWhileLaunchdStillRunsTheJob(t *testing.T) {
+	r := newTemporalRig(t, Launchd)
+	l := &fakeLaunchd{loaded: true, respawn: 100}
+	l.install(r)
+	var out bytes.Buffer
+	if stopped, err := StopTemporal(r.dp, &out); err == nil || stopped || !strings.Contains(err.Error(), "still runs") {
+		t.Errorf("stopped=%v err=%v, want the failure; \"stopped\" must not be printed over a running server\n%s", stopped, err, out.String())
+	}
+	if strings.Contains(out.String(), "temporal: stopped") {
+		t.Errorf("output claims a stop:\n%s", out.String())
+	}
+}
+
+func TestRemoveTemporalServiceBootsTheJobOutBeforeRemovingThePlist(t *testing.T) {
+	r := newTemporalRig(t, Launchd)
+	l := &fakeLaunchd{}
+	l.install(r)
+	StartTemporal(r.dp, context.Background(), io.Discard)
+	l.calls = nil
+	if err := RemoveTemporalService(r.dp, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	path, _ := TemporalPlistPath()
+	if _, err := os.Stat(path); err == nil || l.loaded || strings.Join(l.calls, " ") != "bootout" {
+		t.Errorf("plist present=%v loaded=%v calls=%v, want unloaded, one bootout, plist removed", err == nil, l.loaded, l.calls)
+	}
+}
+
+func TestStopTemporalOnSystemdIsAnExplicitStop(t *testing.T) {
+	r := newTemporalRig(t, Systemd)
+	r.dp.systemctlFn = func(args ...string) ([]byte, error) {
+		r.systemd = append(r.systemd, args)
+		return []byte("MainPID=4242\nActiveState=active\n"), nil
+	}
+	if stopped, err := StopTemporal(r.dp, io.Discard); err != nil || !stopped {
+		t.Fatalf("%v %v", stopped, err)
+	}
+	last := r.systemd[len(r.systemd)-1]
+	if strings.Join(last, " ") != "--user stop "+TemporalService.Unit {
+		t.Errorf("last systemctl call = %v, want an explicit stop (Restart=always does not restart one)", last)
 	}
 }

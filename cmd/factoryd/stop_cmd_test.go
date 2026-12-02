@@ -263,11 +263,12 @@ func fakeDockerRecording(dp *deps, t *testing.T) (binary, argvFile string) {
 // service running, and records every launchctl call. Call it after
 // stubStopSeams, which answers that no service runs.
 func fakeTemporalService(dp *deps) *[]string {
-	fakeHostOf(dp).serviceManagerFn = func() hostcontrol.ServiceManager { return hostcontrol.Launchd }
-	fakeHostOf(dp).launchdServicePIDFn = func(domain string) (int, bool) {
-		return 4242, strings.HasSuffix(domain, "/"+hostcontrol.TemporalService.Label)
-	}
 	var calls []string
+	fakeHostOf(dp).serviceManagerFn = func() hostcontrol.ServiceManager { return hostcontrol.Launchd }
+	// The service runs until launchd was asked to unload it.
+	fakeHostOf(dp).launchdServicePIDFn = func(domain string) (int, bool) {
+		return 4242, len(calls) == 0 && strings.HasSuffix(domain, "/"+hostcontrol.TemporalService.Label)
+	}
 	fakeHostOf(dp).launchctlFn = func(args ...string) ([]byte, error) {
 		calls = append(calls, strings.Join(args, " "))
 		return nil, nil
