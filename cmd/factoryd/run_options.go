@@ -110,7 +110,6 @@ type runOptions struct {
 	ChallengeSpecPath       string
 	ChallengeSpecSHA256     string
 	ChallengeCriteria       int
-	ChallengeAnswers        []int
 	ChallengeCovered        []int
 	ChallengeApprovedSHA256 string
 	ChallengeApprovedBytes  int

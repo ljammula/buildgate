@@ -65,7 +65,7 @@ const (
 // challengeHeader is the one derivation header line a challenge file carries:
 // a label and a number, then optionally ` subject:` and its text, which
 // parseChallengeSubject reads, as nothing else.
-var challengeHeader = regexp.MustCompile(`buildgate-challenge: (AC|answer)-([1-9][0-9]{0,3})( subject:.*)?\s*$`)
+var challengeHeader = regexp.MustCompile(`buildgate-challenge: AC-([1-9][0-9]{0,3})( subject:.*)?\s*$`)
 
 // ChallengerJobInput is RunChallengerJobActivity's input: the run's input and
 // the result commit the job reads.
@@ -94,10 +94,9 @@ type ChallengerJobResult struct {
 
 // challengeHeaderOf is the criterion label of content's header: exactly one
 // matching line in its first challengeHeaderLines lines, whose number is at
-// most criteria (AC) or one of the answered question numbers (answer). "" when there is none or it is not
-// valid.
-func challengeHeaderOf(content []byte, criteria int, answers []int) string {
-	label, _, _ := challengeHeaderParts(content, criteria, answers)
+// most criteria. "" when there is none or it is not valid.
+func challengeHeaderOf(content []byte, criteria int) string {
+	label, _, _ := challengeHeaderParts(content, criteria)
 	return label
 }
 
@@ -133,7 +132,7 @@ func parseChallengeSubject(raw string) (paths []string, ok bool) {
 // header names (nil when it names none, the form of a header written before
 // the field existed). malformed is true when the label is valid but its
 // subject part is not one to three comma-separated repo-relative paths.
-func challengeHeaderParts(content []byte, criteria int, answers []int) (label string, subject []string, malformed bool) {
+func challengeHeaderParts(content []byte, criteria int) (label string, subject []string, malformed bool) {
 	lines := strings.Split(string(content), "\n")
 	if len(lines) > challengeHeaderLines {
 		lines = lines[:challengeHeaderLines]
@@ -147,14 +146,14 @@ func challengeHeaderParts(content []byte, criteria int, answers []int) (label st
 		if found != "" {
 			return "", nil, false
 		}
-		n, _ := strconv.Atoi(m[2])
-		if n < 1 || (m[1] == "answer" && !slices.Contains(answers, n)) || (m[1] != "answer" && n > criteria) {
+		n, _ := strconv.Atoi(m[1])
+		if n < 1 || n > criteria {
 			return "", nil, false
 		}
-		found = m[1] + "-" + m[2]
-		if m[3] != "" {
+		found = "AC-" + m[1]
+		if m[2] != "" {
 			var ok bool
-			if subject, ok = parseChallengeSubject(m[3]); !ok {
+			if subject, ok = parseChallengeSubject(m[2]); !ok {
 				subject, malformed = nil, true
 			}
 		}
@@ -191,8 +190,8 @@ func challengeSubjectReason(label string, subject []string, malformed bool, trac
 }
 
 // challengeInScope reports whether header (as challengeHeaderOf returns it)
-// cites a criterion the ticket or an earlier one covers. An answer-<n>, and
-// any header when covered is empty, is in scope.
+// cites a criterion the ticket or an earlier one covers. Any header is in
+// scope when covered is empty.
 func challengeInScope(header string, covered []int) bool {
 	n, ok := strings.CutPrefix(header, "AC-")
 	if !ok || len(covered) == 0 {
@@ -228,7 +227,7 @@ func (a *Activities) RunChallengerJobActivity(ctx context.Context, in Challenger
 // readApprovedChallengeSpec reads the spec snapshot the challenger is given
 // and checks it twice: the whole snapshot against the hash taken with it, and
 // its leading ChallengeApprovedBytes (the approved spec.md; the rest is the
-// criteria-by-ID block and the read-back answers) against the hash
+// criteria-by-ID block and the covered-criteria blocks) against the hash
 // spec_review approved. cause is "" when both match.
 func readApprovedChallengeSpec(in RunWorkflowInput) (spec []byte, cause string) {
 	spec, err := evidence.ReadHostileFile(in.ChallengeSpecPath, maxChallengeSpec)
@@ -548,7 +547,7 @@ func (a *Activities) holdChallengeFiles(ctx context.Context, in ChallengerJobInp
 func markChallengeNotRun(file *run.ChallengeFile, content []byte, in ChallengerJobInput, tracked []string, noCriteriaNoted *bool) []string {
 	var notes []string
 	var malformed bool
-	if file.Criterion, file.Subject, malformed = challengeHeaderParts(content, in.ChallengeCriteria, in.ChallengeAnswers); file.Criterion == "" {
+	if file.Criterion, file.Subject, malformed = challengeHeaderParts(content, in.ChallengeCriteria); file.Criterion == "" {
 		file.NotRun = "no valid derivation header"
 		notes = append(notes, "a challenge file with no valid derivation header was held and not run: "+cleanNoteName(file.Path))
 		if in.ChallengeCriteria == 0 && !*noCriteriaNoted {

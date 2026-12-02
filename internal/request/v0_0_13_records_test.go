@@ -63,8 +63,7 @@ func copyV0_0_13Fixture(t *testing.T, name string) string {
 // field a later release added appears in them.
 func TestV0_0_13RecordsLoadAndMarshalByteIdentically(t *testing.T) {
 	later := []string{
-		`"build_input"`, `"read_back"`, `"read_back_answers"`, `"read_back_answer_log"`,
-		`"approved_read_back_sha256"`, `"plan_import_ended"`, `"imported_plan_criteria"`,
+		`"build_input"`, `"plan_import_ended"`, `"imported_plan_criteria"`,
 		`"plan_budget_lines"`,
 	}
 	for _, fx := range v0_0_13Fixtures {
@@ -103,7 +102,7 @@ func TestV0_0_13RecordsLoadAndMarshalByteIdentically(t *testing.T) {
 					t.Errorf("a v0.0.13 record gained %s: %s", field, saved)
 				}
 			}
-			if r.BuildInput != "" || r.ReadBack != nil || r.PlanImportEnded || r.PlanBudgetLines != 0 {
+			if r.BuildInput != "" || r.PlanImportEnded || r.PlanBudgetLines != 0 {
 				t.Errorf("a v0.0.13 record loaded with a later shape: %+v", r)
 			}
 			if err := VerifyApprovedHashes(dataDir, r); err != nil {

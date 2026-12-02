@@ -18,7 +18,7 @@ import (
 // These tests take requests as v0.0.13 wrote them (internal/request/testdata/
 // v0.0.13) and advance each one step with today's driver. A request started
 // before an upgrade finishes on the shape it started with: no approved spec
-// in its ticket build input, no read-back, no budget note, no criteria halt,
+// in its ticket build input, no budget note, no criteria halt,
 // and its approval hashes still verify.
 
 const upgradeRequestID = "req-1"
@@ -42,8 +42,7 @@ func requireOldShape(t *testing.T, dataDir string, r *request.Request) {
 		t.Fatal(err)
 	}
 	for _, rec := range []*request.Request{r, loaded} {
-		if rec.BuildInput != "" || rec.ReadBack != nil || len(rec.ReadBackAnswerLog) != 0 ||
-			rec.ApprovedReadBackSHA256 != "" || rec.PlanImportEnded || rec.ImportedPlanCriteria != nil {
+		if rec.BuildInput != "" || rec.PlanImportEnded || rec.ImportedPlanCriteria != nil {
 			t.Fatalf("a v0.0.13 request took a later shape: %+v", rec)
 		}
 	}
@@ -51,7 +50,7 @@ func requireOldShape(t *testing.T, dataDir string, r *request.Request) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{`"build_input"`, `"read_back`, `"approved_read_back_sha256"`, `"plan_import_ended"`, `"imported_plan_criteria"`} {
+	for _, field := range []string{`"build_input"`, `"plan_import_ended"`, `"imported_plan_criteria"`} {
 		if strings.Contains(string(b), field) {
 			t.Errorf("the saved record gained %s: %s", field, b)
 		}
@@ -71,7 +70,7 @@ func requireNoNoteAbout(t *testing.T, r *request.Request, words ...string) {
 
 // requireOldBuildInput fails unless content is the ticket-first input of the
 // earlier release: the ticket's own text, then its covered criteria, with no
-// approved spec and no read-back block.
+// approved spec.
 func requireOldBuildInput(t *testing.T, content, ticketPath string) {
 	t.Helper()
 	ticket, err := os.ReadFile(ticketPath)
@@ -84,7 +83,7 @@ func requireOldBuildInput(t *testing.T, content, ticketPath string) {
 	if !strings.HasSuffix(content, "\n"+requestdriver.BuildSpecCriteriaFooter+"\n") {
 		t.Errorf("build input does not end with the criteria footer:\n%s", content)
 	}
-	for _, marker := range []string{"# Approved spec", "# This ticket", requestdriver.AnsweredQuestionsHeading} {
+	for _, marker := range []string{"# Approved spec", "# This ticket"} {
 		if strings.Contains(content, marker) {
 			t.Errorf("build input holds %q, a later shape:\n%s", marker, content)
 		}
@@ -112,7 +111,7 @@ func TestV0_0_13SpecReviewRequestBuildsTheApprovedSpecWithoutPlanning(t *testing
 		t.Fatal("the fixture is a handed-over spec")
 	}
 	r.RefreshReviewNotes(dataDir)
-	requireNoNoteAbout(t, r, "read-back", "budget")
+	requireNoNoteAbout(t, r, "budget")
 
 	approved, err := request.Approve(dataDir, r.ID, "alice", time.Now(), nil)
 	if err != nil {
@@ -133,7 +132,7 @@ func TestV0_0_13SpecReviewRequestBuildsTheApprovedSpecWithoutPlanning(t *testing
 		t.Fatalf("State = %q, tickets %d, want building with one ticket (error %q)", approved.State, approved.TicketCount, approved.Error)
 	}
 	requireOldShape(t, dataDir, approved)
-	requireNoNoteAbout(t, approved, "budget", "read-back")
+	requireNoNoteAbout(t, approved, "budget")
 
 	building, err := request.Load(dataDir, r.ID)
 	if err != nil {
@@ -166,7 +165,7 @@ func TestV0_0_13PlanningRequestPlansAndKeepsTheOldShape(t *testing.T) {
 	if r.PlanBudgetLines != 0 {
 		t.Errorf("PlanBudgetLines = %d, want 0 under a worker with no budget", r.PlanBudgetLines)
 	}
-	requireNoNoteAbout(t, r, "budget", "read-back")
+	requireNoNoteAbout(t, r, "budget")
 	if err := request.VerifyApprovedHashes(dataDir, r); err != nil {
 		t.Fatalf("hashes of the approved spec: %v", err)
 	}
@@ -198,7 +197,7 @@ func TestV0_0_13PlanReviewRequestIsApprovedAndBuildsOnTheOldInput(t *testing.T) 
 	dp := newFakeDeps(t)
 	dataDir, r := loadUpgradeRequest(t, "plan_review")
 	r.RefreshReviewNotes(dataDir)
-	requireNoNoteAbout(t, r, "budget", "read-back")
+	requireNoNoteAbout(t, r, "budget")
 	if r.PlanBudgetLines != 0 {
 		t.Errorf("PlanBudgetLines = %d, want 0", r.PlanBudgetLines)
 	}

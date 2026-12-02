@@ -169,16 +169,9 @@ func withChallenge(entry *QueueEntry, dataDir string, r *request.Request, ticket
 		}
 		criteria := len(criteriaText)
 		approvedBytes := len(spec)
-		answered := r.ReadBack.Answered()
-		if r.ReadBack == nil {
-			answered = nil
-		}
 		input := string(spec)
 		if block := challengeCriteriaBlock(criteriaText); block != "" {
 			input += "\n\n" + block
-		}
-		if block := AnsweredReadBackBlock(answered); block != "" {
-			input += "\n\n" + block + "\n"
 		}
 		covered := challengeCovered(r.Tickets, ticket)
 		if block := challengeCoveredBlock(covered); block != "" {
@@ -191,7 +184,7 @@ func withChallenge(entry *QueueEntry, dataDir string, r *request.Request, ticket
 		if err := os.WriteFile(path, []byte(input), 0o600); err != nil {
 			return fmt.Errorf("write the challenge input: %w", err)
 		}
-		entry.Challenge, entry.ChallengeSpecPath, entry.ChallengeCriteria, entry.ChallengeAnswers = true, path, criteria, answeredNumbers(answered)
+		entry.Challenge, entry.ChallengeSpecPath, entry.ChallengeCriteria = true, path, criteria
 		entry.ChallengeCovered = covered
 		entry.ChallengeApprovedSHA256, entry.ChallengeApprovedBytes = r.ApprovedSHA256[requestSpecFile], approvedBytes
 		return nil
@@ -268,18 +261,6 @@ func writeHeldManifest(dataDir string, r *request.Request, ticket request.Ticket
 		return "", fmt.Errorf("write the held challenge files: %w", err)
 	}
 	return path, nil
-}
-
-// answeredNumbers are the numbers of the answered read-back questions, the
-// n of each ID Q<n>: what a challenge file's answer-<n> header may cite.
-func answeredNumbers(answered []request.ReadBackQuestion) []int {
-	var ns []int
-	for _, q := range answered {
-		if n, err := strconv.Atoi(strings.TrimPrefix(q.ID, "Q")); err == nil {
-			ns = append(ns, n)
-		}
-	}
-	return ns
 }
 
 // heldChallengeFiles are the files of run id's challenge a later build runs

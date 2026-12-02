@@ -61,7 +61,7 @@ func TestMatchIDNamesOneRecordOrNone(t *testing.T) {
 
 // A gate decision lands only on the request or run the operator named. A
 // part of an id that two records share is refused with both listed, and
-// neither record changes: approve, reject, answer and override never pick.
+// neither record changes: approve, reject and override never pick.
 func TestAGateDecisionOnAnAmbiguousIDIsRefusedAndChangesNothing(t *testing.T) {
 	dp := newTestDeps(t)
 	dataDir := t.TempDir()
@@ -87,9 +87,6 @@ func TestAGateDecisionOnAnAmbiguousIDIsRefusedAndChangesNothing(t *testing.T) {
 	decisions := map[string]func() error{
 		"approve": func() error { return approveMain(dp, []string{"-data-dir", dataDir, "add-login"}) },
 		"reject":  func() error { return rejectMain(dp, []string{"-data-dir", dataDir, "-reason", "no", "add-login"}) },
-		"answer": func() error {
-			return answerMain(dp, []string{"-data-dir", dataDir, "-q", "Q1", "-hash", "0123456789ab", "-text", "yes", "add-login"})
-		},
 		"override": func() error {
 			return overrideMain(dp, []string{"-data-dir", dataDir, "-run", "smoke-2026", "-by", "operator", "-reason", "checked", "-state", "accepted"})
 		},
@@ -252,7 +249,6 @@ func TestADecisionTakesOnlyTheStartOrEndOfAnIDAndNoShortPart(t *testing.T) {
 		refusals := map[string]error{
 			"approve":     approveMain(dp, []string{"-data-dir", dataDir, tc.part}),
 			"reject":      rejectMain(dp, []string{"-data-dir", dataDir, "-reason", "no", tc.part}),
-			"answer":      answerMain(dp, []string{"-data-dir", dataDir, "-q", "Q1", "-hash", "0123456789ab", "-text", "yes", tc.part}),
 			"cancel":      cancelMain(dp, []string{"-data-dir", dataDir, tc.part}),
 			"retry":       retryMain(dp, []string{"-data-dir", dataDir, tc.part}),
 			"amend-scope": amendScopeMain(dp, []string{"-data-dir", dataDir, "-reason", "r", tc.part, "a.go"}),

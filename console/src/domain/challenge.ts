@@ -20,7 +20,7 @@ export interface ChallengeFailure {
  */
 export interface ChallengeFile {
   readonly path: string;
-  /** The header's label, "AC-<n>" or "answer-<n>". */
+  /** The header's label, "AC-<n>". */
   readonly criterion: string;
   readonly verdict: string;
   /** The shape rule that kept the file out; "" for a held file. */

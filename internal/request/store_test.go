@@ -334,3 +334,28 @@ func TestTitleSkipsASectionLabelHeading(t *testing.T) {
 		}
 	}
 }
+
+// A record written when requests carried a read-back still loads: Load keeps
+// the fields it knows and drops the rest.
+func TestRecordWithFieldsNoLongerKnownStillLoads(t *testing.T) {
+	dataDir := t.TempDir()
+	r := New("req-old", "/repos/app", "app", Source{Kind: SourceText}, fixedNow)
+	if err := r.Save(dataDir); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(Path(dataDir, "req-old"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	extended := bytes.Replace(raw, []byte("{"), []byte(`{"read_back":{"summary":"s","questions":[{"id":"Q1","text":"t"}]},"read_back_answer_log":[{"question_id":"Q1"}],"approved_read_back_sha256":"x",`), 1)
+	if err := os.WriteFile(Path(dataDir, "req-old"), extended, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(dataDir, "req-old")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if loaded.ID != "req-old" {
+		t.Errorf("ID = %q", loaded.ID)
+	}
+}

@@ -20,7 +20,7 @@ var dispatchGoldenSubcommands = []string{
 	"override", "serve", "reset-stop-line",
 	"check-ticket", "ticket-template", "doctor",
 	"kill-switch", "reconcile", "status", "inbox", "inspect", "stop", "uninstall",
-	"upgrade", "use", "watch", "logs", "cost", "submit", "approve", "reject", "answer", "cancel",
+	"upgrade", "use", "watch", "logs", "cost", "submit", "approve", "reject", "cancel",
 	"worker", "retry", "rounds", "amend-scope", "service",
 	"quickstart", "console", "install-skill", "configure-images",
 	"image-inputs-hash", "restart", "project-image-args", "image-reuse", "setup",

@@ -35,18 +35,6 @@
       "description": "Combines the shared missing-AGENTS.md instructions, the repository workspace, and bounded repository context for the planning-role draft job, with the request for a verify command and setup proposal when the .factory.yml to draft has no verify command (alone when AGENTS.md exists), and the reason an earlier run left no usable proposal when it asks again."
     },
     {
-      "id": "prompt-source:read-back.context",
-      "source_path": "agent/pi/scripts/read_back.py",
-      "fragment": "READ_BACK_INSTRUCTIONS / build_prompt",
-      "role": "planning",
-      "stage": "spec_drafting",
-      "kind": "inline-assembly",
-      "template_refs": [
-        "read_back.prompt.md"
-      ],
-      "description": "Quotes a handed-over spec between delimiters and asks for the read-back shown at spec review: a summary and the questions the spec leaves open."
-    },
-    {
       "id": "prompt-source:draft-feedback.section",
       "source_path": "agent/pi/scripts/draft_spec.py",
       "fragment": "FEEDBACK_HEADER / build_prompt",
@@ -195,7 +183,7 @@
       "template_refs": [
         "challenge.prompt.md"
       ],
-      "description": "Assembles the challenger prompt: the approved spec with the read-back answers, the paths the change touches, the file cap and the derivation-header rule."
+      "description": "Assembles the challenger prompt: the approved spec with its criteria, the paths the change touches, the file cap and the derivation-header rule."
     }
   ]
 }

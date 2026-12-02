@@ -2,7 +2,6 @@ import { Loader2 } from "lucide-react";
 
 import type { RequestSummary } from "@/domain/request";
 
-import { ReadBackPanel } from "./ReadBackPanel";
 import { RecoveryCallout } from "./RecoveryCallout";
 import { ResumeCallout } from "./ResumeCallout";
 import { ReviewNotes } from "./ReviewNotes";
@@ -27,7 +26,7 @@ function WorkingNotice() {
 
 /**
  * What the request's state puts above its documents: a recovery callout, the
- * review controls (and a handed-over spec's read-back), the drafting notice. The one place that selects by state;
+ * review controls, the drafting notice. The one place that selects by state;
  * pr_review, done and cancelled have no section of their own (their
  * tickets and the pipeline are the content). A build shows only the notes
  * on a plan the factory approved itself.
@@ -40,14 +39,11 @@ export function StageSection({ request, dialogs, detailLoaded, anyEditorOpen }: 
       return <WorkingNotice />;
     case "spec_review":
       return (
-        <>
-          <ReviewSection
-            request={request}
-            detailLoaded={detailLoaded}
-            anyEditorOpen={anyEditorOpen}
-          />
-          <ReadBackPanel request={request} onDraftChanged={dialogs.onAnswerDraftChanged} />
-        </>
+        <ReviewSection
+          request={request}
+          detailLoaded={detailLoaded}
+          anyEditorOpen={anyEditorOpen}
+        />
       );
     case "plan_review":
       return (

@@ -416,7 +416,6 @@ func (o runOptions) workflowInput() workflow.RunWorkflowInput {
 		ChallengeSpecPath:                o.ChallengeSpecPath,
 		ChallengeSpecSHA256:              o.ChallengeSpecSHA256,
 		ChallengeCriteria:                o.ChallengeCriteria,
-		ChallengeAnswers:                 o.ChallengeAnswers,
 		ChallengeCovered:                 o.ChallengeCovered,
 		ChallengeApprovedSHA256:          o.ChallengeApprovedSHA256,
 		ChallengeApprovedBytes:           o.ChallengeApprovedBytes,

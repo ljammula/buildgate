@@ -33,12 +33,7 @@ export function RequestDialogs({
   const stageBound = { ...shared, request: pressed, blocked: movedOnNotice(request, pressed) };
   return (
     <>
-      <ApproveDialog
-        {...shared}
-        open={kind === "approve"}
-        costSummary={request.costSummary}
-        unsavedAnswers={dialogs.unsavedAnswers}
-      />
+      <ApproveDialog {...shared} open={kind === "approve"} costSummary={request.costSummary} />
       <RejectDialog {...stageBound} open={kind === "reject"} />
       <RetryDialog {...shared} open={kind === "retry"} />
       <CancelDialog {...shared} open={kind === "cancel"} />

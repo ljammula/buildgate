@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log"
@@ -13,7 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"buildgate/internal/request"
+	"buildgate/internal/requestdriver"
 	"buildgate/internal/requestdriver/requestdrivertest"
+	"buildgate/internal/sandbox"
 	"buildgate/internal/sandbox/sandboxtest"
 	"buildgate/internal/sessionconfig"
 )
@@ -51,17 +55,16 @@ func TestRouteKeyReachesOnlyTheGatewayPush(t *testing.T) {
 	log.SetOutput(&logged)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 
-	dataDir, r, workerCfg, rt := readBackJobFixture(t, 0)
+	dataDir, r, workerCfg, rt := specDraftJobFixture(t)
 	workerCfg.Settings = settings
 	inSandbox := scanMountsAtLaunch(rt, key)
-	launched := writeReadBackAfterLaunch(rt, readBackInputFileName,
-		`{"summary": "ok", "questions": []}`,
+	launched := writeSpecDraftAfterLaunch(rt, requestdrivertest.CanonicalValidSpec,
 		`{"schema_version": 1, "usage": null, "agent_exit_code": 0, "duration_s": 1, "agents_md_used": false}`)
-	if _, _, err := runReadBackJob(context.Background(), dataDir, r, requestdrivertest.CanonicalValidSpec, workerCfg); err != nil {
-		t.Fatalf("runReadBackJob: %v", err)
+	if _, _, err := runSpecDraftJob(context.Background(), dataDir, r, workerCfg); err != nil {
+		t.Fatalf("runSpecDraftJob: %v", err)
 	}
-	if seen := <-launched; seen.err != nil {
-		t.Fatal(seen.err)
+	if err := <-launched; err != nil {
+		t.Fatal(err)
 	}
 
 	pushed := false
@@ -90,6 +93,59 @@ func TestRouteKeyReachesOnlyTheGatewayPush(t *testing.T) {
 	if strings.Contains(logged.String(), key) {
 		t.Error("the key is in the log")
 	}
+}
+
+// specDraftJobFixture is a handed-over request with a plain (non-git)
+// workspace and the fake sandbox runtime a drafting launch goes through; the
+// test plays the script by writing its outputs (writeSpecDraftAfterLaunch).
+func specDraftJobFixture(t *testing.T) (string, *request.Request, requestdriver.WorkerConfig, *sandboxtest.WorkerRuntime) {
+	t.Helper()
+	setTestRouteKey(t, "REQUEST_JOB_ROLE_TEST_KEY", "sk-test")
+	dataDir := t.TempDir()
+	r := requestdrivertest.HandedOverRequest(t, dataDir, requestdrivertest.CanonicalValidSpec)
+	workspace, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Workspace = workspace
+	scriptDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(scriptDir, specDraftScriptName), []byte("# fake\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rt := &sandboxtest.WorkerRuntime{DiskFree: []uint64{1 << 40}}
+	cfg := requestdriver.WorkerConfig{
+		DraftSpecScript:      filepath.Join(scriptDir, specDraftScriptName),
+		DraftSpecInterpreter: "python3",
+		SandboxImage:         agentsDraftTestImage,
+		Settings:             routesModeExecutionOnlySettings(),
+		Sandboxes:            rt,
+		MeterLedgerRoot:      filepath.Join(dataDir, "meter-ledgers"),
+	}
+	return dataDir, r, cfg, rt
+}
+
+// writeSpecDraftAfterLaunch makes the launch write the script's outputs into
+// the /workspace mount's scratch directory, inside the launch, so they exist
+// before the job's cleanup after the exit.
+func writeSpecDraftAfterLaunch(rt *sandboxtest.WorkerRuntime, spec, evidence string) <-chan error {
+	done := make(chan error, 1)
+	rt.Run = func(req sandbox.SandboxRequest) {
+		var err error
+		for _, mount := range req.Mounts {
+			if mount.Target != "/workspace" {
+				continue
+			}
+			scratch := filepath.Join(mount.Source, specDraftScratchDirName)
+			err = errors.Join(os.MkdirAll(scratch, 0o750),
+				os.WriteFile(filepath.Join(scratch, "spec.md"), []byte(spec), 0o644),
+				os.WriteFile(filepath.Join(scratch, "evidence.json"), []byte(evidence), 0o644))
+		}
+		select {
+		case done <- err:
+		default:
+		}
+	}
+	return done
 }
 
 // scanMountsAtLaunch waits for rt's first launch and reports every file under

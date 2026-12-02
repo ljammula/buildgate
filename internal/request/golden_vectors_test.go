@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -34,11 +33,6 @@ type contentHashVectors struct {
 		} `json:"tickets"`
 		Want map[string]string `json:"want"`
 	} `json:"approvals"`
-	ReadBackAnswers []struct {
-		Name      string             `json:"name"`
-		Questions []ReadBackQuestion `json:"questions"`
-		SHA256    string             `json:"sha256"`
-	} `json:"read_back_answers"`
 }
 
 func loadContentHashVectors(t *testing.T) contentHashVectors {
@@ -51,8 +45,8 @@ func loadContentHashVectors(t *testing.T) contentHashVectors {
 	if err := json.Unmarshal(raw, &v); err != nil {
 		t.Fatalf("decode golden vectors: %v", err)
 	}
-	if len(v.Digests) == 0 || len(v.Approvals) == 0 || len(v.ReadBackAnswers) == 0 {
-		t.Fatalf("golden vectors are missing a section: %d digests, %d approvals, %d read-back answers", len(v.Digests), len(v.Approvals), len(v.ReadBackAnswers))
+	if len(v.Digests) == 0 || len(v.Approvals) == 0 {
+		t.Fatalf("golden vectors are missing a section: %d digests, %d approvals", len(v.Digests), len(v.Approvals))
 	}
 	return v
 }
@@ -98,8 +92,7 @@ func TestContentHashGoldenVectorDigests(t *testing.T) {
 }
 
 // TestContentHashGoldenVectorApprovals writes each vector's request to disk
-// and approves it with the vector's expected map through ApproveShown, the
-// entry point the HTTP API uses: the keys and digests a console computes
+// and approves it with the vector's expected map through Approve: the keys and digests a console computes
 // from what it displayed are the ones the server binds the approval to.
 func TestContentHashGoldenVectorApprovals(t *testing.T) {
 	for _, a := range loadContentHashVectors(t).Approvals {
@@ -133,12 +126,11 @@ func TestContentHashGoldenVectorApprovals(t *testing.T) {
 				}
 				return
 			}
-			approved, err := ApproveShown(dataDir, id, "alice", fixedNow, a.Want)
+			approved, err := Approve(dataDir, id, "alice", fixedNow, a.Want)
 			if err != nil {
-				t.Fatalf("ApproveShown with the vector's expected map: %v", err)
+				t.Fatalf("Approve with the vector's expected map: %v", err)
 			}
-			files := maps.Clone(a.Want)
-			delete(files, ReadBackAnswersKey)
+			files := a.Want
 			if len(approved.ApprovedSHA256) != len(files) {
 				t.Errorf("ApprovedSHA256 = %v, want exactly the vector's files %v", approved.ApprovedSHA256, files)
 			}
@@ -148,21 +140,5 @@ func TestContentHashGoldenVectorApprovals(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// TestContentHashGoldenVectorReadBackAnswers pins the digest of the read-back
-// answers a console showed (ReadBackShownSHA256), which a spec approval sends
-// under ReadBackAnswersKey.
-func TestContentHashGoldenVectorReadBackAnswers(t *testing.T) {
-	for _, v := range loadContentHashVectors(t).ReadBackAnswers {
-		t.Run(v.Name, func(t *testing.T) {
-			if got := ReadBackShownSHA256(&ReadBack{Questions: v.Questions}); got != v.SHA256 {
-				t.Errorf("ReadBackShownSHA256 = %s, want %s", got, v.SHA256)
-			}
-		})
-	}
-	if got := ReadBackShownSHA256(nil); got != sha256Hex(nil) {
-		t.Errorf("ReadBackShownSHA256(nil) = %s, want the digest of no bytes", got)
 	}
 }

@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-import { readBackAnswersKey, readBackAnswersSha256, sha256Hex } from "@/domain/contentHash";
+import { sha256Hex } from "@/domain/contentHash";
 import { apiErrorResponse, json } from "@/test/render";
 
 import { openRequest, seedOperator } from "./testHarness";
@@ -134,7 +134,6 @@ test("Approve still calls the approve route with the Edit control present", asyn
     by: "operator",
     expected_sha256: {
       "spec.md": sha256Hex("# Spec\n\nOriginal detail."),
-      [readBackAnswersKey]: readBackAnswersSha256(null),
     },
   });
 });

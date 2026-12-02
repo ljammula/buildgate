@@ -48,7 +48,7 @@ func TestSizeReplanStagesTheCommittedDiffAsFencedData(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &request.Request{ID: "req-1", SizeReplan: &request.SizeReplan{RunID: record.ID, Measurement: size}}
-	filePath, err := stageSizeReplan(context.Background(), dataDir, r, t.TempDir(), "", "")
+	filePath, err := stageSizeReplan(context.Background(), dataDir, r, t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,8 +62,8 @@ func TestSizeReplanStagesTheCommittedDiffAsFencedData(t *testing.T) {
 			t.Errorf("staged text lacks %q: %s", want, text)
 		}
 	}
-	args := planTicketsArgs("planner.py", "/w", "/s", "/c", "/r", "true", "/out", "/ev", draftInputFiles{specAnswers: filePath}, 1, "", "pi", 400)
-	if !strings.Contains(strings.Join(args, " "), "--spec-answers-file "+filePath) {
+	args := planTicketsArgs("planner.py", "/w", "/s", "/c", "/r", "true", "/out", "/ev", draftInputFiles{replanData: filePath}, 1, "", "pi", 400)
+	if !strings.Contains(strings.Join(args, " "), "--replan-data-file "+filePath) {
 		t.Fatalf("planner args = %v, want the fenced data file", args)
 	}
 }

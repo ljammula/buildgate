@@ -33,7 +33,7 @@ type draftInputFiles struct {
 	// taken from.
 	rewriteSections string
 	keepStructure   bool   // --keep-structure: revise an imported document in its own shape
-	specAnswers     string // --spec-answers-file: the read-back answers approved with the spec
+	replanData      string // --replan-data-file: the measured diff of a size-refused run
 }
 
 func (f draftInputFiles) args() []string {
@@ -56,8 +56,8 @@ func (f draftInputFiles) args() []string {
 	if f.keepStructure {
 		args = append(args, "--keep-structure")
 	}
-	if f.specAnswers != "" {
-		args = append(args, "--spec-answers-file", f.specAnswers)
+	if f.replanData != "" {
+		args = append(args, "--replan-data-file", f.replanData)
 	}
 	return args
 }
@@ -71,7 +71,7 @@ func (f draftInputFiles) inContainer(containerScratchDir string) draftInputFiles
 		}
 		return containerScratchDir + "/" + filepath.Base(hostPath)
 	}
-	return draftInputFiles{feedback: at(f.feedback), designGuide: at(f.designGuide), specGuidance: at(f.specGuidance), previousDraft: at(f.previousDraft), rewriteSections: at(f.rewriteSections), keepStructure: f.keepStructure, specAnswers: at(f.specAnswers)}
+	return draftInputFiles{feedback: at(f.feedback), designGuide: at(f.designGuide), specGuidance: at(f.specGuidance), previousDraft: at(f.previousDraft), rewriteSections: at(f.rewriteSections), keepStructure: f.keepStructure, replanData: at(f.replanData)}
 }
 
 // Which part of the guide a drafting job is given: spec drafting gets the

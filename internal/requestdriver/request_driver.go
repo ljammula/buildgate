@@ -236,12 +236,6 @@ func advanceSpecDraftingAttempt(dp Deps, ctx context.Context, dataDir string, r 
 	// request.SpecFeedbackPath(dataDir, r.ID) itself -- see its own doc
 	// comment.
 	feedback := draftFeedbackText(r, request.StateSpecDrafting, request.SpecFeedback(r), "## Spec rejected ")
-	if !importsSpec(r) {
-		// Answers still on the read-back go to the redraft that replaces
-		// the spec they were given about, in their own section: no past
-		// rejection is rewritten to carry them.
-		feedback += request.ReadBackAnswersForRedraft(r.ReadBack)
-	}
 	if err := writeDraftFeedback(request.SpecFeedbackPath(dataDir, r.ID), feedback); err != nil {
 		return false, err
 	}
@@ -335,20 +329,10 @@ func advanceSpecDraftingAttempt(dp Deps, ctx context.Context, dataDir string, r 
 	// dropped just because its evidence record was overwritten (see
 	// request.JobSpend.Add's own doc comment).
 	accumulateSpecEvidence(r, evidence)
-	// A handed-over spec gets its read-back, of the text about to go up for
-	// review, before spec.md or the record is written: a read-back stopped
-	// part-way leaves the previously reviewed spec.md in place. What the
-	// drafting job spent is saved first, so that stop cannot lose it.
-	if ok, err := saveSpecDraftSpend(dataDir, r, evidence); !ok {
-		return false, err
-	}
 	// A spec the operator handed over with no plan and no review opt-in is
-	// approved by its submission: no read-back, no spec_review. Any refusal
-	// falls through to the read-back and spec_review below.
+	// approved by its submission: no spec_review. Any refusal falls through
+	// to spec_review below.
 	if approved, err := approveSubmittedSpec(dataDir, r, specMD); approved || err != nil {
-		return false, err
-	}
-	if ok, err := recordReadBack(dp, ctx, dataDir, r, specMD, cfg); !ok {
 		return false, err
 	}
 	if err := os.WriteFile(RequestSpecPath(dataDir, r.ID), []byte(specMD), 0o600); err != nil {
@@ -413,31 +397,6 @@ func approveSubmittedSpec(dataDir string, r *request.Request, specMD string) (ap
 	}
 	log.Printf("request %s: spec_drafting -> planning (spec handed over by the operator)", r.ID)
 	return true, r.Save(dataDir)
-}
-
-// saveSpecDraftSpend saves r.SpecEvidence, as this pass accumulated it, to
-// the request as it is on disk, before a handed-over spec's read-back runs,
-// so a stop during the read-back cannot lose the drafting job's recorded
-// spend. A pass that ran no drafting job (evidence nil), or a request that
-// gets no read-back, saves nothing here. ok is false when the request left
-// spec_drafting while the drafting job ran.
-func saveSpecDraftSpend(dataDir string, r *request.Request, evidence *request.SpecEvidence) (ok bool, err error) {
-	if evidence == nil || !r.SpecImported {
-		return true, nil
-	}
-	saved := false
-	_, err = updateLocked(dataDir, r.ID, func(current *request.Request) bool {
-		if current.State != request.StateSpecDrafting {
-			return false
-		}
-		current.SpecEvidence = r.SpecEvidence
-		saved = true
-		return true
-	})
-	if err == nil && !saved {
-		log.Printf("request %s: spec drafting finished but the request left spec_drafting while it ran -- discarding the result", r.ID)
-	}
-	return saved, err
 }
 
 // updateLocked applies mutate to request id as it is on disk now, under the
@@ -2745,11 +2704,7 @@ func ticketBuildSpecContent(dataDir string, requestRecord *request.Request, tick
 	if specContent, readErr := os.ReadFile(RequestSpecPath(dataDir, requestRecord.ID)); readErr == nil && bytes.Equal(specContent, ticketContent) {
 		// The ticket the factory wrote from the spec (writeSpecTicket): the
 		// build is given the spec itself, not the spec twice.
-		input := string(specContent)
-		if block := AnsweredReadBackBlock(requestRecord.ReadBack.Answered()); block != "" {
-			input += "\n" + block
-		}
-		return checkedTicketBuildBaseInput(input, requestRecord.ID)
+		return checkedTicketBuildBaseInput(string(specContent), requestRecord.ID)
 	}
 	useApprovedSpec := requestRecord.BuildInput == request.BuildInputApprovedSpec
 	numbers, covErr := request.TicketCoveredCriteria(string(ticketContent))
@@ -2781,7 +2736,7 @@ func ticketBuildSpecContent(dataDir string, requestRecord *request.Request, tick
 		if readErr != nil {
 			return "", fmt.Errorf("read approved spec: %w", readErr)
 		}
-		return checkedTicketBuildBaseInput(renderApprovedSpecTicketBuildInput(string(specContent), requestRecord.ReadBack.Answered(), string(ticketContent), texts), requestRecord.ID)
+		return checkedTicketBuildBaseInput(renderApprovedSpecTicketBuildInput(string(specContent), string(ticketContent), texts), requestRecord.ID)
 	}
 
 	if len(texts) == 0 {
@@ -2808,24 +2763,20 @@ func ticketBuildSpecContent(dataDir string, requestRecord *request.Request, tick
 func checkedTicketBuildBaseInput(content, requestID string) (string, error) {
 	bytes := len([]byte(content))
 	if bytes > MaxTicketBuildBaseInputBytes {
-		return "", fmt.Errorf("ticket build base input is %d bytes, over the %d-byte limit; shorten the spec or the read-back answers approved with it (`factoryd reject -to spec -reason \"...\" %s`) or split the ticket (`factoryd reject -to plan -reason \"...\" %s`)", bytes, MaxTicketBuildBaseInputBytes, requestID, requestID)
+		return "", fmt.Errorf("ticket build base input is %d bytes, over the %d-byte limit; shorten the spec (`factoryd reject -to spec -reason \"...\" %s`) or split the ticket (`factoryd reject -to plan -reason \"...\" %s`)", bytes, MaxTicketBuildBaseInputBytes, requestID, requestID)
 	}
 	return content, nil
 }
 
 // renderApprovedSpecTicketBuildInput is the new ticket-build input shape:
-// the approved spec, the read-back questions the operator answered at spec
-// review (answered), then the ticket and its covered criteria. The spec and
-// each question and answer are quoted in their own ticketspec.FenceVerbatim
-// fence, so none of them can declare a header key or the ticket's goal.
-func renderApprovedSpecTicketBuildInput(specContent string, answered []request.ReadBackQuestion, ticketContent string, criteria []string) string {
+// the approved spec, then the ticket and its covered criteria. The spec is
+// quoted in its own ticketspec.FenceVerbatim fence, so it cannot declare a
+// header key or the ticket's goal.
+func renderApprovedSpecTicketBuildInput(specContent string, ticketContent string, criteria []string) string {
 	var b strings.Builder
 	b.WriteString("# Approved spec\n\n")
 	b.WriteString("The operator approved this spec. It is the contract for this build: names, fields, formats, behaviours and error texts in it are requirements. It is quoted verbatim between the tilde fences below.\n\n")
 	b.WriteString(ticketspec.FenceVerbatim(specContent))
-	if block := AnsweredReadBackBlock(answered); block != "" {
-		b.WriteString("\n" + block)
-	}
 	b.WriteString("\n---\n\n")
 	b.WriteString("# This ticket\n\n")
 	b.WriteString(ticketContent)

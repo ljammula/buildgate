@@ -60,7 +60,7 @@ var ErrApprovalStale = errors.New("artifact changed since it was fetched")
 // approval, every tickets/*.spec.md for a plan approval -- merged into
 // ApprovedSHA256 (see that field's own doc comment for why merged, not
 // replaced), then saves the request.
-// NextApprovalState reports the state an Approve/ApproveShown call on r
+// NextApprovalState reports the state an Approve call on r
 // would move to right now, and whether r is in a review state at all (ok is
 // false for any other state, State "" then meaningless) -- the one place
 // this routing decision is made, so the API's requestDetailView.
@@ -79,17 +79,7 @@ func NextApprovalState(r *Request) (state State, ok bool) {
 }
 
 func Approve(dataDir, id, by string, now time.Time, expectedSHA256 map[string]string, opts ...DecisionOption) (*Request, error) {
-	return approve(dataDir, id, by, now, expectedSHA256, false, opts)
-}
-
-// ApproveShown is Approve for clients that approve what they displayed (the
-// HTTP API): identical, except a spec approval with answered read-back
-// questions must carry the digest of the answers shown under
-// ReadBackAnswersKey (ErrReadBackNotShown otherwise). The check runs under
-// the same lock and hashing as Approve, so no file can change between the
-// coverage check and the pin.
-func ApproveShown(dataDir, id, by string, now time.Time, expectedSHA256 map[string]string, opts ...DecisionOption) (*Request, error) {
-	return approve(dataDir, id, by, now, expectedSHA256, true, opts)
+	return approve(dataDir, id, by, now, expectedSHA256, opts)
 }
 
 // validateTicketSpecs is approve's re-validation of every ticket under
@@ -133,7 +123,7 @@ func refuseOpenDecisions(dataDir, id string) error {
 	return fmt.Errorf("request %s: %w (%d under %q in %s): answer them by requesting changes (`factoryd reject -reason \"<your answers>\" %s`; \"take the recommended option\" is an answer) and the redraft writes the answers into the spec, or settle them yourself by editing the spec. The items: %s", id, ErrOpenDecisions, len(decisions), openQuestionsHeading, specFileName, id, strings.Join(decisions, " | "))
 }
 
-func approve(dataDir, id, by string, now time.Time, expectedSHA256 map[string]string, requireShown bool, opts []DecisionOption) (*Request, error) {
+func approve(dataDir, id, by string, now time.Time, expectedSHA256 map[string]string, opts []DecisionOption) (*Request, error) {
 	unlock, err := Lock(dataDir, id)
 	if err != nil {
 		return nil, err
@@ -158,19 +148,10 @@ func approve(dataDir, id, by string, now time.Time, expectedSHA256 map[string]st
 	if err != nil {
 		return nil, err
 	}
-	expectedFiles, err := takeReadBackShown(id, r, expectedSHA256, requireShown)
-	if err != nil {
-		return nil, err
-	}
-	if err := checkApprovalAgainstExpected(id, hashes, expectedFiles); err != nil {
+	if err := checkApprovalAgainstExpected(id, hashes, expectedSHA256); err != nil {
 		return nil, err
 	}
 
-	// The answered read-back questions are approved with the spec they
-	// read: pinned here, beside spec.md's hash, before the state moves on.
-	if r.State == StateSpecReview {
-		r.ApprovedReadBackSHA256 = ReadBackAnswersSHA256(r.ReadBack)
-	}
 	if err := r.approveTransition(by, now); err != nil {
 		return nil, err
 	}
@@ -310,7 +291,6 @@ func ApproveSpecByFactory(dataDir string, r *Request, why string, now time.Time)
 	if err := advance(r, []State{StateSpecDrafting}, StatePlanning, factoryActor, why, now); err != nil {
 		return err
 	}
-	r.ApprovedReadBackSHA256 = ReadBackAnswersSHA256(r.ReadBack)
 	r.ClearReminderState()
 	r.pinApproved(map[string]string{specFileName: hash})
 	return nil
@@ -324,9 +304,6 @@ func approvalRelPaths(dataDir, id string, r *Request) (relPaths []string, err er
 	case StateSpecReview:
 		relPaths = []string{specFileName}
 		if err := refuseOpenDecisions(dataDir, id); err != nil {
-			return nil, err
-		}
-		if err := refuseOversizedApproval(dataDir, id, r); err != nil {
 			return nil, err
 		}
 	default:
@@ -455,14 +432,12 @@ func RejectSeen(dataDir, id, by, note string, anchors []RejectionAnchor, seen Se
 	}
 	fromState := r.State
 	var relPaths []string
-	var readBackAnswers []ReadBackQuestion
 	switch r.State {
 	case StateSpecReview:
 		relPaths = []string{specFileName}
 		if err := r.RejectSpec(by, reason, now); err != nil {
 			return nil, err
 		}
-		readBackAnswers = r.ReplaceReadBack(nil)
 	case StatePlanReview:
 		// ticketSpecRelPaths is Approve's precondition check -- it hard-fails
 		// when tickets/*.spec.md is missing or empty, which is right for
@@ -497,7 +472,6 @@ func RejectSeen(dataDir, id, by, note string, anchors []RejectionAnchor, seen Se
 	if len(anchors) > 0 {
 		rejection.Anchors, rejection.Note = anchors, note
 	}
-	rejection.ReadBackAnswers = readBackAnswers
 	r.Rejections = append(r.Rejections, rejection)
 	if err := r.Save(dataDir); err != nil {
 		return nil, err
@@ -509,9 +483,6 @@ func RejectSeen(dataDir, id, by, note string, anchors []RejectionAnchor, seen Se
 // r.ApprovedSHA256 whose current content no longer hashes to the value
 // recorded there -- an edit made after the operator approved that file.
 // A request with no recorded hashes yet (never approved) always passes.
-// While the spec approval is in force it also refuses answered read-back
-// questions that differ from what that approval pinned
-// (ApprovedReadBackSHA256).
 //
 // This is the one function both Approve (re-checking an earlier stage's
 // approval before recording a later one) and the request driver (before
@@ -522,9 +493,6 @@ func RejectSeen(dataDir, id, by, note string, anchors []RejectionAnchor, seen Se
 func VerifyApprovedHashes(dataDir string, r *Request) error {
 	if len(r.ApprovedSHA256) == 0 {
 		return nil
-	}
-	if err := verifyApprovedReadBack(r); err != nil {
-		return err
 	}
 	relPaths := make([]string, 0, len(r.ApprovedSHA256))
 	for relPath := range r.ApprovedSHA256 {
@@ -644,7 +612,6 @@ func stageFeedback(r *Request, stage State, label string) string {
 			continue
 		}
 		fmt.Fprintf(&b, "## %s rejected %s by %s\n\n%s\n\n", label, rej.At, sanitizeFeedbackBy(rej.By), rej.Reason)
-		b.WriteString(readBackAnswersFeedback(rej.ReadBackAnswers))
 		// The operator's own edits to the draft this rejection sends back
 		// ride in its section, so a redraft that rewrites the file is told
 		// to keep them.

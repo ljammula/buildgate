@@ -139,11 +139,6 @@ func SendBackSeen(dataDir, id, by, reason string, target SendBackTarget, seen Se
 		FromState: leftState,
 		ForStage:  stage,
 	}
-	if target == SendBackToSpec {
-		// The redraft drafts a new read-back; the answers given to the old
-		// one reach it through this rejection's feedback.
-		rejection.ReadBackAnswers = r.ReplaceReadBack(nil)
-	}
 	r.Rejections = append(r.Rejections, rejection)
 	r.DraftHalt = nil
 	r.Tickets = nil
@@ -173,12 +168,10 @@ func SendBackSeen(dataDir, id, by, reason string, target SendBackTarget, seen Se
 }
 
 // dropSpecApproval drops what a spec approval pinned, for a send-back to
-// spec: the spec's own pin, every downstream pin and the read-back answers'
-// pin.
+// spec: the spec's own pin and every downstream pin.
 func (r *Request) dropSpecApproval() {
 	delete(r.ApprovedSHA256, specFileName)
 	r.pruneTicketApprovals()
-	r.ApprovedReadBackSHA256 = ""
 }
 
 func endPlanImport(r *Request) {

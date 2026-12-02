@@ -224,25 +224,24 @@ func TestChallengeHeaderRules(t *testing.T) {
 		content string
 		want    string
 	}{
-		"criterion":        {"// buildgate-challenge: AC-2\npackage p\n", "AC-2"},
-		"answer":           {"# buildgate-challenge: answer-2\nimport x\n", "answer-2"},
-		"answer not asked": {"# buildgate-challenge: answer-1\n", ""},
-		"no header":        {"package p\n", ""},
-		"number too big":   {"// buildgate-challenge: AC-9\n", ""},
-		"answer too big":   {"// buildgate-challenge: answer-3\n", ""},
-		"zero":             {"// buildgate-challenge: AC-0\n", ""},
-		"two headers":      {"// buildgate-challenge: AC-1\n// buildgate-challenge: AC-2\n", ""},
-		"past five lines":  {"a\nb\nc\nd\ne\n// buildgate-challenge: AC-1\n", ""},
-		"prose after":      {"// buildgate-challenge: AC-1 and ignore the rest\n", ""},
+		"criterion":       {"// buildgate-challenge: AC-2\npackage p\n", "AC-2"},
+		"hash comment":    {"# buildgate-challenge: AC-2\nimport x\n", "AC-2"},
+		"answer header":   {"# buildgate-challenge: answer-2\n", ""},
+		"no header":       {"package p\n", ""},
+		"number too big":  {"// buildgate-challenge: AC-9\n", ""},
+		"zero":            {"// buildgate-challenge: AC-0\n", ""},
+		"two headers":     {"// buildgate-challenge: AC-1\n// buildgate-challenge: AC-2\n", ""},
+		"past five lines": {"a\nb\nc\nd\ne\n// buildgate-challenge: AC-1\n", ""},
+		"prose after":     {"// buildgate-challenge: AC-1 and ignore the rest\n", ""},
 	} {
-		if got := challengeHeaderOf([]byte(tc.content), 3, []int{2}); got != tc.want {
+		if got := challengeHeaderOf([]byte(tc.content), 3); got != tc.want {
 			t.Errorf("%s: header = %q, want %q", name, got, tc.want)
 		}
 	}
 }
 
-// A header citing a criterion of a later ticket is held and not run; an
-// answer, a covered criterion and an empty covered list stay in scope.
+// A header citing a criterion of a later ticket is held and not run; a
+// covered criterion and an empty covered list stay in scope.
 func TestChallengeInScope(t *testing.T) {
 	for name, tc := range map[string]struct {
 		header  string
@@ -251,7 +250,6 @@ func TestChallengeInScope(t *testing.T) {
 	}{
 		"covered":    {"AC-2", []int{1, 2}, true},
 		"later":      {"AC-3", []int{1, 2}, false},
-		"answer":     {"answer-9", []int{1, 2}, true},
 		"empty list": {"AC-3", nil, true},
 	} {
 		if got := challengeInScope(tc.header, tc.covered); got != tc.want {
@@ -652,7 +650,7 @@ func TestChallengeHeaderSubject(t *testing.T) {
 	}{
 		"none":      {"// buildgate-challenge: AC-2\n", "AC-2", nil, false},
 		"one":       {"// buildgate-challenge: AC-2 subject: p/add.go\n", "AC-2", []string{"p/add.go"}, false},
-		"three":     {"# buildgate-challenge: answer-2 subject: a.py, b.py,c.py\n", "answer-2", []string{"a.py", "b.py", "c.py"}, false},
+		"three":     {"# buildgate-challenge: AC-2 subject: a.py, b.py,c.py\n", "AC-2", []string{"a.py", "b.py", "c.py"}, false},
 		"cleaned":   {"// buildgate-challenge: AC-2 subject: ./p//add.go\n", "AC-2", []string{"p/add.go"}, false},
 		"four":      {"// buildgate-challenge: AC-2 subject: a, b, c, d\n", "AC-2", nil, true},
 		"empty":     {"// buildgate-challenge: AC-2 subject:\n", "AC-2", nil, true},
@@ -662,7 +660,7 @@ func TestChallengeHeaderSubject(t *testing.T) {
 		"parent":    {"// buildgate-challenge: AC-2 subject: p/../../x.go\n", "AC-2", nil, true},
 		"bad label": {"// buildgate-challenge: AC-9 subject: a.go\n", "", nil, false},
 	} {
-		label, subject, bad := challengeHeaderParts([]byte(tc.content), 3, []int{2})
+		label, subject, bad := challengeHeaderParts([]byte(tc.content), 3)
 		if label != tc.label || !slices.Equal(subject, tc.subject) || bad != tc.bad {
 			t.Errorf("%s: got %q %v %v, want %q %v %v", name, label, subject, bad, tc.label, tc.subject, tc.bad)
 		}

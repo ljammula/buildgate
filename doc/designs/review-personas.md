@@ -11,7 +11,7 @@ is in `USAGE_REFERENCE.md` ("The challenger", "Advice rounds").
 
 | | Code review | Challenger |
 |---|---|---|
-| Reads | The diff and the repository | The approved spec (with its read-back answers), the changed paths, the result commit; never the build's session, handoff, notes or the review's findings |
+| Reads | The diff and the repository | The approved spec, the changed paths, the result commit; never the build's session, handoff, notes or the review's findings |
 | Produces | Findings in prose, each with a severity | At most 5 test files |
 | Checked by | The next fresh review (a model) | The factory: it runs every held file itself in a gate sandbox, a red twice |
 | A later round costs | A new review job | A re-run of the frozen files, no model call |

@@ -11,10 +11,6 @@
   "build_app_script": "<TESTDATA>/fake_build_app.sh",
   "build_max_attempts": 3,
   "challenge": true,
-  "challenge_answers": [
-    2,
-    5
-  ],
   "challenge_approved_bytes": 42,
   "challenge_approved_sha256": "633ffe8bfad8f7385a34368f0075fc2a35e3bbb1c9707a96a91b3c3a439487ca",
   "challenge_covered": [
@@ -32,7 +28,7 @@
   ],
   "challenge_round": true,
   "challenge_spec_path": "<DATA_DIR>/runs/<RUN_ID>/challenge-spec.snapshot.md",
-  "challenge_spec_sha256": "a2fbbbb147e92fff41b60f2cd1746d76e2bf9a22aa1519f52c9839885f395e70",
+  "challenge_spec_sha256": "1ac4ebb22c80caf3ab2acfeb769538782a5ced9fd1a61c922df279d3b4bfb62f",
   "challenger_harness": "codex",
   "challenger_relay_policy": {
     "allow_plaintext_upstream": false,
