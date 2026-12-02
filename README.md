@@ -506,8 +506,6 @@ make live-smoke-test     # offline test of live-smoke.sh's result recording
 make proving-ground         # fixture corpus through factoryd, auto-classified (Docker + model); PROVING_GROUND_EXTRA_FIXTURES adds your own
 make proving-ground-results # recorded runs grouped by date/SHA, with the confidence bar
 make proving-ground-test    # offline tests: classifier, fixtures schema, ticket specs
-make baseline            # one-shot acceptance, rounds to green, repeated failures, what quarantines runs, from recorded runs (BASELINE_DIRS)
-make baseline-test       # offline tests for the baseline script
 ```
 
 Sharding, live-test and proving-ground notes: [AGENTS.md § Build, test, verify](AGENTS.md#build-test-verify).

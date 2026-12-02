@@ -2211,7 +2211,7 @@ What stays, and who reads it:
 
 | Kept | Read by |
 |---|---|
-| `run.json`, `request.json` | `factoryd stats`, `status`, `watch`, `inspect`, `cost`, `scripts/baseline.py`, the console API, evidence |
+| `run.json`, `request.json` | `factoryd stats`, `status`, `watch`, `inspect`, `cost`, the console API, evidence |
 | Activity logs, `progress.jsonl`, `BUILD_EVIDENCE.json`, `diff.patch` | `logs`, `watch`, `inspect`'s triage sentence, the console |
 | `prompts/` | `factoryd logs -list`, the console's prompts view |
 | Every branch | The commits are the work; a pushed one is its pull request's, an unpushed retry branch may hold work nothing else has |
@@ -2267,24 +2267,24 @@ or PR-review round (a run named `<ticket>-corrective1`,
 A ticket belongs to the bucket its first run began in; buckets are UTC days,
 oldest first, empty ones kept, at most 26 (the newest).
 
-| Field | Definition | Against `scripts/baseline.py` |
-|---|---|---|
-| `tickets` | Series counted | Same |
-| `one_shot`, `one_shot_rate` | Series with one run only, accepted, no override or rescue, at most one recorded round. A round whose verify command failed and passed when the build ran it a second time on the unchanged workspace is a passed round, here and in `rounds_to_green` and a project's observations; the round's `verify_rerun` in the run's `BUILD_EVIDENCE.json` records it | baseline counts a first run accepted with no override or rescue, whatever followed or however many rounds it took |
-| `accepted`, `accepted_rate` | Series whose last run is accepted | Not in baseline |
-| `rounds_to_green` | Over accepted series that recorded a round: rounds summed across all its runs; `median` (mean of the two middle values for an even count) and nearest-rank `p90` | baseline takes the rounds of each accepted run |
-| `failed_round_pairs` | Consecutive failed rounds within one run | Same |
-| `comparable_pairs`, `same_failure_pairs` | Failed-round pairs whose rounds both recorded a failure signature, and those with equal signatures | baseline also derives a signature from the build report for older records and reports recorded and derived apart; stats counts recorded only |
-| `no_change_pairs` | Failed-round pairs whose second round changed no file | Same |
-| `quarantined_by` | Quarantined runs per failed check, a run once per check; a run with none counts under its reason code in brackets; at most 10, largest first | baseline lists every check |
-| `halted_by` | Halted runs per reason code, else the first line of the triage sentence; at most 10 | baseline lists every reason |
-| `corrective_builds` | `ran`: runs after a series' first, advice rounds and accepted restack replay runs (`<request>-<ticket>-restack<n>`; one that did not end accepted counts here and is its ticket's last run) left out; `accepted`: how many of them ended accepted | Not in baseline |
-| `pull_requests` | `opened`: series with an accepted run that recorded a pull request URL (a PR-review round does not count as the opener); `sent_back`: of those, series with a PR-review round (`-review<N>`) run after the first such run; `sent_back_rate`: `sent_back` over `opened`, null with none opened. Advice rounds are left out of both. Lower is better | Not in baseline |
-| `advice_rounds` | `ran`: advice rounds' runs (`<request>-<ticket>-advice<k>`), in their ticket's series but deciding nothing of its one-shot or accepted outcome or its pull request counts; `accepted`: how many ended accepted (whether one was pushed is on the request) | Not in baseline |
-| `spend` | Relay tokens and micro-USD summed over the runs' attempts, `runs_with_spend`, and cost per accepted series. Not drafting: `factoryd cost` is the full account | Not in baseline |
-| `sandbox_peak_memory` (`trend`: top level; `/stats`: in `overall` and each of `projects`) | Over every finished run of the counted series, one reading per sandbox (build, verify, gates, review, challenger), taken by the meter from the worker's cgroup before the sandbox is deleted and kept in the run's `sandbox_memory.jsonl`: `launches`; the `median_bytes` (mean of the two middle values for an even count), nearest-rank `p90_bytes` and `max_bytes` of the cgroup's `memory.peak`, which includes page cache and so reaches a sandbox's limit whenever the cache filled it (an upper bound, not what the command needed); `stall_known_launches`, `stalled_launches` (of those, the ones in which a task waited for memory at all) and `max_stall_ms` from `memory.pressure`: a limit that is short shows here. Needs cgroup v2 on Linux 5.19 or later; elsewhere nothing is recorded | Not in baseline |
-| `excluded_runs` | Runs whose ticket (or id) starts with `live-smoke-`; counted only without `-all` / `all=1` | baseline counts every record |
-| `unfinished` | Runs still in progress, left out | Same |
+| Field | Definition |
+|---|---|
+| `tickets` | Series counted |
+| `one_shot`, `one_shot_rate` | Series with one run only, accepted, no override or rescue, at most one recorded round. A round whose verify command failed and passed when the build ran it a second time on the unchanged workspace is a passed round, here and in `rounds_to_green` and a project's observations; the round's `verify_rerun` in the run's `BUILD_EVIDENCE.json` records it |
+| `accepted`, `accepted_rate` | Series whose last run is accepted |
+| `rounds_to_green` | Over accepted series that recorded a round: rounds summed across all its runs; `median` (mean of the two middle values for an even count) and nearest-rank `p90` |
+| `failed_round_pairs` | Consecutive failed rounds within one run |
+| `comparable_pairs`, `same_failure_pairs` | Failed-round pairs whose rounds both recorded a failure signature, and those with equal signatures |
+| `no_change_pairs` | Failed-round pairs whose second round changed no file |
+| `quarantined_by` | Quarantined runs per failed check, a run once per check; a run with none counts under its reason code in brackets; at most 10, largest first |
+| `halted_by` | Halted runs per reason code, else the first line of the triage sentence; at most 10 |
+| `corrective_builds` | `ran`: runs after a series' first, advice rounds and accepted restack replay runs (`<request>-<ticket>-restack<n>`; one that did not end accepted counts here and is its ticket's last run) left out; `accepted`: how many of them ended accepted |
+| `pull_requests` | `opened`: series with an accepted run that recorded a pull request URL (a PR-review round does not count as the opener); `sent_back`: of those, series with a PR-review round (`-review<N>`) run after the first such run; `sent_back_rate`: `sent_back` over `opened`, null with none opened. Advice rounds are left out of both. Lower is better |
+| `advice_rounds` | `ran`: advice rounds' runs (`<request>-<ticket>-advice<k>`), in their ticket's series but deciding nothing of its one-shot or accepted outcome or its pull request counts; `accepted`: how many ended accepted (whether one was pushed is on the request) |
+| `spend` | Relay tokens and micro-USD summed over the runs' attempts, `runs_with_spend`, and cost per accepted series. Not drafting: `factoryd cost` is the full account |
+| `sandbox_peak_memory` (`trend`: top level; `/stats`: in `overall` and each of `projects`) | Over every finished run of the counted series, one reading per sandbox (build, verify, gates, review, challenger), taken by the meter from the worker's cgroup before the sandbox is deleted and kept in the run's `sandbox_memory.jsonl`: `launches`; the `median_bytes` (mean of the two middle values for an even count), nearest-rank `p90_bytes` and `max_bytes` of the cgroup's `memory.peak`, which includes page cache and so reaches a sandbox's limit whenever the cache filled it (an upper bound, not what the command needed); `stall_known_launches`, `stalled_launches` (of those, the ones in which a task waited for memory at all) and `max_stall_ms` from `memory.pressure`: a limit that is short shows here. Needs cgroup v2 on Linux 5.19 or later; elsewhere nothing is recorded |
+| `excluded_runs` | Runs whose ticket (or id) starts with `live-smoke-`; counted only without `-all` / `all=1` |
+| `unfinished` | Runs still in progress, left out |
 
 | Flag | Meaning |
 |---|---|

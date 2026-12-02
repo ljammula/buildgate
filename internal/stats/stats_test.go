@@ -334,8 +334,8 @@ func TestExcludedPrefixesMatchTicketOrID(t *testing.T) {
 	}
 }
 
-// The next two tests copy the fixtures of scripts/tests/test_baseline.py and
-// assert its documented expected numbers for the fields both define.
+// The next two tests assert the one-shot, recorded-signature and stop numbers
+// of fixed run sets.
 
 func TestParityBaselineOneShotFixture(t *testing.T) {
 	runs := []*run.Run{

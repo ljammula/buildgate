@@ -4,8 +4,8 @@
 // (refs/buildgate/rounds/<request>/, never a branch). It never removes a
 // record: run.json, request.json and every other file under
 // runs/ and requests/ (logs, prompts, evidence, progress feeds) stay, because
-// `factoryd stats`, `watch`, `inspect`, `logs`, the console and
-// scripts/baseline.py read them. No branch is ever deleted, a retry-from
+// `factoryd stats`, `watch`, `inspect`, `logs` and the console read
+// them. No branch is ever deleted, a retry-from
 // branch included: its commits may be unpushed work, and a local branch costs
 // no disk of its own.
 //

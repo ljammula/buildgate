@@ -357,17 +357,11 @@ Record dated runs of the broader (not just the fast standing set)
 validation set as dated write-ups kept outside this repo — a rising number over
 successive runs is the signal this repository's pipeline is improving.
 
-`make baseline` (`scripts/baseline.py`) reads the run records under
-`BASELINE_DIRS` (default `~/buildgate` and `data`) and prints a one-shot
-acceptance rate over them, overall and per project, with rounds to green, the
-share of consecutive failed rounds that failed the same way, and the checks
-that quarantined runs. It counts every record it finds, smoke fixtures and
-fixtures built to fail included: read the per-project rows or pass `--project`.
-It makes no model call and gates nothing; run it before and after a change
-meant to move one of those numbers, and compare like with like (see its doc
-comment). `factoryd stats` shows the same numbers per repository for the
-current data dir (USAGE_REFERENCE's "Is it getting better");
-`make baseline` stays for several data dirs and older record shapes.
+`factoryd stats` prints the same numbers per repository for the data dir
+(one-shot acceptance rate, rounds to green, repeated failures, the checks that
+quarantined runs; USAGE_REFERENCE's "Is it getting better"). It makes no model
+call and gates nothing; run it before and after a change meant to move one of
+those numbers, and compare like with like.
 
 ## Conventions
 
