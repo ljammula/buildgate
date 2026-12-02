@@ -2,12 +2,15 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -114,6 +117,89 @@ func TestIntegrationProjectBootstrapPreflightHaltsOnAMalformedTicket(t *testing.
 	}
 	if strings.Contains(string(out), "fake_build_app: mode=") {
 		t.Error("factoryd output contains fake_build_app marker, but build_app.py should never have been invoked before the preflight failure")
+	}
+}
+
+// A single-ticket run on a host whose git is older than wsisolation.GitFloor is
+// refused before the build starts and before a run is recorded, with the
+// upgrade, and -skip-project-check does not skip it; a git at the floor is not
+// refused for its version.
+func TestIntegrationRunIsRefusedOnAHostGitBelowTheFloor(t *testing.T) {
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("no git on PATH")
+	}
+	ws := testfixture.NewGitRepo(t)
+	if err := os.WriteFile(filepath.Join(ws, "AGENTS.md"), []byte("# AGENTS.md\n\n- Test: `true`\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	specPath := filepath.Join(t.TempDir(), "spec.md")
+	if err := os.WriteFile(specPath, []byte("# fixture spec\nTests-Required: no -- integration fixture doesn't exercise tests_red_on_base\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	scriptPath, err := filepath.Abs("testdata/fake_build_app.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A git that reports version and otherwise is the real one.
+	shimGit := func(version string) string {
+		dir := t.TempDir()
+		shim := "#!/bin/sh\nif [ \"$1\" = version ]; then echo '" + version + "'; exit 0; fi\nexec " + realGit + " \"$@\"\n"
+		if err := os.WriteFile(filepath.Join(dir, "git"), []byte(shim), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	for _, extra := range [][]string{nil, {"-skip-project-check"}} {
+		dataDir := t.TempDir()
+		cmd := factorydCommand(t, append([]string{
+			"-ticket", "fixture-ticket",
+			"-sandbox-image", fakeSandboxImage,
+			"-workspace", ws,
+			"-spec", specPath,
+			"-build-app-interpreter", "/bin/sh",
+			"-build-app-script", scriptPath,
+			"-verify-command", "true",
+			"-data-dir", dataDir,
+		}, extra...)...)
+		cmd.Env = append(os.Environ(), "PATH="+shimGit("git version 2.37.1 (Apple Git-137.1)")+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"FAKE_BUILD_APP_MODE=commit", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+		out, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "run not started") || !strings.Contains(string(out), "older than "+wsisolation.GitFloor) || !strings.Contains(string(out), "Upgrade git to "+wsisolation.GitFloor) {
+			t.Fatalf("flags %v: err=%v output = %q, want the git floor refusal with the upgrade", extra, err, out)
+		}
+		if strings.Contains(string(out), "fake_build_app: mode=") {
+			t.Errorf("flags %v: the build started on a git below the floor", extra)
+		}
+		if runs, _ := os.ReadDir(filepath.Join(dataDir, "runs")); len(runs) != 0 {
+			t.Errorf("flags %v: a refused run left run records: %v", extra, runs)
+		}
+	}
+}
+
+// requireHostGitFloor passes a git at the floor and refuses one below it or
+// one whose version cannot be read.
+func TestRequireHostGitFloor(t *testing.T) {
+	for _, tc := range []struct {
+		out     string
+		readErr error
+		want    string
+	}{
+		{out: "git version " + wsisolation.GitFloor + ".0"},
+		{out: "git version 2.50.1 (Apple Git-155)"},
+		{out: "git version 2.37.1 (Apple Git-137.1)", want: "older than " + wsisolation.GitFloor},
+		{readErr: errors.New("git: not found"), want: "cannot be read"},
+	} {
+		dp := newTestDeps(t)
+		dp.forge.(*fakeForge).hostGitVersionFn = func(context.Context) (string, error) { return tc.out, tc.readErr }
+		tr := &ticketRun{dp: dp, lifecycleCtx: context.Background()}
+		err := tr.requireHostGitFloor()
+		switch {
+		case tc.want == "" && err != nil:
+			t.Errorf("%q: %v, want a pass", tc.out, err)
+		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+			t.Errorf("%q: %v, want %q", tc.out, err, tc.want)
+		}
 	}
 }
 

@@ -8,9 +8,12 @@ import (
 	"strings"
 )
 
-// The oldest host git a restack runs on: its git calls read attributes from
-// the empty tree (`git --attr-source`, git 2.41) and compute patch ids with
-// `git patch-id --verbatim` (git 2.39). GitFloor is the same version as text.
+// The oldest host git a build or a restack runs on. Every build's change-size
+// measure and a restack's git calls read attributes from the empty tree (`git
+// --attr-source`, git 2.41), and a restack computes patch ids with `git
+// patch-id --verbatim` (git 2.39). A host git below the floor is refused
+// before a build starts (the run's checks and `factoryd doctor`) and parks a
+// restack. GitFloor is the same version as text.
 const (
 	gitFloorMajor = 2
 	gitFloorMinor = 41
@@ -48,15 +51,15 @@ func ParseGitVersion(out string) (major, minor int, err error) {
 }
 
 // CheckGitFloor says why the git whose `git version` output is out cannot
-// run a restack: older than GitFloor, or a version that cannot be read. nil
-// when it can.
+// run a build or a restack: older than GitFloor, or a version that cannot be
+// read. nil when it can.
 func CheckGitFloor(out string) error {
 	major, minor, err := ParseGitVersion(out)
 	if err != nil {
 		return err
 	}
 	if major < gitFloorMajor || (major == gitFloorMajor && minor < gitFloorMinor) {
-		return fmt.Errorf("the host's git is %d.%d (%q), older than %s, the oldest a restack's git calls run on", major, minor, out, GitFloor)
+		return fmt.Errorf("the host's git is %d.%d (%q), older than %s, the oldest a build's change-size measure and a restack's git calls run on (git --attr-source)", major, minor, out, GitFloor)
 	}
 	return nil
 }
