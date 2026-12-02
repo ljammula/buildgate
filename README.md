@@ -221,7 +221,7 @@ tickets, submitted together.
 
 ```text
  scaffold + contract --> spec + tickets --> submit --> [spec_review] --> [plan_review]
-     (you, on main)        (you, in repo)                answer, approve    approve
+     (you, on main)        (you, in repo)                    approve        approve
                                                                               |
      you merge, bottom-up <-- stacked draft PRs <-- each ticket built and checked
 ```
