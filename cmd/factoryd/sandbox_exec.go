@@ -105,7 +105,9 @@ func sandboxAttemptMargin(hasRegistryProxy bool, composeReadyTimeout time.Durati
 }
 
 // runSandboxWithRetriesVia launches one sandboxed worker through rt,
-// retrying infrastructure failures.
+// retrying infrastructure failures. It is the launch of every model job a
+// request runs (drafting, planning, the read-back, the AGENTS.md draft); a
+// job whose script then exits non-zero says so with requestJobExitError.
 //
 // extraRunInput, when non-empty, is a second host file copied into the
 // same staged directory specPath's own single-file staging creates below
@@ -129,6 +131,10 @@ func sandboxAttemptMargin(hasRegistryProxy bool, composeReadyTimeout time.Durati
 // the job's own role); nil for a job with no model-backed harness (verify,
 // gates).
 func runSandboxWithRetriesVia(rt sandbox.Runtime, modelHostConcurrency int, meterLedgerRoot string, ctx context.Context, workspace, specPath, extraRunInput, script string, logPath func(int) string, maxAttempts int, image, dockerBinary, user string, workerUID int, runID, dataDir string, memory, cpus, tmpfsSize string, onAttempt func(int, runner.Result, error), relaySpec *sandbox.RouteSpec, registrySpec *sandbox.RegistryProxySpec, registryHooks sandbox.RegistryProxyHooks, composeSpec *sandbox.ComposeServicesSpec, composeHooks sandbox.ComposeServicesHooks, workerEnv []string, skills []sandbox.SkillSource, interpreter string, args ...string) (result runner.Result, err error) {
+	// A launch that failed because the provider's limit refused its model
+	// requests says so in its error (withProviderQuota), read from the
+	// meter's record of the attempt it returns.
+	defer func() { err = withProviderQuota(err, result) }()
 	maxAttempts = max(maxAttempts, 1)
 	var last runner.Result
 	var lastErr error

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -116,7 +115,7 @@ func runReadBackJobIn(ctx context.Context, dataDir string, r *request.Request, s
 	case readBackRefusedExitCode:
 		return nil, evidence, fmt.Errorf("%w: %s", request.ErrReadBackRefused, requestJobExitReason(readBackScriptName, res.ExitCode, "", res.LogPath))
 	default:
-		return nil, evidence, errors.New(requestJobExitReason(readBackScriptName, res.ExitCode, "", res.LogPath))
+		return nil, evidence, requestJobExitError(readBackScriptName, res, res.ExitCode, "")
 	}
 	rb, err := readReadBackOutput(filepath.Join(scratchDir, "read-back.json"))
 	return rb, evidence, err

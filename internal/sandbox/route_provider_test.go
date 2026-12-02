@@ -425,3 +425,21 @@ func TestMeterRunNameIsUniquePerRunAndDataDirectory(t *testing.T) {
 		t.Error("an empty run id was accepted")
 	}
 }
+
+// A ProviderQuotaError keeps the job's failure in the chain with its
+// message, wrapped or not, so errors.As finds it under the job's own wrapping
+// and errors.Is still finds what the failure carried.
+func TestProviderQuotaErrorKeepsTheFailureInTheChain(t *testing.T) {
+	failure := fmt.Errorf("draft_spec.py did not run to completion: %w", ErrRelayCeilingExceeded)
+	err := fmt.Errorf("spec drafting: %w", ProviderQuotaError{Route: "codex", ResetAt: "2026-11-29T21:00:00Z", Err: failure})
+	var quota ProviderQuotaError
+	if !errors.As(err, &quota) || quota.Route != "codex" || quota.ResetAt != "2026-11-29T21:00:00Z" {
+		t.Fatalf("errors.As = %+v, want the route and reset", quota)
+	}
+	if !errors.Is(err, ErrRelayCeilingExceeded) || err.Error() != "spec drafting: "+failure.Error() {
+		t.Errorf("err = %q, want the failure's message and chain kept", err)
+	}
+	if (ProviderQuotaError{}).Error() == "" {
+		t.Error("a ProviderQuotaError with no failure has no message")
+	}
+}

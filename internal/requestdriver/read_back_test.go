@@ -13,6 +13,7 @@ import (
 	"buildgate/internal/request"
 	"buildgate/internal/requestdriver"
 	"buildgate/internal/requestdriver/requestdrivertest"
+	"buildgate/internal/sandbox"
 	"buildgate/internal/ticketspec"
 )
 
@@ -83,6 +84,9 @@ func TestAFailedReadBackLeavesOneNoteAndStillReachesSpecReview(t *testing.T) {
 			rb.Summary = strings.Repeat("s", request.MaxReadBackSummaryBytes+1)
 			return rb, nil, nil
 		}, request.ReadBackCauseRefused},
+		"refused by the provider's limit": {func(context.Context, string, *request.Request, string, requestdriver.WorkerConfig) (*request.ReadBack, *request.SpecEvidence, error) {
+			return nil, nil, sandbox.ProviderQuotaError{Route: "codex", ResetAt: "2026-11-30T05:21:00Z", Err: errors.New("read_back.py exited 2")}
+		}, request.ReadBackCauseFailed},
 		"no job": {nil, request.ReadBackCauseNoJob},
 	}
 	for name, tc := range cases {

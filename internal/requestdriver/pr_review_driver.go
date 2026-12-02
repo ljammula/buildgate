@@ -1317,7 +1317,7 @@ func withEarlierRecord(dataDir, dir string, refused *run.Run, ciRecord *handoff.
 // recorded cause when it ended with no verdict on the work
 // (run.UnresolvedCauseOf), or unresolved.RouteCredential for a round with
 // no record whose runErr says its route credential could not be used
-// (routeCredentialStep): such a round is not counted either, and its
+// (modelJobLostStep): such a round is not counted either, and its
 // request waits in resume_review.
 func correctiveRoundOutcome(dataDir, runID string, runErr error) (roundOutcome, error) {
 	loaded, loadErr := run.Load(dataDir, runID)
@@ -1327,7 +1327,7 @@ func correctiveRoundOutcome(dataDir, runID string, runErr error) (roundOutcome, 
 			// credential could not be used is no verdict either: it waits
 			// for a human, rather than starting again every poll.
 			ended := roundOutcome{outcome: request.RoundHalted, errText: runErr.Error(), startFailure: true}
-			if step, lost := routeCredentialStep(runErr); lost {
+			if step, lost := modelJobLostStep(runErr); lost {
 				ended.unresolved = step.Cause
 			}
 			return ended, nil

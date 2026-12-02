@@ -230,10 +230,10 @@ func runPlanTicketsJobIn(ctx context.Context, dataDir string, r *request.Request
 		evidence.Spend = withDesignGuide(jobSpendFromResult(res, roleOverride.Role, time.Now()), guide)
 	}
 	if res.ExitCode != 0 {
-		return nil, evidence, fmt.Errorf("%s", requestJobExitReason("plan_tickets.py", res.ExitCode, "", res.LogPath))
+		return nil, evidence, requestJobExitError("plan_tickets.py", res, res.ExitCode, "")
 	}
 	if len(tickets) == 0 {
-		return nil, evidence, fmt.Errorf("%s", requestJobExitReason("plan_tickets.py", 0, "but wrote no tickets", res.LogPath))
+		return nil, evidence, requestJobExitError("plan_tickets.py", res, 0, "but wrote no tickets")
 	}
 	return tickets, evidence, nil
 }
