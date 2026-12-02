@@ -595,7 +595,6 @@ func TestReviewInstructionPathsMatchTheHarnessProbe(t *testing.T) {
 	}
 	pins := map[string]*regexp.Regexp{
 		"pi":      regexp.MustCompile(`@earendil-works/pi-coding-agent@(\d+\.\d+\.\d+)`),
-		"pifork":  regexp.MustCompile(`@earendil-works/pi-coding-agent@(\d+\.\d+\.\d+)`),
 		"codex":   regexp.MustCompile(`@openai/codex@(\d+\.\d+\.\d+)`),
 		"copilot": regexp.MustCompile(`ARG COPILOT_VERSION=(\d+\.\d+\.\d+)`),
 	}

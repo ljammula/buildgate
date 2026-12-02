@@ -418,7 +418,7 @@ Exact state set and invariants:
         |  launch through the OpenShell gateway, images pinned by digest
         v
   +------------- worker container: no network interface -------------+
-  |   coding agent (pi | pifork | codex | copilot)  +  repo worktree  |
+  |   coding agent (pi | codex | copilot)  +  repo worktree  |
   +--------------------------------+----------------------------------+
                                    |  model calls only
                                    v
@@ -450,21 +450,18 @@ The runtime step by step: [`doc/designs/openshell-sandbox-runtime.md`](doc/desig
 
 Three roles (`planning`, `execution`, `review`), each bound to a route, a
 model and a harness. Pi is the default harness; `codex` and `copilot` are
-available per role; `pifork` (a fork of Pi) is opt-in and needs its own
-worker image (`make pifork-image`,
-[`doc/designs/pifork-harness.md`](doc/designs/pifork-harness.md)).
+available per role.
 
 | Route | `credential_mode` | Credential (host-side only) | Notes |
 |---|---|---|---|
 | OpenAI-compatible endpoint (local ai-stack, vLLM, Ollama, OpenAI, any gateway) | `static` | None, or the route's `credential_file` sent as an `Authorization` header | `upstream: <URL>`, `allowed_path_prefix: /v1` (must match `worker_base_path`); model `id` from `GET <URL>/v1/models`; `api: openai-responses` for a Responses-only model |
 | Anthropic API key (Pi) | `static` | The route's `credential_file` (mode 0600; `quickstart` writes it from `-credential` or `ANTHROPIC_API_KEY`) | The native Messages API (`api: anthropic-messages`); default model `claude-sonnet-5-5` with adaptive thinking. The Codex CLI cannot speak it |
-| GitHub Copilot (Pi, a Pi fork or the Copilot CLI harness) | `github-copilot` | The route's `github_token_file`, then `GITHUB_COPILOT_TOKEN`, then `~/.pi/agent/auth.json` | One entitled model `id`. A model that can't run under the configured worker API is refused with the reason |
+| GitHub Copilot (Pi or the Copilot CLI harness) | `github-copilot` | The route's `github_token_file`, then `GITHUB_COPILOT_TOKEN`, then `~/.pi/agent/auth.json` | One entitled model `id`. A model that can't run under the configured worker API is refused with the reason |
 | ChatGPT (Codex OAuth) | `chatgpt-codex` | `~/.codex/auth.json`, read fresh per launch, never refreshed or written | Model `gpt-6-luna`. A launch whose token expires before the step's time budget ends is refused (fix: run any `codex` command). Upstream and paths are pinned |
 
 `quickstart` detects an existing Codex login, Pi Copilot login or `ANTHROPIC_API_KEY` and offers it first (`-route` picks one); `factoryd doctor -list-models` lists what a route serves. Config stores file paths, never token values.
 
 Full detail: [USAGE_REFERENCE.md § Model routes](USAGE_REFERENCE.md#model-routes),
-[§ pifork harness](USAGE_REFERENCE.md#pifork-harness-opt-in),
 [USAGE.md § Run a ticket](USAGE.md#run-a-ticket).
 
 ## Operations
@@ -528,7 +525,6 @@ Sharding and live-test notes: [AGENTS.md § Build, test, verify](AGENTS.md#build
 | [`doc/designs/openshell-sandbox-runtime.md`](doc/designs/openshell-sandbox-runtime.md) | The sandbox runtime: gateway, supervisor, meter, one launch step by step, the restart guard |
 | [`doc/designs/progress-contract.md`](doc/designs/progress-contract.md) | The run progress feed: file format, stage vocabulary, stall semantics |
 | [`doc/designs/compose-sidecar-worker-wiring.md`](doc/designs/compose-sidecar-worker-wiring.md) | How a target repository's Compose sidecars are launched and reached from the worker |
-| [`doc/designs/pifork-harness.md`](doc/designs/pifork-harness.md) | The opt-in harness for a fork of Pi, and its image contract |
 | [`doc/designs/validation-plan.md`](doc/designs/validation-plan.md) | The reusable end-to-end validation checklist; [`scripts/validation/`](scripts/validation/README.md) is its executable half |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to contribute: setup, the checks a change needs, what a pull request needs, what will not be merged |
 | [`AGENTS.md`](AGENTS.md) | Instructions for a coding agent (or a person) changing this repository: layout, checks, where a change goes, module boundaries |

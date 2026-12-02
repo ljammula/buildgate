@@ -1,6 +1,6 @@
 # agent/pi
 
-The Python scripts `factoryd` shells out to (for the `pi`, `pifork`, `codex` and `copilot` harnesses). Read this
+The Python scripts `factoryd` shells out to (for the `pi`, `codex` and `copilot` harnesses). Read this
 if you are changing or debugging them. Operating buildgate does not need
 it: start with [`README.md`](../../README.md), [`DEMO.md`](../../DEMO.md)
 and [`USAGE.md`](../../USAGE.md).
@@ -143,7 +143,6 @@ harness-agnostic.
 | Adapter | CLI | Launch | Session state |
 |---|---|---|---|
 | `pi` | `pi --print --mode json` | flags only | `--session-dir` |
-| `pifork` | the same flags under `pifork` | flags only | `--session-dir` |
 | `codex` | `codex exec --json` (`exec resume --last` for a continued round) | `env CODEX_HOME=... codex ...` (plus `FACTORYD_RELAY_KEY=<placeholder>` on a route with no credential); model provider (key and headers named by environment variable, `FACTORY_MODEL_KEY_ENV`/`FACTORY_MODEL_HEADERS_JSON`) and telemetry/plugin switches as `-c` overrides | `<session_dir>/codex-home` |
 | `copilot` | `copilot -p ... --output-format json` (`--resume <id>` for a continued round) | `env COPILOT_HOME=... COPILOT_PROVIDER_*=... COPILOT_OFFLINE=true copilot ...` | `<session_dir>/copilot-home`, id in `<session_dir>/copilot-session-id` |
 
@@ -160,7 +159,7 @@ delivered, because the CLI reads a turn's tool calls and text from that
 `output`. Copilot's stream carries no token counts, so its `usage` is
 `None`. Every agent subprocess gets `/dev/null` for stdin (Codex reads stdin
 whenever it is not a TTY). Skills mounted at `/inputs/skills/<name>/SKILL.md` reach every
-harness: `pi`/`pifork` get `--skill <dir>` per skill, plus the repo's own `.agents/skills` on the build turn only (`load_repo_skills`); `codex` and `copilot` get a fresh copy
+harness: `pi` gets `--skill <dir>` per skill, plus the repo's own `.agents/skills` on the build turn only (`load_repo_skills`); `codex` and `copilot` get a fresh copy
 in `<home>/skills/<name>` each round (Codex's bundled skills are off). Parsers are pinned to real recorded output in
 `tests/fixtures/` (`tests/codex_copilot_adapters_test.py`).
 
@@ -168,7 +167,7 @@ in `<home>/skills/<name>` each round (Codex's bundled skills are off). Parsers a
 
 - [pi](https://pi.dev) installed.
 - A model route the role's harness can speak (`codex` needs the Responses API); see [`USAGE.md`](../../USAGE.md).
-- Inside the sandbox, `pi`, `codex` and `copilot` come from the standard worker image (`internal/sandbox/Dockerfile`); `pifork` needs its own image.
+- Inside the sandbox, `pi`, `codex` and `copilot` come from the standard worker image (`internal/sandbox/Dockerfile`).
 
 ## Deliberately not vendored
 

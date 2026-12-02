@@ -26,7 +26,7 @@ export function acceptedRun(): Wire {
         exit_code: 0,
         log_path: "/logs/attempt.log",
         role: "execution",
-        harness: "pifork",
+        harness: "codex",
         thinking: "max",
         expected_effort: "max",
         relay_worker_model_id: "gpt-5.6-luna",

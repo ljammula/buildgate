@@ -11,7 +11,7 @@ rules, and runs them itself.
 
 Usage:
     python3 challenge.py --workspace <dir> --spec <approved spec> \\
-        [--changed-paths <file>] [--harness pi|pifork|codex|copilot] [--thinking low|...]
+        [--changed-paths <file>] [--harness pi|codex|copilot] [--thinking low|...]
 
 Exit 0 when the turn ran, CHALLENGE_NO_TURN (42) when it produced nothing.
 """

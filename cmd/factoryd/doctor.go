@@ -785,9 +785,6 @@ type doctorInputs struct {
 	// checks report "not configured".
 	meterImage         string
 	registryProxyImage string
-	// harnessOverride, when set, names the one harness every role is checked
-	// as (quickstart's image pass before any roles are written).
-	harnessOverride string
 	// configPath is the absolute path of the session config actually in
 	// effect (resolved even when -config was left empty), used only to
 	// steer doctorMissingImageFixHint's `make install FACTORYD_CONFIG=`
@@ -932,20 +929,7 @@ func doctorChecksFor(ctx context.Context, in doctorInputs) []doctorCheck {
 	}
 	var checks []doctorCheck
 	checks = append(checks, doctorCheckDockerReachable(ctx, in.sandboxDocker))
-	needsOwnImage := doctorHarnessNeedingOwnImage(roleHarnesses)
-	if needsOwnImage != nil && image == "" {
-		fix := "set -sandbox-image explicitly for this harness"
-		errText := fmt.Sprintf("%s requires an explicit digest-pinned worker image", needsOwnImage.Name)
-		if needsOwnImage.Name == harness.Pifork {
-			fix = "set -sandbox-image to the digest printed by make pifork-image"
-			errText += "; build one with make pifork-image PIFORK_DOCKERFILE=<your Dockerfile>"
-		}
-		checks = append(checks, doctorCheck{
-			Name: needsOwnImage.Name + " worker image",
-			Err:  errors.New(errText),
-			Fix:  fix,
-		})
-	} else if image == "" {
+	if image == "" {
 		checks = append(checks, doctorCheck{
 			Name: "sandbox image",
 			Err:  errors.New("no sandbox image configured"),
@@ -957,7 +941,7 @@ func doctorChecksFor(ctx context.Context, in doctorInputs) []doctorCheck {
 		checks = append(checks, needingDocker(present)...)
 		// No harness gate here: the image's own buildgate.image
 		// label (read by doctorCheckImageStale itself) says what kind it
-		// actually is -- worker, pifork, or project -- so this
+		// actually is -- worker or project -- so this
 		// runs the same way regardless of which harnesses the roles use.
 		if c, ok := doctorCheckImageStale(ctx, in.sandboxDocker, "sandbox image", image, in.imageSourceRoot); ok {
 			checks = append(checks, needingDocker(c)...)
@@ -2014,13 +1998,8 @@ func doctorFixAbsentImages(dp *deps, in doctorInputs, repoRootFlag string) ([]do
 	if docker := probe(func(ctx context.Context) doctorCheck { return doctorCheckDockerReachable(ctx, in.sandboxDocker) }); docker.Err != nil {
 		return nil, in
 	}
-	roleHarnesses, err := in.roleHarnessSets()
-	if err != nil {
-		return []doctorCheck{{Name: "harness", Err: err}}, in
-	}
-	images := []doctorImage{}
-	if doctorHarnessNeedingOwnImage(roleHarnesses) == nil {
-		images = append(images, doctorImage{label: "sandbox image", flag: "-sandbox-image", image: in.sandboxImage, makeTarget: "sandbox-image", set: func(ref string) { in.sandboxImage = ref }})
+	images := []doctorImage{
+		{label: "sandbox image", flag: "-sandbox-image", image: in.sandboxImage, makeTarget: "sandbox-image", set: func(ref string) { in.sandboxImage = ref }},
 	}
 	if in.registryProxyImage != "" {
 		images = append(images, doctorImage{label: "registry proxy image", flag: "-registry-proxy-image", image: in.registryProxyImage, makeTarget: "registry-proxy-image", set: func(ref string) { in.registryProxyImage = ref }})
@@ -3038,7 +3017,7 @@ func doctorCheckRolesResolve(in doctorInputs) doctorCheck {
 }
 
 // doctorRoleHarnessSummary names each configured role's harness, e.g.
-// "planning: pi, execution: pifork, review: pi"; empty when no role is
+// "planning: pi, execution: codex, review: pi"; empty when no role is
 // configured.
 func doctorRoleHarnessSummary(s sessionconfig.Settings) string {
 	var parts []string
@@ -3056,36 +3035,9 @@ func doctorRoleHarnessSummary(s sessionconfig.Settings) string {
 }
 
 // roleHarnessSets is every harness each role can resolve to (default plus
-// allowed_harnesses -- see harnessRoleSets). harnessOverride, when set,
-// replaces it with that one harness for every role: quickstart's pre-config
-// image pass, before any roles exist to read it from.
+// allowed_harnesses -- see harnessRoleSets).
 func (in doctorInputs) roleHarnessSets() (map[string][]harness.Descriptor, error) {
-	if in.harnessOverride == "" {
-		return harnessRoleSets(in.settings)
-	}
-	d, err := harness.Lookup(in.harnessOverride)
-	if err != nil {
-		return nil, err
-	}
-	out := map[string][]harness.Descriptor{}
-	for _, role := range sessionRoles {
-		out[string(role)] = []harness.Descriptor{d}
-	}
-	return out, nil
-}
-
-// doctorHarnessNeedingOwnImage returns the first (in role order) harness among
-// roleHarnesses that the canonical worker image does not contain, or nil.
-func doctorHarnessNeedingOwnImage(roleHarnesses map[string][]harness.Descriptor) *harness.Descriptor {
-	for _, role := range sortedMapKeys(roleHarnesses) {
-		for _, d := range roleHarnesses[role] {
-			if d.RequiresSandboxImage {
-				d := d
-				return &d
-			}
-		}
-	}
-	return nil
+	return harnessRoleSets(in.settings)
 }
 
 // doctorDistinctHarnesses returns each distinct harness roleHarnesses names,
@@ -3274,7 +3226,7 @@ func doctorCheckStaleTemporalWorkflowsUsing(ctx context.Context, lister temporal
 
 // doctorRebuildWorkerImageFix is the fix text of a check that finds the
 // worker image lacking something a launch needs.
-const doctorRebuildWorkerImageFix = "rebuild the worker image with make install (Pi) or make pifork-image (pifork)"
+const doctorRebuildWorkerImageFix = "rebuild the worker image with make install"
 
 // doctorScratchWant is the owner, group and mode of /scratch the worker
 // image must carry: Docker copies them into each launch's empty scratch

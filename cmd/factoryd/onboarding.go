@@ -855,7 +855,7 @@ func quickstartOnboard(dp *deps, opts *quickstartOptions, p *quickstartPrompter,
 	flow := newOnboarding(dp, onboardingConfig{
 		Repo: repoRoot, DataDir: dataDir, VerifyCommand: verifyCommand, VerifyOverride: override, VerifyFlag: true, Interactive: interactive,
 		Agents: agentsDraftJobInput{
-			DataDir: dataDir, SandboxImage: firstNonEmptyString(opts.SandboxImage, settings.SandboxImage), MeterLedgerRoot: meterLedgerRoot(),
+			DataDir: dataDir, SandboxImage: settings.SandboxImage, MeterLedgerRoot: meterLedgerRoot(),
 			EgressCABundle: egress, Settings: settings, Sandboxes: dp.sandbox.runtime(),
 		},
 		ConfigPath: configPath, TemporalAddress: temporalAddress, CommandName: command,

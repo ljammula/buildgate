@@ -21,10 +21,9 @@ const imageInputsHashLabel = "buildgate.inputs-hash"
 
 // imageKindLabel is the OCI label the Makefile's image-build targets
 // stamp with which kind of image this is (worker, meter,
-// registry-proxy, pifork, project) -- read back here instead
+// registry-proxy, project) -- read back here instead
 // of guessing the kind from a config key or a harness, since Docker
-// inherits labels through FROM: a project-sandbox-image build (or a
-// pifork one) FROMs the plain worker image and would otherwise
+// inherits labels through FROM: a project-sandbox-image build FROMs the plain worker image and would otherwise
 // inherit its buildgate.image=worker label right along with it.
 // Each of those targets stamps its own kind, overriding the inherited
 // value (see the Makefile's own project-sandbox-image doc comment for
@@ -98,7 +97,7 @@ func imageLabelWithLegacy(ctx context.Context, dockerBinary, image, label, legac
 
 // imageStaleness reports whether image is stale relative to its own
 // current source under sourceRoot. kind is image's own stamped
-// buildgate.image label (worker, meter, registry-proxy, pifork,
+// buildgate.image label (worker, meter, registry-proxy
 // or project) -- read from the image itself, never guessed by
 // the caller, so a derived image that inherited a different image's
 // label through FROM is hashed correctly (or, for a project image,
@@ -172,10 +171,6 @@ func doctorCheckImageStale(ctx context.Context, dockerBinary, label, image, sour
 		return doctorCheck{Name: name}, true
 	}
 	fix := fmt.Sprintf("run `make install` in %s to rebuild images", sourceRoot)
-	// make install builds only the plain worker image.
-	if target := nonWorkerRebuildTarget(kind); target != "" {
-		fix = fmt.Sprintf("run `make %s` in %s to rebuild it", target, sourceRoot)
-	}
 	return doctorCheck{
 		Name:     name,
 		Err:      errors.New("stale: built from source that has since changed"),

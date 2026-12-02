@@ -9,16 +9,6 @@ import (
 	"buildgate/internal/sessionconfig"
 )
 
-// requireHarnessSandboxImage refuses a role whose harness needs its own worker
-// image (harness.Descriptor.RequiresSandboxImage: the canonical Pi worker
-// image does not contain its binary) when no explicit sandbox image is set.
-func requireHarnessSandboxImage(role string, d harness.Descriptor, sandboxImage string) error {
-	if d.RequiresSandboxImage && sandboxImage == "" {
-		return fmt.Errorf("roles.%s: harness %s requires an explicit digest-pinned sandbox_image (`make %s-image` builds it); the canonical Pi worker image does not contain its binary", role, d.Name, d.Name)
-	}
-	return nil
-}
-
 var sessionRoles = []modelrole.Role{modelrole.RolePlanning, modelrole.RoleExecution, modelrole.RoleReview, modelrole.RoleChallenger}
 
 // harnessRoleSets is every harness each role can resolve to: its default
@@ -74,25 +64,6 @@ func sortedMapKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(keys)
 	return keys
-}
-
-// requireSessionHarnessSandboxImage applies requireHarnessSandboxImage to every
-// harness every role can resolve to, in a stable role order, for the entry
-// points (worker, serve's API) that accept work before any single role is
-// resolved.
-func requireSessionHarnessSandboxImage(settings sessionconfig.Settings, sandboxImage string) error {
-	roles, err := harnessRoleSets(settings)
-	if err != nil {
-		return err
-	}
-	for _, role := range sortedMapKeys(roles) {
-		for _, d := range roles[role] {
-			if err := requireHarnessSandboxImage(role, d, sandboxImage); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }
 
 // reviewHarnessFor is the harness every review job runs under: roles.review's, or, with no roles.review (the

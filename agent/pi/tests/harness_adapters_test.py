@@ -27,7 +27,6 @@ build_app = _load("build_app")
 harness_adapters = sys.modules["harness_adapters"]
 
 PI = harness_adapters.get("pi")
-PIFORK = harness_adapters.get("pifork")
 
 
 def clean_env(**extra):
@@ -44,9 +43,8 @@ class _isolated:
 		self.patch = patch
 
 	def _reset(self):
-		for adapter in (PI, PIFORK):
-			for name in ("_provider", "_model", "_agent_dir"):
-				adapter.__dict__.pop(name, None)
+		for name in ("_provider", "_model"):
+			PI.__dict__.pop(name, None)
 
 	def __enter__(self):
 		self._reset()
@@ -71,41 +69,15 @@ class NoEnvironMutationTests(unittest.TestCase):
 		)
 
 	def test_prepare_and_invocation_leave_environ_alone(self):
-		for adapter in (PI, PIFORK):
-			with tempfile.TemporaryDirectory() as root:
-				env = {"PI_CODING_AGENT_DIR": str(Path(root) / "agent"),
-					"PIFORK_AGENT_SEED": str(Path(root) / "no-seed"), **RELAY_ENV}
-				with clean_env(**env):
-					before = dict(os.environ)
-					adapter.prepare()
-					argv = self.argv(adapter)
-					self.assertEqual(dict(os.environ), before)
-				self.assertEqual(argv[argv.index("--provider") + 1], "factoryd-relay")
-				self.assertEqual(argv[argv.index("--model") + 1], "qwen38-mtplx-quality")
-
-	def test_pifork_default_agent_dir_is_not_exported(self):
 		with tempfile.TemporaryDirectory() as root:
-			default = Path(root) / "default-agent"
-			env = {k: v for k, v in os.environ.items() if k != "PI_CODING_AGENT_DIR"}
-			env["PIFORK_AGENT_SEED"] = str(Path(root) / "no-seed")
-			with mock.patch.dict(os.environ, env, clear=True), \
-					mock.patch.object(Path, "mkdir"), mock.patch.object(Path, "exists", return_value=True):
-				PIFORK.prepare()
-				self.assertNotIn("PI_CODING_AGENT_DIR", os.environ)
-				child = PIFORK.child_env(dict(os.environ))
-		self.assertEqual(child["PI_CODING_AGENT_DIR"], "/tmp/factoryd-pi-agent")
-		self.assertNotIn("PI_CODING_AGENT_DIR", os.environ)
-
-	def test_launched_child_env_carries_agent_dir_for_pifork(self):
-		with tempfile.TemporaryDirectory() as root:
-			agent_dir = Path(root) / "agent"
-			env = {"PI_CODING_AGENT_DIR": str(agent_dir), "PIFORK_AGENT_SEED": str(Path(root) / "no-seed")}
+			env = {"PI_CODING_AGENT_DIR": str(Path(root) / "agent"), **RELAY_ENV}
 			with clean_env(**env):
-				PIFORK.prepare()
-				base = {k: v for k, v in os.environ.items() if k != "PI_CODING_AGENT_DIR"}
-				child = harness_adapters.child_env(PIFORK, base)
-			self.assertEqual(child["PI_CODING_AGENT_DIR"], str(agent_dir))
-			self.assertNotIn("PI_CODING_AGENT_DIR", base)
+				before = dict(os.environ)
+				PI.prepare()
+				argv = self.argv(PI)
+				self.assertEqual(dict(os.environ), before)
+			self.assertEqual(argv[argv.index("--provider") + 1], "factoryd-relay")
+			self.assertEqual(argv[argv.index("--model") + 1], "qwen38-mtplx-quality")
 
 	def test_operator_pin_wins_without_a_route_and_route_wins_with_one(self):
 		with clean_env(PI_HARNESS_PROVIDER="mine", PI_HARNESS_MODEL="m"):
@@ -135,14 +107,13 @@ class InvocationTests(unittest.TestCase):
 			skill = Path(workspace) / ".agents" / "skills" / "repo-skill"
 			skill.mkdir(parents=True)
 			(skill / "SKILL.md").write_text("---\nname: repo-skill\n---\n")
-			for adapter in (PI, PIFORK):
-				turn = adapter.invocation(Path(workspace), prompt=prompt, session_dir=Path("/tmp/session"), continue_session=True, thinking=None, load_repo_skills=False)
-				round_ = adapter.invocation(Path(workspace), prompt=prompt, session_dir=Path("/tmp/session"), continue_session=True, thinking=None, load_repo_skills=True)
-				self.assertIn("--continue", turn)
-				self.assertEqual(turn[-1], prompt)
-				self.assertNotIn(str(skill), turn)
-				self.assertIn(str(skill), round_)
-				self.assertTrue(adapter.can_continue_session(Path("/tmp/session")))
+			turn = PI.invocation(Path(workspace), prompt=prompt, session_dir=Path("/tmp/session"), continue_session=True, thinking=None, load_repo_skills=False)
+			round_ = PI.invocation(Path(workspace), prompt=prompt, session_dir=Path("/tmp/session"), continue_session=True, thinking=None, load_repo_skills=True)
+			self.assertIn("--continue", turn)
+			self.assertEqual(turn[-1], prompt)
+			self.assertNotIn(str(skill), turn)
+			self.assertIn(str(skill), round_)
+			self.assertTrue(PI.can_continue_session(Path("/tmp/session")))
 
 	def test_pi_argv_is_exactly_the_recorded_shape(self):
 		with clean_env():
@@ -165,17 +136,10 @@ class InvocationTests(unittest.TestCase):
 				self.assertEqual(argv[argv.index("--thinking") + 1], level)
 			self.assertNotIn("--thinking", PI.invocation(Path("/w"), continue_session=False, thinking=None, **self.base))
 
-	def test_pifork_is_pi_under_another_binary(self):
-		with clean_env(PI_HARNESS_MODEL="m"):
-			pi = PI.invocation(Path("/w"), continue_session=True, thinking="high", **self.base)
-			pifork = PIFORK.invocation(Path("/w"), continue_session=True, thinking="high", **self.base)
-		self.assertEqual(pifork[0], "pifork")
-		self.assertEqual(pifork[1:], pi[1:])
-
 	def test_get_rejects_an_unknown_harness_naming_the_choices(self):
-		with self.assertRaisesRegex(ValueError, "unknown harness 'nope'.*codex, copilot, pi, pifork"):
+		with self.assertRaisesRegex(ValueError, "unknown harness 'nope'.*codex, copilot, pi"):
 			harness_adapters.get("nope")
-		self.assertEqual(sorted(harness_adapters.ADAPTERS), ["codex", "copilot", "pi", "pifork"])
+		self.assertEqual(sorted(harness_adapters.ADAPTERS), ["codex", "copilot", "pi"])
 
 
 class ParseTests(unittest.TestCase):
@@ -199,7 +163,7 @@ class ParseTests(unittest.TestCase):
 		self.assertEqual(out.traces, [{"n": 1, "customType": "pi-stall-trace", "extension": "progress-stall-guard", "event": "stall"}])
 
 	def test_parse_of_empty_output_is_all_empty(self):
-		out = PIFORK.parse("")
+		out = PI.parse("")
 		self.assertEqual((out.final_text, out.last_turn_error, out.route_errors, out.turn_errors, out.usage, out.traces), ("", "", [], (0, 0), None, []))
 
 	def test_last_turn_error_names_the_final_turn_only(self):
@@ -219,50 +183,13 @@ class ProgressNoteTests(unittest.TestCase):
 			self.assertIsNone(PI.progress_note(line))
 
 
-class PiforkPrepareTests(unittest.TestCase):
-	def test_prepare_seeds_the_agent_dir_from_the_image(self):
-		with tempfile.TemporaryDirectory() as root:
-			agent_dir = Path(root) / "agent"
-			agent_seed = Path(root) / "agent-seed"
-			(agent_seed / "npm" / "node_modules" / "pi-subagents").mkdir(parents=True)
-			(agent_seed / "extensions" / "permissions").mkdir(parents=True)
-			(agent_seed / "extensions" / "permissions" / "config.json").write_text('{"default":"deny"}\n')
-			(agent_seed / "settings.json").write_text('{"packages":[]}\n')
-			env = {
-				"PI_CODING_AGENT_DIR": str(agent_dir),
-				"PIFORK_AGENT_SEED": str(agent_seed),
-			}
-			with mock.patch.dict(os.environ, env):
-				PIFORK.prepare()
-
-			self.assertEqual((agent_dir / "extensions" / "permissions" / "config.json").read_text(), '{"default":"deny"}\n')
-			self.assertEqual((agent_dir / "settings.json").read_text(), '{"packages":[]}\n')
-			self.assertTrue((agent_dir / "npm").is_symlink())
-			self.assertEqual((agent_dir / "auth.json").read_text(), "{}\n")
-
+class PiPrepareTests(unittest.TestCase):
 	def test_pi_prepare_touches_nothing_without_a_relay_route(self):
 		with tempfile.TemporaryDirectory() as root, clean_env(PI_CODING_AGENT_DIR=root):
 			before = dict(os.environ)
 			PI.prepare()
 			self.assertEqual(dict(os.environ), before)
 			self.assertEqual(list(Path(root).iterdir()), [])
-
-	def test_pifork_prepare_writes_the_relay_route_into_its_agent_dir(self):
-		with tempfile.TemporaryDirectory() as root:
-			agent_dir = Path(root) / "agent"
-			env = {
-				"PI_CODING_AGENT_DIR": str(agent_dir),
-				"PIFORK_AGENT_SEED": str(Path(root) / "no-seed"),
-				**RELAY_ENV,
-			}
-			with clean_env(**env):
-				PIFORK.prepare()
-				self.assertEqual(PIFORK.route_pin(), ("factoryd-relay", "qwen38-mtplx-quality"))
-				self.assertNotIn("PI_HARNESS_PROVIDER", os.environ)
-				self.assertNotIn("PI_HARNESS_MODEL", os.environ)
-			self.assertEqual(json.loads((agent_dir / "models.json").read_text()), WANT_MODELS_JSON)
-			self.assertEqual((agent_dir / "auth.json").read_text(), "{}\n")
-
 
 # The FACTORY_MODEL_* facts and the models.json the Go side used to write for
 # them (taken from internal/sandbox's TestRelayLifecyclePreparesOpenAICompatWorker
@@ -339,7 +266,7 @@ class PiRelayRouteTests(unittest.TestCase):
 			self.assertEqual(json.loads((Path(home) / ".pi" / "agent" / "models.json").read_text()), WANT_MODELS_JSON)
 
 
-class PiforkThroughSharedOrchestrationTests(unittest.TestCase):
+class PiThroughSharedOrchestrationTests(unittest.TestCase):
 	def _workspace_and_spec(self, root):
 		workspace = Path(root) / "workspace"
 		workspace.mkdir()
@@ -347,7 +274,7 @@ class PiforkThroughSharedOrchestrationTests(unittest.TestCase):
 		spec.write_text("Verify-Command: true\n")
 		return workspace, spec
 
-	def test_run_review_turn_launches_pifork_and_parses_its_output(self):
+	def test_run_review_turn_launches_pi_and_parses_its_output(self):
 		commands = []
 
 		def fake_sh(args, cwd=None, timeout=None, env=None):
@@ -358,12 +285,12 @@ class PiforkThroughSharedOrchestrationTests(unittest.TestCase):
 			workspace = Path(root)
 			turn = build_app.run_review_turn(
 				workspace, prompt="review this", session_dir=workspace / ".session",
-				review_base_sha=None, thinking=None, adapter=PIFORK,
+				review_base_sha=None, thinking=None, adapter=PI,
 			)
 		self.assertEqual((turn.text, turn.error), ("hello", ""))
-		self.assertEqual([c[0] for c in commands if "--print" in c], ["pifork"])
+		self.assertEqual([c[0] for c in commands if "--print" in c], ["pi"])
 
-	def test_corrective_rounds_continue_through_the_pifork_adapter(self):
+	def test_corrective_rounds_continue_through_the_pi_adapter(self):
 		with tempfile.TemporaryDirectory() as root:
 			workspace, spec = self._workspace_and_spec(root)
 			model_commands = []
@@ -385,15 +312,15 @@ class PiforkThroughSharedOrchestrationTests(unittest.TestCase):
 				]),
 			):
 				result = build_app.run_build(
-					workspace, spec, max_rounds=2, timeout_minutes=1, review_policy="advisory", adapter=PIFORK,
+					workspace, spec, max_rounds=2, timeout_minutes=1, review_policy="advisory", adapter=PI,
 				)
 
 			self.assertTrue(result.succeeded)
-			self.assertEqual([r.agent for r in result.rounds], ["pifork", "pifork"])
-			self.assertEqual(model_commands[0][0:4], ["pifork", "--print", "--mode", "json"])
+			self.assertEqual([r.agent for r in result.rounds], ["pi", "pi"])
+			self.assertEqual(model_commands[0][0:4], ["pi", "--print", "--mode", "json"])
 			self.assertIn("--continue", model_commands[1])
 
-	def test_pifork_prompt_names_the_launched_compose_services(self):
+	def test_pi_prompt_names_the_launched_compose_services(self):
 		with tempfile.TemporaryDirectory() as root:
 			workspace, spec = self._workspace_and_spec(root)
 			model_commands = []
@@ -409,9 +336,9 @@ class PiforkThroughSharedOrchestrationTests(unittest.TestCase):
 				mock.patch.object(build_app, "run_verification", return_value=("make verify", True, False, "", False, None)),
 				contextlib.redirect_stderr(io.StringIO()),
 			):
-				build_app.run_build(workspace, spec, max_rounds=1, timeout_minutes=1, review_policy="advisory", adapter=PIFORK)
+				build_app.run_build(workspace, spec, max_rounds=1, timeout_minutes=1, review_policy="advisory", adapter=PI)
 
-			self.assertEqual(model_commands[0][0], "pifork")
+			self.assertEqual(model_commands[0][0], "pi")
 			self.assertIn("reachable by host name: postgres:5432", model_commands[0][-1])
 
 
@@ -424,22 +351,14 @@ class MainHarnessFlagTests(unittest.TestCase):
 			mock.patch.object(build_app, "run_build", return_value=result) as run_build,
 			mock.patch.object(build_app, "write_report", return_value=Path("/tmp/report.md")),
 			mock.patch.object(build_app, "write_evidence_json", return_value=Path("/tmp/evidence.json")),
-			mock.patch.object(PIFORK, "prepare") as pifork_prepare,
 			mock.patch.object(sys, "argv", self.ARGV + extra),
 			contextlib.redirect_stdout(io.StringIO()),
 		):
 			self.assertEqual(build_app.main(), 0)
-		return run_build.call_args.kwargs["adapter"], pifork_prepare
+		return run_build.call_args.kwargs["adapter"]
 
-	def test_default_harness_is_pi_and_needs_no_preparation(self):
-		adapter, pifork_prepare = self._run_main([])
-		self.assertIs(adapter, PI)
-		pifork_prepare.assert_not_called()
-
-	def test_harness_pifork_selects_and_prepares_the_pifork_adapter(self):
-		adapter, pifork_prepare = self._run_main(["--harness", "pifork"])
-		self.assertIs(adapter, PIFORK)
-		pifork_prepare.assert_called_once_with()
+	def test_default_harness_is_pi(self):
+		self.assertIs(self._run_main([]), PI)
 
 	def test_unknown_harness_is_rejected_by_argparse(self):
 		with mock.patch.object(sys, "argv", self.ARGV + ["--harness", "nope"]), contextlib.redirect_stderr(io.StringIO()):

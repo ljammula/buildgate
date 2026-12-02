@@ -7,11 +7,7 @@ Every script that launches the agent builds its argv with
 `adapter.progress_note(...)`; none of them knows a harness's flags or wire
 format. `--harness <name>` on each script selects the adapter via `get()`.
 
-Four adapters exist: `pi`, `pifork` (a fork of Pi the operator builds into
-their own worker image with `make pifork-image`, see
-doc/designs/pifork-harness.md; same flags, same JSON event stream, the
-image's `pifork` launcher and an agent directory that `PiforkAdapter.prepare`
-seeds from the image), `codex` (Codex CLI, Responses
+Three adapters exist: `pi`, `codex` (Codex CLI, Responses
 API only) and `copilot` (Copilot CLI in bring-your-own-key mode). A caller
 runs `adapter.prepare()` once before its first `invocation`; it also renders
 the adapter's own CLI config from the harness-neutral FACTORY_MODEL_* route
@@ -381,7 +377,7 @@ def mounted_skills(root: Path | None = None) -> list[Path]:
 		return []
 
 
-# The target repo's own skills that pi and pifork load explicitly: pi treats
+# The target repo's own skills that pi loads explicitly: pi treats
 # the project as untrusted in print mode and skips its project skills, while
 # codex and copilot read this same folder natively, in every role: an
 # invocation's load_repo_skills cannot switch that off for them. Repo content, so no more trusted
@@ -436,12 +432,9 @@ class PiAdapter:
 	# subprocess inherits them by accident.
 	_provider: str | None = None
 	_model: str | None = None
-	_agent_dir: Path | None = None
 
 	def agent_dir(self) -> Path:
 		"""Where pi reads its state, models.json included."""
-		if self._agent_dir is not None:
-			return self._agent_dir
 		configured = os.environ.get("PI_CODING_AGENT_DIR")
 		return Path(configured) if configured else Path.home() / ".pi" / "agent"
 
@@ -540,48 +533,6 @@ class PiAdapter:
 			return _pi_event_note(event) if isinstance(event, dict) else None
 		except Exception:
 			return None
-
-
-class PiforkAdapter(PiAdapter):
-	"""A fork of Pi packaged into the operator's own worker image: the same
-	flags and event stream under the image's `pifork` launcher, plus the
-	agent directory seeded from the image. See doc/designs/pifork-harness.md
-	for what the image must provide."""
-
-	name = "pifork"
-	binary = "pifork"
-
-	def prepare(self) -> None:
-		# The worker environment sets this too; the default keeps a direct
-		# invocation's state out of a developer's home directory.
-		agent_dir = Path(os.environ.get("PI_CODING_AGENT_DIR") or "/tmp/factoryd-pi-agent")
-		self._agent_dir = agent_dir
-		agent_seed = Path(os.environ.get("PIFORK_AGENT_SEED", "/opt/pifork-agent-seed"))
-		agent_dir.mkdir(parents=True, exist_ok=True)
-		if agent_seed.is_dir():
-			for source in agent_seed.iterdir():
-				target = agent_dir / source.name
-				if source.name == "npm":
-					if not target.exists():
-						target.symlink_to(source, target_is_directory=True)
-				elif source.is_dir():
-					shutil.copytree(source, target, dirs_exist_ok=True)
-				elif not target.exists():
-					shutil.copy2(source, target)
-		# A fork may take a missing auth.json for a first run and start its
-		# login flow. The sandbox's supervisor owns the real credential, so the
-		# worker gets an intentionally empty file.
-		auth_file = agent_dir / "auth.json"
-		if not auth_file.exists():
-			auth_file.write_text("{}\n")
-		# The route goes last, into the same agent directory.
-		super().prepare()
-
-	def child_env(self, env: dict) -> dict:
-		out = super().child_env(env)
-		if self._agent_dir is not None:
-			out["PI_CODING_AGENT_DIR"] = str(self._agent_dir)
-		return out
 
 
 def _jsonl_events(stdout: str):
@@ -1035,7 +986,6 @@ class CopilotAdapter:
 
 ADAPTERS = {
 	"pi": PiAdapter(),
-	"pifork": PiforkAdapter(),
 	"codex": CodexAdapter(),
 	"copilot": CopilotAdapter(),
 }

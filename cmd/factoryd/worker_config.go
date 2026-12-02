@@ -216,11 +216,6 @@ func loadWorkerConfig(dp *deps, args []string) (requestdriver.WorkerConfig, stri
 	if !flagsWasVisited(flags, "compose-services") && settings.ComposeServicesConfigured {
 		*composeServices = settings.ComposeServices
 	}
-	// Every role whose harness needs its own worker image is refused here, at
-	// startup, not once per drained entry.
-	if err := requireSessionHarnessSandboxImage(settings, *sandboxImage); err != nil {
-		return requestdriver.WorkerConfig{}, "", err
-	}
 	// Rejected here, at startup, rather than left for run_ticket.go's own
 	// identical check to reject every drained entry one at a time -- the
 	// same fail-fast-on-a-session-wide-misconfiguration reasoning

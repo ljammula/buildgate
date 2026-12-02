@@ -289,7 +289,7 @@ func recapMaxRounds(dataDir, runID string) int {
 // (effort medium) · review gpt-5.6-luna (effort max)" -- exactly
 // the "different phases can ask for different effort" case this field
 // exists to surface. A " via <harness>" follows the model id when the attempt recorded its
-// harness (Attempt.Harness): "build gpt-5.6-luna via pifork (effort medium)". The ", anomaly" suffix appears when that Kind's last
+// harness (Attempt.Harness): "build gpt-5.6-luna via codex (effort medium)". The ", anomaly" suffix appears when that Kind's last
 // attempt's RelayReasoningEffortAnomaly is set (some request named an
 // unrecognized effort value at some point in that attempt's relay's
 // life) -- a separate, sticky signal from the effort value itself, which

@@ -2,7 +2,7 @@
 // factoryd shells out to into a cache directory on disk, so a single
 // installed binary needs no buildgate checkout to find them at run time
 // (Ensure). It also holds the registry of coding-agent harnesses (pi,
-// pifork, codex, copilot): one Descriptor per harness, in registry.go.
+// codex, copilot): one Descriptor per harness, in registry.go.
 package harness
 
 import (

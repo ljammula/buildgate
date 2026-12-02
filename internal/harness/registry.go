@@ -11,7 +11,6 @@ import (
 // pins the two lists together).
 const (
 	Pi      = "pi"
-	Pifork  = "pifork"
 	Codex   = "codex"
 	Copilot = "copilot"
 )
@@ -24,8 +23,7 @@ const (
 	wireAnthropicMessages = "anthropic-messages"
 )
 
-// nodeBinary is where the worker images install Node, which runs pi, a Pi
-// fork and the Codex CLI's launcher.
+// nodeBinary is where the worker images install Node, which runs pi and the Codex CLI's launcher.
 const nodeBinary = "/usr/local/bin/node"
 
 // Descriptor is everything factoryd needs to know about one coding-agent CLI
@@ -45,9 +43,6 @@ type Descriptor struct {
 	// network policy lets reach the role's route. Empty for a harness the
 	// sandbox runtime does not run.
 	ModelBinaries []string
-	// RequiresSandboxImage marks a harness the canonical worker image does not
-	// contain: its role needs an explicit sandbox_image.
-	RequiresSandboxImage bool
 	// RequiresWorkerModel marks a harness that cannot run without the role's
 	// worker model id.
 	RequiresWorkerModel bool
@@ -73,19 +68,6 @@ var registry = map[string]Descriptor{
 		Binary:        "pi",
 		WireAPIs:      []string{wireOpenAICompletions, wireOpenAIResponses, wireAnthropicMessages},
 		ModelBinaries: []string{nodeBinary},
-	},
-	// A fork of Pi the operator packages into their own worker image (`make
-	// pifork-image`): the image puts the fork's launcher at
-	// /usr/local/bin/pifork, and that launcher sets whatever else the fork
-	// needs. See doc/designs/pifork-harness.md for the image contract.
-	Pifork: {
-		Name:                 Pifork,
-		Binary:               "pifork",
-		WireAPIs:             []string{wireOpenAICompletions, wireOpenAIResponses, wireAnthropicMessages},
-		WorkerEnv:            []string{"PI_CODING_AGENT_DIR=/home/worker/.pi/agent"},
-		ModelBinaries:        []string{nodeBinary},
-		RequiresSandboxImage: true,
-		RequiresWorkerModel:  true,
 	},
 	// Codex CLI speaks only the Responses API. Its state directory, relay
 	// provider and telemetry/plugin switches are set by CodexAdapter in the

@@ -232,7 +232,7 @@ func routesModeConfigWithAllowedSonnet(t *testing.T) string {
 	configPath := filepath.Join(t.TempDir(), "config.yml")
 	content := "routes:\n  litellm:\n    credential_mode: static\n    upstream: https://litellm.example.invalid\n    credential_file: " + testRouteKeyPath("SUBMIT_MODEL_TEST_KEY") + "\n" +
 		"models:\n  luna:\n    id: gpt-5.6-luna\n    routes: [litellm]\n  sonnet:\n    id: sonnet-4\n    routes: [litellm]\n" +
-		"roles:\n  execution:\n    model: luna\n    allowed: [luna, sonnet]\n    allowed_harnesses: [pi, pifork]\n  planning:\n    model: luna\n"
+		"roles:\n  execution:\n    model: luna\n    allowed: [luna, sonnet]\n    allowed_harnesses: [pi, copilot]\n  planning:\n    model: luna\n"
 	if err := os.WriteFile(configPath, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -871,7 +871,7 @@ func TestSubmitMainRecordsProjectAsWorkspaceBasename(t *testing.T) {
 }
 
 // TestSubmitMainHarnessFlagAcceptsAllowedChoice proves `factoryd submit
-// -harness execution=pifork` records the choice on the request once pifork
+// -harness execution=copilot` records the choice on the request once copilot
 // is a member of roles.execution.allowed_harnesses.
 func TestSubmitMainHarnessFlagAcceptsAllowedChoice(t *testing.T) {
 	dp := newTestDeps(t)
@@ -881,14 +881,14 @@ func TestSubmitMainHarnessFlagAcceptsAllowedChoice(t *testing.T) {
 	configPath := routesModeConfigWithAllowedSonnet(t)
 	dataDir := t.TempDir()
 
-	if err := submitMain(dp, []string{"-config", configPath, "-harness", "execution=pifork", "-data-dir", dataDir, workspace, "Add a new func"}); err != nil {
-		t.Fatalf("submitMain -harness execution=pifork: %v", err)
+	if err := submitMain(dp, []string{"-config", configPath, "-harness", "execution=copilot", "-data-dir", dataDir, workspace, "Add a new func"}); err != nil {
+		t.Fatalf("submitMain -harness execution=copilot: %v", err)
 	}
 	requests, err := request.List(dataDir)
 	if err != nil || len(requests) != 1 {
 		t.Fatalf("List = %v, %v; want one request", requests, err)
 	}
-	if got, want := requests[0].Harnesses["execution"], "pifork"; got != want {
+	if got, want := requests[0].Harnesses["execution"], "copilot"; got != want {
 		t.Errorf("req.Harnesses[execution] = %q, want %q", got, want)
 	}
 }
@@ -908,10 +908,10 @@ func TestSubmitMainHarnessFlagRejections(t *testing.T) {
 		args []string
 		want string
 	}{
-		"outside allowed_harnesses": {[]string{"-config", configPath, "-harness", "planning=pifork"}, "roles.planning.allowed_harnesses"},
+		"outside allowed_harnesses": {[]string{"-config", configPath, "-harness", "planning=copilot"}, "roles.planning.allowed_harnesses"},
 		"review":                    {[]string{"-config", configPath, "-harness", "review=pi"}, "review"},
 		"unknown harness":           {[]string{"-config", configPath, "-harness", "execution=not-a-real-harness"}, "not-a-real-harness"},
-		"malformed pair":            {[]string{"-config", configPath, "-harness", "pifork"}, "-harness"},
+		"malformed pair":            {[]string{"-config", configPath, "-harness", "copilot"}, "-harness"},
 		"no roles":                  {[]string{"-harness", "execution=pi"}, "roles"},
 	} {
 		dataDir := t.TempDir()

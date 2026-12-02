@@ -67,7 +67,7 @@ func copilotInitiator(requestBody []byte, requestFormat string) string {
 
 // NormalizeCopilotRequest strips request fields GitHub's Copilot Chat
 // Completions route does not accept, for its two current callers on
-// this route -- Pi and pifork, whichever engine relay_credential_mode:
+// this route -- Pi, whichever engine relay_credential_mode:
 // github-copilot is configured under (server.go's request path applies
 // this unconditionally in that mode, not gated on a specific engine):
 // private BYOK metadata ("snippy"), explicit sampling/reasoning controls

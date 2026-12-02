@@ -1041,12 +1041,6 @@ func (tr *ticketRun) validateHarnessAndSandboxIdentity() error {
 	// explicitly supplied build script may be an offline worker (including
 	// the live default-sandbox acceptance fixture), so its connectivity
 	// contract remains the caller's responsibility.
-	// Every harness any role can resolve to (default plus allowed_harnesses),
-	// not just this run's, must have its worker image: a per-request pick must
-	// fail here, before launch, not at the build.
-	if err := requireSessionHarnessSandboxImage(tr.settings, *tr.sandboxImage); err != nil {
-		return err
-	}
 	if tr.reviewSelection != nil {
 		if tr.reviewHarnessDescriptor.RequiresWorkerModel && tr.reviewSelection.Policy.WorkerModelID == "" {
 			return fmt.Errorf("roles.review: harness %s requires a roles.review model with a worker model id; set the entitled model id in session config", tr.reviewHarnessName)

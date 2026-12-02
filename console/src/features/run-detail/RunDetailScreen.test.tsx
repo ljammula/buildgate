@@ -131,7 +131,7 @@ test("attempt card shows role, model, and a genuine requested/sent clamp", async
 
   expect(
     await screen.findByText(
-      "Role: execution · Harness: pifork · Model: gpt-5.6-luna · Thinking: max (sent: high)",
+      "Role: execution · Harness: codex · Model: gpt-5.6-luna · Thinking: max (sent: high)",
     ),
   ).toBeInTheDocument();
 });
@@ -149,7 +149,7 @@ test("attempt card shows no clamp hint when a declared thinkingLevelMap translat
 
   expect(
     await screen.findByText(
-      "Role: execution · Harness: pifork · Model: gpt-5.6-luna · Thinking: max",
+      "Role: execution · Harness: codex · Model: gpt-5.6-luna · Thinking: max",
     ),
   ).toBeInTheDocument();
   expect(screen.queryByText(/\(sent:/)).not.toBeInTheDocument();

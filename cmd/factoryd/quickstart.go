@@ -265,14 +265,9 @@ type quickstartOptions struct {
 	// never calls openInBrowser on it.
 	NoServe bool
 	NoOpen  bool
-	// Harness is -harness: "" or harness.Pi (the default), harness.Codex or
-	// harness.Pifork,
+	// Harness is -harness: "" or harness.Pi (the default) or harness.Codex,
 	// written as roles.<role>.harness into every role quickstart scaffolds.
-	// SandboxImage is -sandbox-image, the digest-pinned pifork worker
-	// image (`make pifork-image`); required with, and only valid with,
-	// -harness pifork.
-	Harness      string
-	SandboxImage string
+	Harness string
 	// HarnessExplicit is whether -harness was given: when it was not, an
 	// interactive run asks on a route that can run more than one harness.
 	HarnessExplicit bool
@@ -317,7 +312,6 @@ type quickstartFlags struct {
 	noServe        *bool
 	noOpen         *bool
 	harness        *string
-	sandboxImage   *string
 }
 
 // newQuickstartFlags builds `factoryd quickstart`'s FlagSet in isolation
@@ -346,8 +340,7 @@ func newQuickstartFlags() (flags *flag.FlagSet, f quickstartFlags) {
 	f.pollInterval = flags.Duration("poll-interval", 3*time.Second, "how often to re-check the submitted request's state")
 	f.pollTimeout = flags.Duration("poll-timeout", 5*time.Minute, "how long to watch the request before printing how to keep watching; reaching it is not a failure")
 	f.noServe = flags.Bool("no-serve", false, "do not start factoryd serve (the console and API); only the worker runs")
-	f.harness = flags.String("harness", harness.Pi, "coding agent every role uses in a newly written config: \"pi\", \"codex\" (needs a Responses route such as -route chatgpt-codex) or \"pifork\" (needs -sandbox-image)")
-	f.sandboxImage = flags.String("sandbox-image", "", "digest-pinned pifork worker image (name@sha256:...); required with -harness pifork, refused otherwise")
+	f.harness = flags.String("harness", harness.Pi, "coding agent every role uses in a newly written config: \"pi\", \"codex\" (needs a Responses route such as -route chatgpt-codex)")
 	f.noOpen = flags.Bool("no-open", false, "do not open the submitted request's tokenized console link in the default browser; it is still printed")
 	finishFlags(flags)
 	return flags, f
@@ -361,7 +354,7 @@ func quickstartMain(dp *deps, args []string) error {
 	repoRootFlag, route, modelHost, modelID, contextWindow := qf.repoRootFlag, qf.route, qf.modelHost, qf.modelID, qf.contextWindow
 	credential, egressCABundle, pollInterval, pollTimeout := qf.credential, qf.egressCABundle, qf.pollInterval, qf.pollTimeout
 	noServe, noOpen := qf.noServe, qf.noOpen
-	harnessName, sandboxImage := qf.harness, qf.sandboxImage
+	harnessName := qf.harness
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -411,7 +404,6 @@ func quickstartMain(dp *deps, args []string) error {
 		NoOpen:                *noOpen,
 		Harness:               *harnessName,
 		HarnessExplicit:       explicit["harness"],
-		SandboxImage:          *sandboxImage,
 	}
 	if err := quickstartValidateHarness(opts); err != nil {
 		return err
@@ -428,27 +420,14 @@ func quickstartMain(dp *deps, args []string) error {
 // terminal, so under cron/launchd/CI or `</dev/null` a ModeCharDevice check
 // misidentified it as interactive and quickstart hung on a prompt (found
 // live 2026-09-26).
-// quickstartValidateHarness checks -harness/-sandbox-image before anything
-// else runs: pifork needs its own digest-pinned worker image (it never falls
-// back to the Pi image), and -sandbox-image is refused with pi, whose image
-// quickstart manages itself.
+// quickstartValidateHarness checks -harness before anything else runs.
 func quickstartValidateHarness(opts *quickstartOptions) error {
 	switch opts.Harness {
 	case "", harness.Pi, harness.Codex:
-		if opts.SandboxImage != "" {
-			return fmt.Errorf("-sandbox-image is only for -harness pifork; the pi and codex worker image is built and recorded by quickstart itself")
-		}
-	case harness.Pifork:
-		if opts.SandboxImage == "" {
-			return fmt.Errorf("-harness pifork requires -sandbox-image: build it with `make pifork-image PIFORK_DOCKERFILE=<your Dockerfile>` and pass the digest it prints")
-		}
-		if !strings.Contains(opts.SandboxImage, "@sha256:") {
-			return fmt.Errorf("-sandbox-image must be pinned by digest (name@sha256:...), got %q", opts.SandboxImage)
-		}
+		return nil
 	default:
-		return fmt.Errorf("-harness must be %q, %q or %q, got %q", harness.Pi, harness.Codex, harness.Pifork, opts.Harness)
+		return fmt.Errorf("-harness must be %q or %q, got %q", harness.Pi, harness.Codex, opts.Harness)
 	}
-	return nil
 }
 
 func quickstartStdinIsInteractive(f *os.File) bool {
@@ -914,19 +893,6 @@ func quickstartImagePullFailures(checks []doctorCheck) []doctorCheck {
 // -repo-root/$FACTORYD_REPO_ROOT hint instead of attempting anything.
 func quickstartEnsureImages(dp *deps, opts *quickstartOptions, p *quickstartPrompter, w io.Writer, configPath string, existing *sessionconfig.Config) error {
 	pulled := quickstartPullDoctorInputs(opts.SandboxDocker, existing)
-	if opts.Harness == harness.Pifork {
-		// The pifork worker image comes only from -sandbox-image: quickstart
-		// can build the Pi images, never pifork's (it needs the operator's
-		// own Dockerfile), so a missing one is a stop, not an offer to build.
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		present := sandbox.ImagePresent(ctx, opts.SandboxDocker, opts.SandboxImage)
-		cancel()
-		if !present {
-			return fmt.Errorf("-sandbox-image %s is not in the local Docker image store: build it with `make pifork-image PIFORK_DOCKERFILE=<your Dockerfile>` and pass the digest it prints", opts.SandboxImage)
-		}
-		quickstartPiforkDoctorInputs(&pulled)
-		pulled.sandboxImage = opts.SandboxImage
-	}
 	in, borrowed := quickstartSeedImagesFromDefaultConfig(pulled, configPath, w)
 	checks, err := doctorRunChecks(dp, in, false, "")
 	if err != nil {
@@ -1003,46 +969,6 @@ func quickstartImageStaleChecks(checks []doctorCheck) []doctorCheck {
 	return out
 }
 
-// quickstartNonWorkerStaleSandboxImageTarget reports the real make target
-// (pifork-image) that rebuilds sandboxImage (the effective sandbox_image
-// in play -- existing's own, or one quickstartSeedImagesFromDefaultConfig
-// borrowed from the default config), when stale names that image
-// ("sandbox image up to date with ..." -- see quickstartImageStaleChecks)
-// and its own stamped buildgate.image label is "pifork" -- never
-// "local-images", which doesn't build it. Returns "" whenever the
-// sandbox image isn't the stale one, sandboxImage is empty, or the label
-// can't be read (docker unreachable, image absent, unlabeled, or labeled
-// "worker"/"project") -- callers must fall back to the ordinary `make
-// local-images` path in every one of those cases, exactly as before this
-// check existed.
-func quickstartNonWorkerStaleSandboxImageTarget(stale []doctorCheck, opts *quickstartOptions, sandboxImage string) string {
-	if sandboxImage == "" {
-		return ""
-	}
-	sandboxStale := false
-	for _, c := range stale {
-		if strings.HasPrefix(c.Name, "sandbox image up to date with") {
-			sandboxStale = true
-			break
-		}
-	}
-	if !sandboxStale {
-		return ""
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	kind, err := imageKindFor(ctx, opts.SandboxDocker, sandboxImage)
-	if err != nil {
-		return ""
-	}
-	switch kind {
-	case "pifork":
-		return "pifork-image"
-	default:
-		return ""
-	}
-}
-
 // quickstartOfferStaleRebuild is quickstartEnsureImages' own follow-up
 // once every image check already passed (present and digest-pinned):
 // warn about, and offer to fix, an image that is merely stale against
@@ -1082,24 +1008,6 @@ func quickstartNonWorkerStaleSandboxImageTarget(stale []doctorCheck, opts *quick
 func quickstartOfferStaleRebuild(dp *deps, opts *quickstartOptions, p *quickstartPrompter, w io.Writer, configPath string, existing *sessionconfig.Config, checks []doctorCheck, sandboxImage, imageSourceRoot string) error {
 	stale := quickstartImageStaleChecks(checks)
 	if len(stale) == 0 {
-		return nil
-	}
-	// A stale pifork sandbox_image needs its own dedicated make target --
-	// never `make local-images`, which only rebuilds the plain
-	// worker/relay/registry-proxy trio (Makefile's own local-images
-	// target) and would silently replace a pifork sandbox_image with a
-	// plain worker image, discarding its engine packaging. Detected
-	// the same way factoryd configure-images' own
-	// nonWorkerSandboxImageAdvice protects the config file itself (found via
-	// the same adversarial review pass, 2026-09-25): read back the
-	// sandbox_image's own buildgate.image label rather than
-	// guessing it from -engine, since a project image FROMs the worker and
-	// would otherwise misreport as one. Only the sandbox_image's own
-	// staleness triggers this -- a stale relay/registry-proxy image with a
-	// pifork sandbox_image alongside it still rebuilds normally through
-	// `make local-images` below.
-	if target := quickstartNonWorkerStaleSandboxImageTarget(stale, opts, sandboxImage); target != "" {
-		fmt.Fprintf(w, "sandbox image %s is out of date; rebuild it with `make %s` (not `make local-images`, which does not build it).\n", sandboxImage, target)
 		return nil
 	}
 	repoRoot := opts.RepoRootFlag
@@ -1446,9 +1354,6 @@ func quickstartEnsureConfig(dp *deps, opts *quickstartOptions, p *quickstartProm
 		return quickstartWriteNewConfig(dp, opts, p, w, configPath, existing)
 	}
 	if existing != nil {
-		if err := quickstartCheckReusedHarness(opts, existing, configPath); err != nil {
-			return "", nil, false, err
-		}
 		fmt.Fprintf(w, "Reusing existing session config at %s.\n", configPath)
 		// resolvedDataDir precedence: explicit -data-dir, then the reused
 		// config's own data_dir (dataDirFromConfig -- non-nil AND
@@ -1668,44 +1573,6 @@ func quickstartConfigHasExecutionRole(cfg *sessionconfig.Config) bool {
 	return cfg.Roles != nil && cfg.Roles.Execution != nil && cfg.Roles.Execution.Model != ""
 }
 
-// quickstartPiforkDoctorInputs points the image-presence doctor pass at the
-// pifork image. A fresh scaffold has no roles yet, so doctor checks every role
-// as pifork (a pifork sandbox_image is the pifork worker image, never one
-// `make sandbox-image` may rebuild over). A config that already has roles keeps
-// them untouched: the normal per-role harness sets decide what gets probed,
-// including any allowed pi or an unset role's default.
-func quickstartPiforkDoctorInputs(in *doctorInputs) {
-	if in.settings.Roles == nil {
-		in.harnessOverride = harness.Pifork
-	}
-}
-
-// quickstartCheckReusedHarness refuses -harness pifork that disagrees with
-// a config quickstart is about to reuse (some role not on pifork, or another
-// sandbox image), rather than silently running on the config's own harnesses
-// and image.
-func quickstartCheckReusedHarness(opts *quickstartOptions, existing *sessionconfig.Config, configPath string) error {
-	if opts.Harness != harness.Pifork {
-		return nil
-	}
-	existingImage := ""
-	if existing.SandboxImage != nil {
-		existingImage = *existing.SandboxImage
-	}
-	allPifork := existing.Roles != nil
-	if allPifork {
-		for _, rc := range []*sessionconfig.RoleConfig{existing.Roles.Planning, existing.Roles.Execution, existing.Roles.Review} {
-			if rc != nil && rc.HarnessName() != harness.Pifork {
-				allPifork = false
-			}
-		}
-	}
-	if !allPifork || existingImage != opts.SandboxImage {
-		return fmt.Errorf("-harness pifork -sandbox-image %s differs from the existing config at %s (some role is not on the pifork harness, or sandbox_image is %q): pass -reconfigure to rewrite it", opts.SandboxImage, configPath, existingImage)
-	}
-	return nil
-}
-
 // quickstartWriteConfig marshals cfg (the same sessionconfig.Config shape
 // the example scaffold parses into) and writes it,
 // overwriting whatever was there before -- callers only reach this once
@@ -1913,17 +1780,14 @@ func (b *quickstartConfigBuild) applyHarness(route string) error {
 		return err
 	}
 	roles := []*sessionconfig.RoleConfig{b.cfg.Roles.Planning, b.cfg.Roles.Execution, b.cfg.Roles.Review, b.cfg.Roles.Challenger}
-	if b.opts.Harness == harness.Pifork || b.opts.Harness == harness.Codex {
+	if b.opts.Harness == harness.Codex {
 		for _, rc := range roles {
 			if rc != nil {
 				rc.Harness = b.opts.Harness
 			}
 		}
 	}
-	if b.opts.Harness == harness.Pifork {
-		image := b.opts.SandboxImage
-		b.cfg.SandboxImage = &image
-	} else if ref, ok := b.opts.builtImageRefs["-sandbox-image"]; ok {
+	if ref, ok := b.opts.builtImageRefs["-sandbox-image"]; ok {
 		b.cfg.SandboxImage = &ref
 	}
 	return nil

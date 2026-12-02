@@ -82,8 +82,8 @@ func TestCombinedArgsIncludesBaseSHAAndThinkingWhenSet(t *testing.T) {
 }
 
 func TestCombinedArgsPassesHarnessWhenSet(t *testing.T) {
-	got := CombinedArgs("/path/combined_review.py", "/ws", "/ws/ticket.md", "advisory", "", "", "pifork")
-	if n := len(got); n < 2 || got[n-2] != "--harness" || got[n-1] != "pifork" {
-		t.Fatalf("CombinedArgs() = %v, want it to end with --harness pifork", got)
+	got := CombinedArgs("/path/combined_review.py", "/ws", "/ws/ticket.md", "advisory", "", "", "codex")
+	if n := len(got); n < 2 || got[n-2] != "--harness" || got[n-1] != "codex" {
+		t.Fatalf("CombinedArgs() = %v, want it to end with --harness codex", got)
 	}
 }

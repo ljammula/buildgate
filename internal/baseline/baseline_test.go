@@ -332,7 +332,7 @@ func TestNoteLeftoversBoundsAndCleansWhatItRecords(t *testing.T) {
 // command (walk4's pinned image after the scratch-volume change).
 func TestEvaluateNamesAWorkerImageThatPredatesTheScratchVolume(t *testing.T) {
 	log := "mkdir: cannot create directory '/scratch/go-build': Permission denied\n" +
-		run.WorkerNoScratchPrefix + "/scratch (uid 65532, 0:0:755): the worker image predates the scratch volume; rebuild the worker image with make install (Pi) or make pifork-image (pifork)\n"
+		run.WorkerNoScratchPrefix + "/scratch (uid 65532, 0:0:755): the worker image predates the scratch volume; rebuild the worker image with make install\n"
 	for _, evaluate := range []func(string, int, string, string, string, []string) *run.BaselineVerify{Evaluate, EvaluateWithSetup} {
 		b := evaluate("make verify", run.SetupFailedExitCode, log, "mkdir: cannot create directory", "ticket", nil)
 		if !strings.HasPrefix(b.WorkerImageStale, run.WorkerNoScratchPrefix) || !b.Halts() {

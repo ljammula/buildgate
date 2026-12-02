@@ -1520,7 +1520,7 @@ window keeps each request smaller).
 | `thinkingLevelMap.off: null` | The worker never sends thinking `disabled`, which Claude Opus 5.5 and Sonnet 5.5 refuse |
 | `maxTokens` | Pi caps a model it does not know at 16384 output tokens |
 
-Live-proven on the `pi` harness; `pifork` and `copilot` pass config
+Live-proven on the `pi` harness; `copilot` passes config
 validation with it but have not run it; `codex` speaks only
 `openai-responses`. Only a `static` route carries it, and the worker's
 network policy admits exactly `POST /v1/messages`. The meter reads Anthropic's request and usage shapes,
@@ -1801,7 +1801,7 @@ roles:
   `run -execution-model <escalation.model> -execution-thinking <level>`;
   `-execution-thinking` accepts only `roles.execution.thinking`, or, with the
   escalation's model, the escalation's level.
-- The coding-agent CLI (the harness: `pi` by default, or `pifork`, `codex`,
+- The coding-agent CLI (the harness: `pi` by default, or `codex`,
   `copilot`) is chosen
   per role: `roles.<role>.harness`, with `allowed_harnesses` the closed set a
   request may pick from (empty means just `[harness]`; `harness` must be in it).
@@ -1813,9 +1813,7 @@ roles:
   role's harness (build and corrective rounds: execution; review:
   review; spec and plan drafting: planning --
   a role with no `roles:` entry uses `pi`, except drafting/review jobs whose
-  role is unset, which run as the execution role). A role whose harness needs
-  its own worker image (`pifork`) requires an explicit digest-pinned
-  `sandbox_image`; for `codex` and `copilot` see "Codex and Copilot
+  role is unset, which run as the execution role). For `codex` and `copilot` see "Codex and Copilot
   harnesses"; the retired top-level `engine:` key is refused at load.
 - Any model in `roles.review`'s own `allowed` list resolving to the same
   **backend** as any model in `roles.execution.allowed` -- compared by
@@ -1886,37 +1884,6 @@ gpt-6-luna:
   (`models.<m>.cost_per_input_token_micro_usd`/
   `cost_per_output_token_micro_usd`) are refused at load, naming
   `internal/prices/prices.yml` as where pricing now lives.
-
-## pifork harness (opt-in)
-
-Pi is the default harness. `pifork` runs a fork of Pi from a worker image
-you build yourself (`make pifork-image PIFORK_DOCKERFILE=<your Dockerfile>`).
-Image contract, an example Dockerfile and containment:
-[`doc/designs/pifork-harness.md`](doc/designs/pifork-harness.md). Then:
-
-```yaml
-sandbox_image: localhost:5050/buildgate-pifork@sha256:<digest>
-routes:
-  copilot:
-    credential_mode: github-copilot
-models:
-  luna:
-    id: <usable Copilot model id>
-    # api: openai-responses   # only for a Responses-only model
-    routes: [copilot]
-    context_window: 131072
-roles:                  # harness is per role; repeat it on planning/review to run them on pifork too
-  execution:
-    model: luna
-    harness: pifork
-registry_proxy: true   # optional: npm/PyPI/Go/Maven/RubyGems via the run-scoped proxy
-```
-
-```sh
-factoryd doctor \
-  -sandbox-image localhost:5050/buildgate-pifork@sha256:<digest>
-factoryd worker
-```
 
 ## Codex and Copilot harnesses (opt-in)
 
@@ -2013,7 +1980,7 @@ launch of a model-backed job (build, review, spec/plan drafting)
   └─ host: resolve the job's role skills, snapshot them under the job's log dir,
            SHA-256 the snapshot ── a refusal below fails the launch
   └─ worker: snapshot mounted read-only at /inputs/skills
-       pi, pifork    --skill /inputs/skills/<name>
+       pi            --skill /inputs/skills/<name>
        codex, copilot fresh copy into <session home>/skills/<name> every round
                       (codex's own bundled skills are off)
 ```
@@ -2031,7 +1998,7 @@ skills, which the harness finds in `/workspace` itself.
 
 | Harness | Repo skills it loads | In which jobs |
 |---|---|---|
-| pi, pifork | `.agents/skills` (passed as `--skill`, at most 64; pi skips project skills on its own in non-interactive mode) | The build only. Review, spec drafting and planning take the operator's skills alone |
+| pi | `.agents/skills` (passed as `--skill`, at most 64; pi skips project skills on its own in non-interactive mode) | The build only. Review, spec drafting and planning take the operator's skills alone |
 | codex | `.agents/skills` | Every job: the CLI reads the folder itself |
 | copilot | `.agents/skills`, `.github/skills`, `.claude/skills` | Every job: the CLI reads the folders itself |
 
@@ -2100,10 +2067,7 @@ and no handoff or later build is told.
 The list of instruction paths is a table in the code: a harness that loads a
 path not on it is not covered. `make probe-instruction-paths` measures what
 the pinned `pi`, `codex` and `copilot` harnesses load from a workspace (no
-model call, no network) against that table, and `pifork` when
-`scripts/probe_instruction_paths.py --pifork-image <ref>` names an image with
-its launcher. A fork of `pi` that loads
-a path `pi` does not is measured only from the operator's own image.
+model call, no network) against that table.
 
 ## Repository memory (`factoryd memory`)
 

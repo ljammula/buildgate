@@ -7,30 +7,19 @@ import (
 	"strings"
 	"testing"
 
-	"buildgate/internal/harness"
 	"buildgate/internal/sandbox"
 )
 
 // TestRunSandboxWithRetriesPassesTheWorkerEnvironmentItIsGiven: the sandbox
 // launch's environment is exactly the workerEnv the caller resolved from the
-// job's own harness -- pifork's for a pifork job, nothing extra for pi or
-// for a job with no harness (verify, gates) -- never read back from the argv.
+// job's own harness -- nothing extra for a job with no harness (verify, gates) -- never read back from the argv.
 func TestRunSandboxWithRetriesPassesTheWorkerEnvironmentItIsGiven(t *testing.T) {
-	pifork, err := harness.Lookup("pifork")
-	if err != nil {
-		t.Fatal(err)
-	}
-	pi, err := harness.Lookup("pi")
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, tc := range []struct {
 		name    string
 		env     []string
 		wantEnv bool
 	}{
-		{"pifork job", pifork.WorkerEnv, true},
-		{"pi job", pi.WorkerEnv, false},
+		{"job with an environment", []string{"PI_CODING_AGENT_DIR=/home/worker/.pi/agent"}, true},
 		{"job without a harness", nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

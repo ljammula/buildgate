@@ -966,33 +966,6 @@ func TestAPIStartStarterResolvesAnEmptyTemporalAddress(t *testing.T) {
 	start("api-named-1", address, 0)
 }
 
-// piforkExecutionRoles is a roles: block whose execution role runs the
-// pifork harness -- the shape that replaced the per-request engine.
-func piforkExecutionRoles() *sessionconfig.Roles {
-	return &sessionconfig.Roles{Execution: &sessionconfig.RoleConfig{Model: "luna", Harness: "pifork"}}
-}
-
-func TestAPIStartStarterRejectsPiforkRoleWithoutWorkerImage(t *testing.T) {
-	dp := newTestDeps(t)
-	workspace := newFixtureRepo(t)
-	spec := filepath.Join(t.TempDir(), "spec.md")
-	if err := os.WriteFile(spec, []byte("# fixture spec\n"), 0o644); err != nil {
-		t.Fatalf("write spec: %v", err)
-	}
-	var inFlight sync.WaitGroup
-	defer inFlight.Wait()
-
-	_, err := apiStartStarter(dp, t.TempDir(), &inFlight, release.MergePolicy{}, sandboxResourceLimits{memory: "4g", cpus: "2", tmpfsSize: "256m"}, apiSandboxPolicy{roles: piforkExecutionRoles()})(context.Background(), api.StartRequest{
-		TemporalAddress: sharedTemporalAddress(t),
-		Ticket:          "api-ticket",
-		Workspace:       workspace,
-		Spec:            spec,
-	})
-	if !errors.Is(err, api.ErrInvalidStartRequest) || !strings.Contains(err.Error(), "roles.execution: harness pifork requires an allowlisted digest-pinned sandbox_image") {
-		t.Fatalf("pifork API start without worker image: error = %v, want an invalid-request image diagnostic naming the role", err)
-	}
-}
-
 // TestAPIStartStarterRunsWithExecutionRoleAlias is the success-path
 // counterpart to TestAPIStartStarterRejects*WithExecutionRole above:
 // with roles.execution set, POST /runs must actually START the run on

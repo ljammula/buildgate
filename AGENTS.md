@@ -68,10 +68,10 @@ security boundary, not a bug.
 | `cmd/factoryd/` | The daemon's CLI entry points and subcommands (the dispatch table is `subcommands`, `cmd/factoryd/main.go`) |
 | `cmd/factoryd-meter/`, `cmd/registry-proxy/`, `cmd/bg-forward/` | The three other binaries, each built into an image: the spend meter the OpenShell supervisor calls, the per-run package-registry proxy, and the forwarder that gives a worker's `localhost` the run's Compose sidecars |
 | `internal/` | Go orchestration: run state machine, policy gates, sandbox launcher, Temporal workflows, evidence, release/kill-switch, request pipeline |
-| `agent/pi/` | Vendored build-loop scripts (Python) that `factoryd` shells out to, for every harness: each job passes its role's `--harness pi\|pifork\|codex\|copilot`, which selects the adapter in `scripts/harness_adapters.py`. Has its own `README.md` and test suite |
+| `agent/pi/` | Vendored build-loop scripts (Python) that `factoryd` shells out to, for every harness: each job passes its role's `--harness pi\|codex\|copilot`, which selects the adapter in `scripts/harness_adapters.py`. Has its own `README.md` and test suite |
 | `console/` | React + TypeScript operator console (Vite; Node 20+ and npm). Its own `README.md` is the module map and conventions |
 | `internal/operatorskill/buildgate/SKILL.md` | The `buildgate` agent skill operators install with `factoryd install-skill`: an allowlist of `factoryd` commands their Copilot/Claude Code/Codex may run. Embedded in the binary, so it must match the CLI of the same commit |
-| `doc/designs/` | Living design docs for shipped subsystems (e.g. the pifork harness) |
+| `doc/designs/` | Living design docs for shipped subsystems (e.g. the progress contract) |
 | `scripts/` | What the `Makefile` targets run: the sharded test runner, install steps, and the live checks (`live-smoke.sh`, `live_round.py`). Their own tests are `scripts/tests/` (the `*-test` make targets). `scripts/validation/` has its own `README.md` |
 | `testdata/fixtures/` | The small target repositories the live checks and integration tests build in. Not this module's source: the `internal/claims` scans of Go code skip every `testdata` directory. `TestNoPrivateNotesReferences` still reads every tracked file |
 | `embed.go`, `docker-compose.temporal.yml`, `docker-compose.openshell.yml`, `openshell-gateway.toml.tmpl` | The stack files at the repository root, embedded in the binary (`embed.go`) so `factoryd` can start Temporal and the OpenShell gateway from an installed binary |

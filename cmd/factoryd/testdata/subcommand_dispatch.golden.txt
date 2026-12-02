@@ -269,7 +269,7 @@ stderr:   Record the image refs in a session config (make install runs it)
 $ factoryd image-inputs-hash -zz-not-a-flag
 exit 1
 stderr: flag provided but not defined: -zz-not-a-flag
-stderr: usage: factoryd image-inputs-hash [-repo-root <path>] [-base-inputs-hash <hash>] <meter|pifork|registry-proxy|worker>
+stderr: usage: factoryd image-inputs-hash [-repo-root <path>] <meter|registry-proxy|worker>
 stderr: factoryd: flag provided but not defined: -zz-not-a-flag
 
 $ factoryd restart -zz-not-a-flag

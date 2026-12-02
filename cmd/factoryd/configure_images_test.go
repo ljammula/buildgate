@@ -75,14 +75,14 @@ func TestConfigureImagesRequiresAtLeastOneFlag(t *testing.T) {
 // ghcr-removal change): `make local-images` always calls
 // `configure-images -sandbox-image <plain worker>`, which previously
 // overwrote sandbox_image unconditionally -- even when it was already a
-// project/pifork image, silently downgrading it to a plain worker
+// project image, silently downgrading it to a plain worker
 // on every `make install` re-run. An existing sandbox_image whose
 // buildgate.image label is anything other than "worker" must be
 // kept, with registry_proxy_image still updated normally.
 func TestConfigureImagesKeepsNonWorkerSandboxImage(t *testing.T) {
 	path := isolateSessionConfig(t)
-	docker := writeFakeDockerLabels(t, "pifork", "some-hash")
-	existingSandbox := "operator.example/pifork-worker@sha256:" + "e"
+	docker := writeFakeDockerLabels(t, "project", "some-hash")
+	existingSandbox := "operator.example/project-worker@sha256:" + "e"
 	if err := os.MkdirAll(path[:len(path)-len("/config.yml")], 0o750); err != nil {
 		t.Fatal(err)
 	}
@@ -107,9 +107,9 @@ func TestConfigureImagesKeepsNonWorkerSandboxImage(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 	if cfg.SandboxImage == nil || *cfg.SandboxImage != existingSandbox {
-		t.Errorf("SandboxImage = %v, want the pre-existing pifork image kept, not overwritten with the plain worker image", cfg.SandboxImage)
+		t.Errorf("SandboxImage = %v, want the pre-existing project image kept, not overwritten with the plain worker image", cfg.SandboxImage)
 	}
-	if !strings.Contains(stdout, "keeping sandbox_image") || !strings.Contains(stdout, "kind pifork") || !strings.Contains(stdout, "make pifork-image") {
+	if !strings.Contains(stdout, "keeping sandbox_image") || !strings.Contains(stdout, "kind project") || !strings.Contains(stdout, "make project-sandbox-image") {
 		t.Errorf("stdout = %q, want a line naming the kept image, its kind, and the real rebuild target", stdout)
 	}
 }
@@ -118,7 +118,7 @@ func TestConfigureImagesKeepsNonWorkerSandboxImage(t *testing.T) {
 // TestConfigureImagesKeepsNonWorkerSandboxImage's negative case: an
 // existing sandbox_image labeled "worker" (or unlabeled/absent) is still
 // overwritten normally -- the protection above is specific to a
-// project/pifork image, not a blanket refusal to ever update
+// project image, not a blanket refusal to ever update
 // sandbox_image again.
 func TestConfigureImagesOverwritesWorkerSandboxImage(t *testing.T) {
 	path := isolateSessionConfig(t)
@@ -155,7 +155,7 @@ func TestConfigureImagesOverwritesWorkerSandboxImage(t *testing.T) {
 // engine was retired, so there is no `make copilot-image` left to
 // rebuild it with) is treated like "worker" -- overwritten with the
 // fresh image `make local-images` just built -- rather than kept the way
-// a still-rebuildable project/pifork image is, since keeping it would
+// a still-rebuildable project image is, since keeping it would
 // wedge the config on a kind nothing can ever rebuild again. A one-line
 // notice still names what happened.
 func TestConfigureImagesReplacesRetiredCopilotSandboxImage(t *testing.T) {

@@ -46,9 +46,7 @@ exercised by hand, not just by the existing `DOCKER_SANDBOX_LIVE` tests.
 - **Throwaway targets only.** A fresh, disposable target repo with its
   own GitHub remote (the request pipeline's `-open-pull-request` default
   opens draft PRs). Nothing here ever runs against a real project's
-  `main`. Pi is the harness under test; the pifork harness is
-  opt-in, needs a private local image, and is out of scope here (see the
-  non-goal below).
+  `main`. Pi is the harness under test.
 - **Nothing here adds code paths.** This plan adds no flag, config, or
   test hook to make validation easier. In particular no host-execution
   or "containment off" mode — `AGENTS.md` forbids it and there is no
@@ -398,6 +396,4 @@ is a code-review/`grep` fact, not a run.
   against the local OpenAI-compatible route and ChatGPT Codex
   (`credential_mode: chatgpt-codex`) are the routes this machine
   has live-validated through the gateway, with one small ticket on a
-  `github-copilot` route (see `openshell-sandbox-runtime.md`). The pifork harness specifically
-  needs an operator-built local image (see `pifork-harness.md`'s image-contract
-  section) and is opt-in and out of scope for the same reason.
+  `github-copilot` route (see `openshell-sandbox-runtime.md`).

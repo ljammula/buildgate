@@ -9,16 +9,16 @@ import (
 	"buildgate/internal/sessionconfig"
 )
 
-// jobHarnessSettings gives every role its own harness -- planning pifork,
-// execution pi, review pifork -- so a job that used the wrong role's (or a
+// jobHarnessSettings gives every role its own harness -- planning copilot,
+// execution pi, review copilot -- so a job that used the wrong role's (or a
 // run-wide) harness is visible in its argv and worker environment.
 func jobHarnessSettings() sessionconfig.Settings {
 	s := routesModeExecutionOnlySettings()
 	s.Routes["litellm2"] = sessionconfig.Route{CredentialMode: "static", Upstream: "https://litellm2.example.invalid", CredentialFile: testRouteKeyPath("REQUEST_JOB_ROLE_TEST_KEY2")}
 	s.Models["sonnet"] = sessionconfig.Model{ID: "sonnet-4", Routes: []string{"litellm2"}}
 	s.Roles.Execution.Harness = "pi"
-	s.Roles.Planning = &sessionconfig.RoleConfig{Model: "luna", Harness: "pifork", AllowedHarnesses: []string{"pifork", "pi"}}
-	s.Roles.Review = &sessionconfig.RoleConfig{Model: "sonnet", Harness: "pifork"}
+	s.Roles.Planning = &sessionconfig.RoleConfig{Model: "luna", Harness: "copilot", AllowedHarnesses: []string{"copilot", "pi"}}
+	s.Roles.Review = &sessionconfig.RoleConfig{Model: "sonnet", Harness: "copilot"}
 	return s
 }
 
@@ -35,8 +35,8 @@ func TestDraftingJobsUseTheirOwnRolesHarness(t *testing.T) {
 		stage modelrole.Stage
 		want  string
 	}{
-		{"spec drafting", modelrole.StageSpecDrafting, "pifork"},
-		{"plan drafting", modelrole.StagePlanning, "pifork"},
+		{"spec drafting", modelrole.StageSpecDrafting, "copilot"},
+		{"plan drafting", modelrole.StagePlanning, "copilot"},
 	} {
 		got, err := resolveRequestJobRole(cfg, tc.stage, tc.name, "", "")
 		if err != nil {
@@ -44,9 +44,6 @@ func TestDraftingJobsUseTheirOwnRolesHarness(t *testing.T) {
 		}
 		if got.Harness != tc.want {
 			t.Errorf("%s: Harness = %q, want %q", tc.name, got.Harness, tc.want)
-		}
-		if len(got.WorkerEnv) == 0 || got.WorkerEnv[0] != "PI_CODING_AGENT_DIR=/home/worker/.pi/agent" {
-			t.Errorf("%s: WorkerEnv = %v, want pifork's environment", tc.name, got.WorkerEnv)
 		}
 	}
 
@@ -71,7 +68,7 @@ func TestDraftingJobsUseTheirOwnRolesHarness(t *testing.T) {
 // TestDraftingJobArgvsAlwaysNameTheHarness: every drafting job's argv carries
 // --harness with the value its role resolved, never omitted.
 func TestDraftingJobArgvsAlwaysNameTheHarness(t *testing.T) {
-	for _, name := range []string{"pi", "pifork"} {
+	for _, name := range []string{"pi", "copilot"} {
 		argvs := map[string][]string{
 			"draft_spec": draftSpecArgs("/h/draft_spec.py", "/w", "/r.md", "/o.md", "/e.json", draftInputFiles{}, 10, "", name),
 			"plan":       planTicketsArgs("/h/plan_tickets.py", "/w", "/s.md", "/c.md", "/r.md", "make verify", "/o", "/e.json", draftInputFiles{}, 10, "", name, 0),

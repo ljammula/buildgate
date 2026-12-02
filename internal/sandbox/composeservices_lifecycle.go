@@ -1253,7 +1253,7 @@ func protectedComposeWorkerEnvironmentKey(key string) bool {
 		return true
 	}
 	for _, prefix := range []string{
-		"ANTHROPIC_", "OPENAI_", "FACTORY", "SANDBOX_", "GIT_", "SF_", "COPILOT_", "PI_", "PIFORK_", "CODEX_",
+		"ANTHROPIC_", "OPENAI_", "FACTORY", "SANDBOX_", "GIT_", "SF_", "COPILOT_", "PI_", "CODEX_",
 		"INFERENCE_RELAY_", "NPM_CONFIG_", "PIP_", "MAVEN_", "MVNW_", "BUILDGATE_", "BUNDLE_", "GEM_", "XDG_", "LD_", "DYLD_",
 	} {
 		if strings.HasPrefix(key, prefix) {
@@ -1320,7 +1320,7 @@ func (l *ComposeServicesLifecycle) ApplyToWorkerLaunch(s LaunchSpec) LaunchSpec 
 
 // ComposeForwardsEnvVar and WorkerForwarderPath are the contract with
 // cmd/bg-forward, which internal/sandbox/Dockerfile installs in every
-// worker image (the pifork and project images build FROM it).
+// worker image (the project images build FROM it).
 const (
 	ComposeForwardsEnvVar = "BG_COMPOSE_FORWARDS"
 	WorkerForwarderPath   = "/usr/local/bin/bg-forward"

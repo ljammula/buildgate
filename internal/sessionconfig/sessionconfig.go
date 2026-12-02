@@ -1127,8 +1127,7 @@ const Example = `# factoryd session config: the machine-side values every worker
 # Each key mirrors a ` + "`factoryd worker`" + ` flag; a flag given on the command
 # line still overrides the value here.
 # The coding-agent CLI is chosen per role: roles.<role>.harness (pi by
-# default; pifork is opt-in and requires a locally-built, digest-pinned
-# pifork worker image in sandbox_image).
+# default).
 sandbox_image: localhost:5050/buildgate-worker@sha256:<digest>
 # registry_proxy_image is omitted here: there is no built-in default (make
 # install builds every image at once), and it only matters with

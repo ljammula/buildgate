@@ -362,13 +362,13 @@ func TestPrintRunRecapHarnessEvalModelLabel(t *testing.T) {
 	}{
 		{
 			name: "model id set",
-			eval: &run.HarnessEval{Harness: "pifork", ModelID: "gpt-4.1"},
-			want: "harness: pifork · model: gpt-4.1\n",
+			eval: &run.HarnessEval{Harness: "codex", ModelID: "gpt-4.1"},
+			want: "harness: codex · model: gpt-4.1\n",
 		},
 		{
 			name: "harness only, no model id",
-			eval: &run.HarnessEval{Harness: "pifork"},
-			want: "harness: pifork\n",
+			eval: &run.HarnessEval{Harness: "codex"},
+			want: "harness: codex\n",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

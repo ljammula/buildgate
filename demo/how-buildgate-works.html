@@ -246,7 +246,7 @@
 </table></div>
 
 <h3 id="roles">Three roles, any supported agent</h3>
-<p>Each request runs three model roles. The session config binds each to a model route, a model and a coding-agent harness: <code>pi</code> (default), <code>codex</code>, <code>copilot</code> or <code>pifork</code>. Changing either changes nothing about the sandbox or the gates.</p>
+<p>Each request runs three model roles. The session config binds each to a model route, a model and a coding-agent harness: <code>pi</code> (default), <code>codex</code> or <code>copilot</code>. Changing either changes nothing about the sandbox or the gates.</p>
 <div class="table-wrap"><table>
   <thead><tr><th>Role</th><th>Runs</th><th>Requester can choose it?</th></tr></thead>
   <tbody>
@@ -312,7 +312,7 @@ serve       the console and its API, over the same data dir</code></pre>
 <h3 id="build">Inside the build</h3>
 <p>Everything the agent can touch is inside the sandbox. Everything that decides whether it passed runs outside it.</p>
 <div class="diagram">
-<svg viewBox="0 0 980 430" role="img" aria-label="Build architecture: the coding agent (Pi, Codex, Copilot or pifork) works in a sandbox with no network interface, created by the OpenShell gateway, with read-only skills and optional compose sidecars, and reaches the model only through its supervisor and the meter; its commits go through factory-run verify and gates before a PR opens for human merge.">
+<svg viewBox="0 0 980 430" role="img" aria-label="Build architecture: the coding agent (Pi, Codex or Copilot) works in a sandbox with no network interface, created by the OpenShell gateway, with read-only skills and optional compose sidecars, and reaches the model only through its supervisor and the meter; its commits go through factory-run verify and gates before a PR opens for human merge.">
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker>
     <marker id="arrow-fail" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker>
@@ -329,7 +329,7 @@ serve       the console and its API, over the same data dir</code></pre>
 
   <rect class="box accent" x="50" y="104" width="290" height="70" rx="8"/>
   <text class="label" x="66" y="130">Coding agent (worker)</text>
-  <text class="small" x="66" y="150">Pi, Codex, Copilot or pifork: writes code</text>
+  <text class="small" x="66" y="150">Pi, Codex or Copilot: writes code</text>
   <text class="small" x="66" y="166">and tests on an isolated branch</text>
 
   <rect class="box" x="50" y="196" width="290" height="84" rx="8"/>

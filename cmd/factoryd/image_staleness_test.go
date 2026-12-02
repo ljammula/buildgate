@@ -89,18 +89,18 @@ func TestImageInputsHashForNoLabelIsEmpty(t *testing.T) {
 
 func TestImageKindForReadsLabel(t *testing.T) {
 	t.Parallel()
-	docker := writeFakeDockerLabels(t, "pifork", "deadbeef")
+	docker := writeFakeDockerLabels(t, "meter", "deadbeef")
 	got, err := imageKindFor(context.Background(), docker, "some-image")
 	if err != nil {
 		t.Fatalf("imageKindFor: %v", err)
 	}
-	if got != "pifork" {
-		t.Errorf("got %q, want %q", got, "pifork")
+	if got != "meter" {
+		t.Errorf("got %q, want %q", got, "meter")
 	}
 }
 
 // writeStaleFixtureRepo lays out a minimal repo whose imageinputs.Hash
-// for "worker"/"pifork" is deterministic, for the fresh/stale
+// for "worker"/"meter" is deterministic, for the fresh/stale
 // comparison tests.
 func writeStaleFixtureRepo(t *testing.T) string {
 	t.Helper()
@@ -110,6 +110,8 @@ func writeStaleFixtureRepo(t *testing.T) string {
 		"go.sum":                      "",
 		"internal/sandbox/Dockerfile": "FROM golang\n",
 		"cmd/bg-forward/main.go":      "package main\n",
+		"cmd/factoryd-meter/main.go":  "package main\n",
+		"internal/meter/meter.go":     "package meter\n",
 	}
 	for rel, content := range files {
 		abs := filepath.Join(root, rel)
@@ -158,8 +160,8 @@ func TestImageStalenessStale(t *testing.T) {
 
 // TestImageStalenessHashesTheLabeledKindNotAGuess is the regression test
 // for an adversarial review of the ghcr-removal change: a
-// pifork-labeled image must be hashed against imageinputs.Hash(root,
-// "pifork"), never against "worker" -- Docker inherits labels through
+// meter-labeled image must be hashed against imageinputs.Hash(root,
+// "meter"), never against "worker" -- Docker inherits labels through
 // FROM, so a naive guess based on config key or a harness would silently
 // mis-hash it (and, for a project image, would falsely flag it stale and
 // offer to rebuild it as a plain worker, discarding its own baked
@@ -167,26 +169,26 @@ func TestImageStalenessStale(t *testing.T) {
 func TestImageStalenessHashesTheLabeledKindNotAGuess(t *testing.T) {
 	t.Parallel()
 	root := writeStaleFixtureRepo(t)
-	piforkHash, err := imageinputs.Hash(root, "pifork")
+	meterHash, err := imageinputs.Hash(root, "meter")
 	if err != nil {
-		t.Fatalf("Hash(pifork): %v", err)
+		t.Fatalf("Hash(meter): %v", err)
 	}
 	workerHash, err := imageinputs.Hash(root, "worker")
 	if err != nil {
 		t.Fatalf("Hash(worker): %v", err)
 	}
-	if piforkHash == workerHash {
-		t.Fatal("fixture bug: pifork and worker hashes must differ for this test to prove anything")
+	if meterHash == workerHash {
+		t.Fatal("fixture bug: meter and worker hashes must differ for this test to prove anything")
 	}
-	// Labeled pifork, and actually stamped with the real pifork hash --
+	// Labeled meter, and actually stamped with the real meter hash --
 	// must report fresh, not stale-against-worker.
-	docker := writeFakeDockerLabels(t, "pifork", piforkHash)
+	docker := writeFakeDockerLabels(t, "meter", meterHash)
 	stale, verified, kind := imageStaleness(context.Background(), docker, "some-image", root)
 	if !verified || stale {
-		t.Errorf("stale=%v verified=%v, want verified=true stale=false: a pifork image stamped with its own real hash must not be hashed as worker", stale, verified)
+		t.Errorf("stale=%v verified=%v, want verified=true stale=false: a meter image stamped with its own real hash must not be hashed as worker", stale, verified)
 	}
-	if kind != "pifork" {
-		t.Errorf("kind = %q, want pifork", kind)
+	if kind != "meter" {
+		t.Errorf("kind = %q, want meter", kind)
 	}
 }
 
@@ -210,45 +212,6 @@ func TestImageStalenessProjectKindIsNeverVerified(t *testing.T) {
 	}
 	if kind != projectImageKind {
 		t.Errorf("kind = %q, want %q", kind, projectImageKind)
-	}
-}
-
-// TestImageStalenessDetectsStaleBaseImage is the regression test for a
-// real finding from adversarial review, 2026-09-25 (Round 2 of the
-// ghcr-removal change): pifork's build-time hash used to always
-// fold in the CURRENT checkout's own worker Hash, so an image built
-// against an old, no-longer-current BASE_IMAGE (imageinputs.HashWithBase's
-// whole reason to exist -- see that function's own doc comment) still got
-// stamped with a hash that matched today's checkout, silently reporting
-// fresh. Simulates that exact build: stamp the image with the hash
-// HashWithBase would have computed against an old base hash, then prove
-// imageStaleness -- which always recomputes against imageinputs.Hash (the
-// CURRENT checkout's own worker hash) at check time, deliberately -- flags
-// it stale.
-func TestImageStalenessDetectsStaleBaseImage(t *testing.T) {
-	t.Parallel()
-	root := writeStaleFixtureRepo(t)
-	staleBuildTimeHash, err := imageinputs.HashWithBase(root, "pifork", "an-old-base-images-inputs-hash")
-	if err != nil {
-		t.Fatalf("HashWithBase: %v", err)
-	}
-	currentHash, err := imageinputs.Hash(root, "pifork")
-	if err != nil {
-		t.Fatalf("Hash: %v", err)
-	}
-	if staleBuildTimeHash == currentHash {
-		t.Fatal("fixture bug: the old-base build-time hash must differ from the current checkout's own hash for this test to prove anything")
-	}
-	docker := writeFakeDockerLabels(t, "pifork", staleBuildTimeHash)
-	stale, verified, kind := imageStaleness(context.Background(), docker, "some-image", root)
-	if !verified {
-		t.Fatal("verified = false, want true")
-	}
-	if !stale {
-		t.Error("stale = false, want true: the image was stamped against an old BASE_IMAGE's own inputs-hash, which no longer matches the current checkout's own worker hash")
-	}
-	if kind != "pifork" {
-		t.Errorf("kind = %q, want pifork", kind)
 	}
 }
 
@@ -303,21 +266,6 @@ func TestDoctorCheckImageStaleReportsAdvisoryOnStale(t *testing.T) {
 	}
 	if check.Fix == "" {
 		t.Error("Fix is empty, want the make-install-there guidance")
-	}
-}
-
-// A stale pifork image is rebuilt by its own target: make install would
-// build only the plain worker image.
-func TestDoctorCheckImageStaleNamesThePiforkTarget(t *testing.T) {
-	t.Parallel()
-	root := writeStaleFixtureRepo(t)
-	docker := writeFakeDockerLabels(t, "pifork", "not-the-real-hash")
-	check, ok := doctorCheckImageStale(context.Background(), docker, "sandbox image", "some-image", root)
-	if !ok || check.Err == nil {
-		t.Fatalf("check = %+v, ok = %v, want a stale-image advisory", check, ok)
-	}
-	if !strings.Contains(check.Fix, "make pifork-image") || strings.Contains(check.Fix, "make install") {
-		t.Errorf("Fix = %q, want it to name make pifork-image, not make install", check.Fix)
 	}
 }
 

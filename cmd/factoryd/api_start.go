@@ -264,18 +264,9 @@ func apiStartStarter(dp *deps, dataDir string, inFlight *sync.WaitGroup, release
 			return nil, err
 		}
 		// Each role's harness comes from the daemon's own session config
-		// (a start request never chooses one). A role whose harness needs its
-		// own worker image needs the matching allowlisted input.
-		harnessDescriptors, err := harnessRoleSets(sessionconfig.Settings{Roles: sandboxPolicy.roles})
-		if err != nil {
+		// (a start request never chooses one).
+		if _, err := harnessRoleSets(sessionconfig.Settings{Roles: sandboxPolicy.roles}); err != nil {
 			return nil, fmt.Errorf("%w: %v", api.ErrInvalidStartRequest, err)
-		}
-		for _, role := range sortedMapKeys(harnessDescriptors) {
-			for _, d := range harnessDescriptors[role] {
-				if d.RequiresSandboxImage && sandboxImage == "" {
-					return nil, fmt.Errorf("%w: roles.%s: harness %s requires an allowlisted digest-pinned sandbox_image (configure -api-default-sandbox-image or include sandbox_image in the request)", api.ErrInvalidStartRequest, role, d.Name)
-				}
-			}
 		}
 		id := req.ID
 		if id == "" {
