@@ -44,6 +44,18 @@ func (impl realDocker) runningContainers(ctx context.Context, dockerBinary strin
 	return strings.Fields(string(out)), nil
 }
 
+// existingContainers is the real dockerBoundary read: `docker ps -a
+// --format {{.Names}}`.
+func (impl realDocker) existingContainers(ctx context.Context, dockerBinary string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, dockerBinary, "ps", "-a", "--format", "{{.Names}}").Output()
+	if err != nil {
+		return nil, fmt.Errorf("docker ps -a: %w", err)
+	}
+	return strings.Fields(string(out)), nil
+}
+
 // doctorCheckStackInPinnedContext is the row that buildgate's stack runs in
 // no Colima VM but the one docker_context pins: any of
 // buildgateStackContainers running in another Colima context fails, whether

@@ -136,19 +136,31 @@ func RealEnsure(dp Deps, ctx context.Context, w io.Writer) string {
 func StartTemporal(dp Deps, ctx context.Context, w io.Writer) string {
 	addr := client.DefaultHostPort
 	if dp.TemporalHealthy(ctx, addr) == nil {
-		if err := CheckTemporalServer(dp, ctx, addr); err != nil {
+		err := CheckTemporalServer(dp, ctx, addr)
+		if err == nil {
+			fmt.Fprintf(w, "Temporal detected at %s -- runs will execute through it.\n", addr)
+			return addr
+		}
+		// Buildgate's own service at an older pinned version is restarted
+		// on the new binary; any other server is not ours to replace.
+		if !temporalServiceHoldsPort(dp) {
 			fmt.Fprintf(w, "Temporal not available (%v) -- builds cannot run without Temporal\n", err)
 			return ""
 		}
-		fmt.Fprintf(w, "Temporal detected at %s -- runs will execute through it.\n", addr)
-		return addr
 	}
 	sp := spinner.New(w, spinner.IsTerminal(os.Stdout))
-	if err := startTemporalServer(dp, ctx, w, sp, addr); err != nil {
+	warning, err := startTemporalServer(dp, ctx, sp, addr)
+	if err != nil {
 		sp.Stop(fmt.Sprintf("Temporal not available (%v) -- builds cannot run without Temporal", err))
+		if warning != "" {
+			fmt.Fprintln(w, warning)
+		}
 		return ""
 	}
 	sp.Stop(fmt.Sprintf("Temporal started at %s -- runs will execute through it.", addr))
+	if warning != "" {
+		fmt.Fprintln(w, warning)
+	}
 	return addr
 }
 
@@ -180,30 +192,31 @@ func ensureDocker(dp Deps, ctx context.Context, w io.Writer, subject string) err
 	return nil
 }
 
-// TemporalStackPath is where the Temporal server's binary, database and log
-// live, and the machine-wide marker files of the idle VM stop:
-// $XDG_CONFIG_HOME (default ~/.config, like the session config) /factoryd/temporal,
-// without creating it.
+// TemporalStackPath is where the Temporal server's binary, database, log and
+// lock live, and the machine-wide marker files of the idle VM stop:
+// ~/.config/factoryd/temporal, without creating it. It does not follow
+// XDG_CONFIG_HOME: the server and its service are one per machine, and a shell
+// with another XDG_CONFIG_HOME must not point the service at another database.
 func TemporalStackPath() (string, error) {
-	base := os.Getenv("XDG_CONFIG_HOME")
-	if base == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", fmt.Errorf("resolve config directory: %w", err)
-		}
-		base = filepath.Join(home, ".config")
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("resolve home directory: %w", err)
 	}
-	return filepath.Join(base, "factoryd", "temporal"), nil
+	return filepath.Join(home, ".config", "factoryd", "temporal"), nil
 }
 
-// TemporalStackDir is TemporalStackPath, created.
+// TemporalStackDir is TemporalStackPath, created private to the user (0700):
+// the database and log hold run content.
 func TemporalStackDir() (string, error) {
 	dir, err := TemporalStackPath()
 	if err != nil {
 		return "", err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", fmt.Errorf("create %s: %w", dir, err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return "", fmt.Errorf("chmod %s: %w", dir, err)
 	}
 	return dir, nil
 }

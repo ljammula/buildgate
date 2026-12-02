@@ -193,7 +193,7 @@ func (e *uninstallEnv) serviceDefinitions() []string {
 // temporalDir is the Temporal server's directory: its binary, database, log
 // and pid file.
 func (e *uninstallEnv) temporalDir() string {
-	return filepath.Join(e.xdgConfg, "factoryd", "temporal")
+	return filepath.Join(e.home, ".config", "factoryd", "temporal")
 }
 
 // temporalServerSteps removes the Temporal server's service definition and
@@ -372,7 +372,12 @@ func (e *uninstallEnv) temporalVolumePurgeSteps() []uninstallStep {
 
 func (e *uninstallEnv) purgeTargets() []string {
 	var found []string
-	for _, p := range []string{filepath.Join(e.xdgConfg, "factoryd"), filepath.Join(e.home, "buildgate")} {
+	candidates := []string{filepath.Join(e.xdgConfg, "factoryd"), filepath.Join(e.home, "buildgate")}
+	// Temporal's directory is under HOME whatever XDG_CONFIG_HOME says.
+	if temporal := e.temporalDir(); !strings.HasPrefix(temporal, candidates[0]+string(filepath.Separator)) {
+		candidates = append(candidates, temporal)
+	}
+	for _, p := range candidates {
 		if _, err := os.Lstat(p); err == nil {
 			found = append(found, p)
 		}

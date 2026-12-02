@@ -12,12 +12,14 @@ import (
 	"os/exec"
 	"runtime"
 	"slices"
+	"strings"
 	"time"
 
 	"go.temporal.io/api/workflowservice/v1"
 	"go.temporal.io/sdk/client"
 
 	"buildgate/internal/hostcontrol"
+	"buildgate/internal/sanitize"
 )
 
 // The Temporal server is a pinned `temporal server start-dev` process that
@@ -99,26 +101,65 @@ func legacyTemporalContainers(ctx context.Context, dp *deps) []string {
 	if err != nil {
 		return nil
 	}
+	return namedLegacyContainers(running)
+}
+
+// existingLegacyTemporalContainers lists the retired stack's containers
+// that exist, stopped ones too: a stopped one with a restart policy comes
+// back with the VM.
+func existingLegacyTemporalContainers(ctx context.Context, dp *deps) []string {
+	all, err := dp.docker.existingContainers(ctx, dp.docker.dockerBinary())
+	if err != nil {
+		return nil
+	}
+	return namedLegacyContainers(all)
+}
+
+func namedLegacyContainers(names []string) []string {
 	var legacy []string
 	for _, name := range buildgateTemporalContainers {
-		if slices.Contains(running, name) {
+		if slices.Contains(names, name) {
 			legacy = append(legacy, name)
 		}
 	}
 	return legacy
 }
 
-// retireLegacyTemporal removes the retired stack's running containers, so a
-// restart policy cannot bring them back. Its history is not migrated: a build
-// in flight ends in resume_review.
-func retireLegacyTemporal(ctx context.Context, dp *deps, w io.Writer) error {
-	legacy := legacyTemporalContainers(ctx, dp)
-	if len(legacy) == 0 {
+// liveBuilds names the requests that every profile's worker reports as
+// building: what removing the retired stack's history would cut short.
+func liveBuilds(dp *deps) []string {
+	profiles, err := loadProfiles()
+	if err != nil {
 		return nil
 	}
-	if err := dp.docker.removeContainers(ctx, dp.docker.dockerBinary(), legacy); err != nil {
-		return errors.New("could not remove the retired Docker Temporal stack: " + err.Error())
+	dirs, _ := distinctDataDirs(profiles)
+	var live []string
+	for _, dir := range dirs {
+		for _, id := range hostcontrol.ActiveRequests(dp, dir, time.Now()) {
+			live = append(live, sanitize.Line(id))
+		}
 	}
-	fmt.Fprintf(w, "removed the retired Docker Temporal stack (%v); its history stays in the Docker volume until `factoryd uninstall -purge`\n", legacy)
-	return nil
+	return live
+}
+
+// retireLegacyTemporal removes the retired stack's containers, running or
+// stopped (all three names that exist), so a restart policy cannot bring them
+// back with the VM. Its history is not migrated: a build in flight ends in
+// resume_review, so it refuses while a worker reports one unless force is
+// set. refused is that refusal. With Docker not answering there is nothing
+// to remove.
+func retireLegacyTemporal(ctx context.Context, dp *deps, force bool, w io.Writer) (refused bool, err error) {
+	legacy := existingLegacyTemporalContainers(ctx, dp)
+	if len(legacy) == 0 {
+		return false, nil
+	}
+	if live := liveBuilds(dp); len(live) > 0 && !force {
+		fmt.Fprintf(w, "not removing the retired Docker Temporal stack (%s): %s building would end in resume_review\n", strings.Join(legacy, ", "), strings.Join(live, ", "))
+		return true, errors.New("builds are running: " + strings.Join(live, ", "))
+	}
+	if err := dp.docker.removeContainers(ctx, dp.docker.dockerBinary(), legacy); err != nil {
+		return false, errors.New("could not remove the retired Docker Temporal stack: " + err.Error())
+	}
+	fmt.Fprintf(w, "removed the retired Docker Temporal stack (%s); its history stays in the Docker volume until `factoryd uninstall -purge`\n", strings.Join(legacy, ", "))
+	return false, nil
 }

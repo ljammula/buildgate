@@ -164,6 +164,9 @@ func TestStartTemporalWithoutAServiceManagerSpawnsDetached(t *testing.T) {
 	if want := filepath.Join(r.dir, "temporal.pid"); len(r.pidPaths) != 1 || r.pidPaths[0] != want {
 		t.Errorf("pid file = %q, want %q", r.pidPaths, want)
 	}
+	if started, warn := strings.Index(out.String(), "Temporal started at"), strings.Index(out.String(), "warning:"); started < 0 || warn < started {
+		t.Errorf("the warning must come after the spinner's final line:\n%s", out.String())
+	}
 	if !strings.Contains(out.String(), "warning: Temporal is not supervised") || !strings.Contains(out.String(), "will not come back after a crash or reboot") {
 		t.Errorf("output lacks the unsupervised warning:\n%s", out.String())
 	}
@@ -192,7 +195,9 @@ func TestStartTemporalDoesNotSpawnTwiceWhileTheDetachedServerLives(t *testing.T)
 	if err := os.WriteFile(filepath.Join(r.dir, "temporal.pid"), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r.started = true
+	// The pid file names a live process that holds the port: a server still
+	// coming up, not a stale record.
+	r.dp.portListenersFn = func(string) ([]byte, error) { return []byte(strconv.Itoa(os.Getpid()) + "\n"), nil }
 	r.dp.temporalHealthyFn = func(context.Context, string) error {
 		if r.ensured == 0 {
 			return errors.New("not yet")
@@ -201,7 +206,22 @@ func TestStartTemporalDoesNotSpawnTwiceWhileTheDetachedServerLives(t *testing.T)
 	}
 	StartTemporal(r.dp, context.Background(), io.Discard)
 	if len(r.spawned) != 0 {
-		t.Errorf("spawned %q although the pid file names a live process", r.spawned)
+		t.Errorf("spawned %q although the pid file names a live process holding the port", r.spawned)
+	}
+}
+
+func TestStartTemporalSpawnsOverAPidThatDoesNotHoldThePort(t *testing.T) {
+	r := newTemporalRig(t, NoServiceManager)
+	if err := os.MkdirAll(r.dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.dir, "temporal.pid"), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.dp.portListenersFn = func(string) ([]byte, error) { return []byte("1\n"), nil }
+	StartTemporal(r.dp, context.Background(), io.Discard)
+	if len(r.spawned) != 1 {
+		t.Errorf("spawned %d times, want 1: a live pid that is not the server is a stale record", len(r.spawned))
 	}
 }
 
@@ -360,7 +380,7 @@ func TestFetchTemporalAssetInstallsAVerifiedArchive(t *testing.T) {
 	defer srv.Close()
 	sum := sha256.Sum256(archive)
 	dest := filepath.Join(t.TempDir(), "bin", "temporal-1.9.1")
-	if err := fetchTemporalAsset(context.Background(), srv.Client(), srv.URL, hex.EncodeToString(sum[:]), dest); err != nil {
+	if err := fetchTemporalAsset(context.Background(), srv.Client(), srv.URL, hex.EncodeToString(sum[:]), dest, temporalArchiveLimit); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(dest)
@@ -380,7 +400,7 @@ func TestEnsureTemporalBinaryRefusesAWrongHash(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(archive) }))
 	defer srv.Close()
 	dest := filepath.Join(t.TempDir(), "bin", "temporal-1.9.1")
-	err := fetchTemporalAsset(context.Background(), srv.Client(), srv.URL, strings.Repeat("0", 64), dest)
+	err := fetchTemporalAsset(context.Background(), srv.Client(), srv.URL, strings.Repeat("0", 64), dest, temporalArchiveLimit)
 	if err == nil || !strings.Contains(err.Error(), "not installed") {
 		t.Fatalf("err = %v, want a refusal", err)
 	}
@@ -396,7 +416,7 @@ func TestEnsureTemporalBinaryRefusesABadStatusAndAnArchiveWithoutTheBinary(t *te
 	notFound := httptest.NewServer(http.NotFoundHandler())
 	defer notFound.Close()
 	dest := filepath.Join(t.TempDir(), "bin", "temporal-1.9.1")
-	if err := fetchTemporalAsset(context.Background(), notFound.Client(), notFound.URL, strings.Repeat("0", 64), dest); err == nil || !strings.Contains(err.Error(), "404") {
+	if err := fetchTemporalAsset(context.Background(), notFound.Client(), notFound.URL, strings.Repeat("0", 64), dest, temporalArchiveLimit); err == nil || !strings.Contains(err.Error(), "404") {
 		t.Errorf("err = %v, want the 404", err)
 	}
 	var buf bytes.Buffer
@@ -409,7 +429,7 @@ func TestEnsureTemporalBinaryRefusesABadStatusAndAnArchiveWithoutTheBinary(t *te
 	sum := sha256.Sum256(buf.Bytes())
 	empty := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(buf.Bytes()) }))
 	defer empty.Close()
-	if err := fetchTemporalAsset(context.Background(), empty.Client(), empty.URL, hex.EncodeToString(sum[:]), dest); err == nil || !strings.Contains(err.Error(), "no `temporal` file") {
+	if err := fetchTemporalAsset(context.Background(), empty.Client(), empty.URL, hex.EncodeToString(sum[:]), dest, temporalArchiveLimit); err == nil || !strings.Contains(err.Error(), "no `temporal` file") {
 		t.Errorf("err = %v, want the missing file", err)
 	}
 	if _, err := os.Stat(dest); err == nil {
@@ -589,5 +609,237 @@ func TestTemporalDBLocalIsTrueForTheTempDir(t *testing.T) {
 	}
 	if _, _, err := TemporalDBLocal(filepath.Join(t.TempDir(), "absent")); err == nil {
 		t.Error("a missing directory answered")
+	}
+}
+
+func TestStartTemporalWaitsForTheDirectoryLock(t *testing.T) {
+	r := newTemporalRig(t, Launchd)
+	dir, err := TemporalStackDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := lockTemporalDir(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if got := StartTemporal(r.dp, context.Background(), &out); got != "" || !strings.Contains(out.String(), "another factoryd has been starting Temporal") {
+		t.Fatalf("StartTemporal = %q while another start holds the lock\n%s", got, out.String())
+	}
+	if r.ensured != 0 || len(r.launchd) != 0 {
+		t.Errorf("a start ran without the lock: ensured %d, launchctl %q", r.ensured, r.launchd)
+	}
+	unlock()
+	if got := StartTemporal(r.dp, context.Background(), io.Discard); got == "" {
+		t.Error("StartTemporal failed after the lock was released")
+	}
+}
+
+// TestStartTemporalUsesAServerAnotherStartBroughtUp: the second of two starts
+// finds the first one's server once it gets the lock and starts nothing.
+func TestStartTemporalUsesAServerAnotherStartBroughtUp(t *testing.T) {
+	r := newTemporalRig(t, Launchd)
+	calls := 0
+	r.dp.temporalHealthyFn = func(context.Context, string) error {
+		calls++
+		if calls == 1 {
+			return errors.New("not yet")
+		}
+		return nil
+	}
+	if got := StartTemporal(r.dp, context.Background(), io.Discard); got == "" {
+		t.Fatal("StartTemporal failed")
+	}
+	if r.ensured != 0 || len(r.launchd) != 0 || len(r.spawned) != 0 {
+		t.Errorf("a second server was started: ensured %d, launchctl %q, spawned %q", r.ensured, r.launchd, r.spawned)
+	}
+}
+
+func TestWriteDefinitionIsAtomicAndLeavesNoTemporaryFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agents", "t.plist")
+	if changed, err := writeDefinition(path, []byte("one")); err != nil || !changed {
+		t.Fatalf("first write: %v %v", changed, err)
+	}
+	if changed, err := writeDefinition(path, []byte("one")); err != nil || changed {
+		t.Errorf("an identical write reported a change: %v %v", changed, err)
+	}
+	if changed, err := writeDefinition(path, []byte("two")); err != nil || !changed {
+		t.Fatalf("rewrite: %v %v", changed, err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "two" {
+		t.Errorf("content = %q", b)
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(path)); len(entries) != 1 {
+		t.Errorf("the directory holds %d entries, want only the definition", len(entries))
+	}
+}
+
+func TestStartTemporalNeverKickstartsAServiceThatRuns(t *testing.T) {
+	r := newTemporalRig(t, Launchd)
+	r.dp.launchdServicePIDFn = func(string) (int, bool) { return 4242, true }
+	r.dp.launchctlFn = func(args ...string) ([]byte, error) {
+		r.launchd = append(r.launchd, args)
+		if args[0] == "bootstrap" {
+			r.started = true
+			return []byte("already loaded"), errors.New("exit status 5")
+		}
+		return nil, nil
+	}
+	if got := StartTemporal(r.dp, context.Background(), io.Discard); got == "" {
+		t.Fatal("StartTemporal failed")
+	}
+	for _, c := range r.launchd {
+		if c[0] == "kickstart" {
+			t.Errorf("kickstart -k ran against a running service: %q", r.launchd)
+		}
+	}
+}
+
+// TestStartTemporalRestartsItsOwnServiceAtAnOlderPin: the service runs the
+// previous pinned server; the new definition points at the new binary, and
+// the service is restarted instead of the old server being called foreign.
+func TestStartTemporalRestartsItsOwnServiceAtAnOlderPin(t *testing.T) {
+	r := newTemporalRig(t, Launchd)
+	// Install the definition once, as an earlier start did.
+	StartTemporal(r.dp, context.Background(), io.Discard)
+	path, _ := TemporalPlistPath()
+	if err := os.WriteFile(path, []byte("an older definition"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.launchd = nil
+	r.dp.launchdServicePIDFn = func(string) (int, bool) { return 4242, true }
+	r.dp.portListenersFn = func(string) ([]byte, error) { return []byte("4242\n"), nil }
+	restarted := false
+	r.dp.launchctlFn = func(args ...string) ([]byte, error) {
+		r.launchd = append(r.launchd, args)
+		if args[0] == "bootstrap" {
+			restarted = true
+		}
+		return nil, nil
+	}
+	r.started = true
+	r.dp.serverVersionFn = func(context.Context, string) (string, error) {
+		if restarted {
+			return TemporalPinnedServerVersion, nil
+		}
+		return "1.31.0", nil
+	}
+	var out bytes.Buffer
+	if got := StartTemporal(r.dp, context.Background(), &out); got == "" {
+		t.Fatalf("StartTemporal refused its own service at an older pin:\n%s", out.String())
+	}
+	if len(r.launchd) < 2 || r.launchd[0][0] != "bootout" || r.launchd[1][0] != "bootstrap" {
+		t.Errorf("launchctl calls = %q, want a bootout then a bootstrap", r.launchd)
+	}
+}
+
+func TestTemporalDirectoryIgnoresXDGConfigHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "elsewhere"))
+	dir, err := TemporalStackPath()
+	if want := filepath.Join(home, ".config", "factoryd", "temporal"); err != nil || dir != want {
+		t.Fatalf("TemporalStackPath = %q, %v, want %q", dir, err, want)
+	}
+	made, err := TemporalStackDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := os.Stat(made); info.Mode().Perm() != 0o700 {
+		t.Errorf("the Temporal directory is %v, want 0700", info.Mode().Perm())
+	}
+}
+
+func TestTemporalServiceDefinitionFollowsHomeNotXDG(t *testing.T) {
+	r := newTemporalRig(t, Launchd)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "another-shell"))
+	StartTemporal(r.dp, context.Background(), io.Discard)
+	path, _ := TemporalPlistPath()
+	plist, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, _ := ProgramArgumentsFlagValue(ProgramArgumentsStrings(plist), "--db-filename")
+	if db != filepath.Join(r.dir, "temporal.db") || !strings.HasPrefix(db, os.Getenv("HOME")) {
+		t.Errorf("--db-filename = %q, want it under HOME's %s", db, r.dir)
+	}
+}
+
+func TestDetachedTemporalGetsOnlyHomeAndPathAndItsOwnSession(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "sk-secret")
+	cmd := temporalSpawnCommand("/b/temporal", []string{"server"}, "/d", "/h")
+	if strings.Join(cmd.Env, " ") != "HOME=/h PATH="+servicePATH {
+		t.Errorf("env = %q, want HOME and PATH only", cmd.Env)
+	}
+	if cmd.SysProcAttr == nil || !cmd.SysProcAttr.Setsid {
+		t.Error("the detached server is not in its own session")
+	}
+	if cmd.Dir != "/d" {
+		t.Errorf("dir = %q", cmd.Dir)
+	}
+}
+
+func TestTemporalDatabaseAndLogArePrivate(t *testing.T) {
+	dir := t.TempDir()
+	db, logPath := filepath.Join(dir, "temporal.db"), filepath.Join(dir, "temporal.log")
+	f, err := prepareTemporalFiles(db, logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	for _, p := range []string{db, logPath} {
+		if info, err := os.Stat(p); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("%s: %v %v, want mode 0600", p, info, err)
+		}
+	}
+}
+
+func TestExtractTemporalBinaryFailsWhenTheSizeCapTruncates(t *testing.T) {
+	archive := temporalArchive(t, strings.Repeat("x", 100))
+	dest := filepath.Join(t.TempDir(), "temporal-1.9.1")
+	err := extractTemporalBinary(bytes.NewReader(archive), dest, 50)
+	if err == nil || !strings.Contains(err.Error(), "larger than 50 bytes") {
+		t.Fatalf("err = %v, want the cap named", err)
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(dest)); len(entries) != 0 {
+		t.Errorf("a truncated binary was left: %d entries", len(entries))
+	}
+	if err := extractTemporalBinary(bytes.NewReader(archive), dest, 100); err != nil {
+		t.Errorf("a binary exactly at the cap: %v", err)
+	}
+}
+
+func TestFetchTemporalBinaryRemovesStalePartialDownloads(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"temporal-download-123", "temporal-extract-456", "keep-me"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hc := &http.Client{Transport: refusingTransport{}}
+	_, _ = FetchTemporalBinary(context.Background(), hc, "darwin", "arm64", dir)
+	entries, _ := os.ReadDir(bin)
+	if len(entries) != 1 || entries[0].Name() != "keep-me" {
+		t.Errorf("bin holds %v, want only keep-me", entries)
+	}
+}
+
+func TestStartTemporalEmptiesAnOversizedLog(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "temporal.log")
+	if err := os.WriteFile(log, []byte(strings.Repeat("x", 100)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	capTemporalLog(log, 1000)
+	if info, _ := os.Stat(log); info.Size() != 100 {
+		t.Errorf("a log under the limit was cut to %d", info.Size())
+	}
+	capTemporalLog(log, 50)
+	if info, _ := os.Stat(log); info.Size() != 0 {
+		t.Errorf("a log over the limit is %d bytes, want it emptied", info.Size())
 	}
 }

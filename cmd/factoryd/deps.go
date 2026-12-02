@@ -97,6 +97,9 @@ type dockerBoundary interface {
 	// dockerContext ("" is the current one): `docker --context <c> ps`, a
 	// read that changes nothing.
 	runningContainers(ctx context.Context, dockerBinary string, dockerContext string) ([]string, error)
+	// existingContainers names every container of the current docker
+	// context, stopped ones included (`docker ps -a`).
+	existingContainers(ctx context.Context, dockerBinary string) ([]string, error)
 	// buildgateImages lists the images that carry a buildgate kind label,
 	// with the containers that use each and the bytes only it holds;
 	// removeImage runs `docker image rm` (no force) on refs; imagesBytes is
