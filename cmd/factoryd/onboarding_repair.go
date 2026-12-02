@@ -185,7 +185,7 @@ func (o *onboarding) repairUntilGreen(ctx context.Context, missing []string, sha
 		if !o.dropFailedCommit(ctx, sha) {
 			return nil, o.removeFailedBranch(ctx, sha)
 		}
-		p, why := o.repairProposal(ctx, try, rev.current, failed, block, min(agentsDraftTimeoutMinutes, int(left()/time.Minute)))
+		p, why := o.repairProposal(ctx, try, rev.current, failed, block, min(agentsRepairTimeoutMinutes, int(left()/time.Minute)))
 		if p == nil {
 			return nil, why
 		}
