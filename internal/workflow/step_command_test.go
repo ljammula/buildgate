@@ -276,3 +276,19 @@ func TestBuildActivityArgsWithoutSetupAddsNothing(t *testing.T) {
 		t.Fatalf("with setup %q, without %q", with, without)
 	}
 }
+
+// A setup command installs an executable in a user-install directory and the
+// command finds it: the launch's PATH, here with the worker's home and
+// scratch mount moved under a temporary directory, reaches both.
+func TestStepCommandFindsAToolASetupCommandInstalledInAUserDirectory(t *testing.T) {
+	root := t.TempDir()
+	path := strings.NewReplacer("/home/worker", root+"/home", sandbox.WorkerScratchMount, root+"/scratch").Replace(sandbox.WorkerPath)
+	argv := stepCommand([]string{`mkdir -p "$HOME/.local/bin" && printf '#!/bin/sh\necho installed\n' > "$HOME/.local/bin/buildgate-x" && chmod +x "$HOME/.local/bin/buildgate-x"`}, "buildgate-x")
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir = root
+	cmd.Env = []string{"HOME=" + root + "/home", "PATH=" + path + ":" + os.Getenv("PATH")}
+	out, err := cmd.CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "installed" {
+		t.Fatalf("command output %q, err %v, want the installed tool to run", out, err)
+	}
+}

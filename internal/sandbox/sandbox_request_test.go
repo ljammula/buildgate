@@ -356,3 +356,15 @@ func TestScratchCheckExitsWithItsOwnCodeWhenTheScratchIsNotWritable(t *testing.T
 		t.Errorf("a writable scratch: %v", err)
 	}
 }
+
+func TestWorkerPathPutsImageDirectoriesBeforeUserDirectories(t *testing.T) {
+	dirs := strings.Split(WorkerPath, ":")
+	if len(dirs) < 4 || strings.Join(dirs[:3], ":") != "/usr/local/bin:/usr/bin:/bin" {
+		t.Fatalf("WorkerPath = %q, want the image directories first", WorkerPath)
+	}
+	for _, dir := range dirs[3:] {
+		if !strings.HasPrefix(dir, workerHome+"/") && !strings.HasPrefix(dir, WorkerScratchMount+"/") {
+			t.Errorf("user directory %q is under neither %s nor %s", dir, workerHome, WorkerScratchMount)
+		}
+	}
+}
