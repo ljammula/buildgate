@@ -58,6 +58,10 @@ class FastPath(unittest.TestCase):
 		request = {"state": "pr_review", "history": [{"to": "spec_review"}, {"to": "planning"}]}
 		self.assertEqual(len(live_challenge.fast_path_problems(request)), 1)
 
+	def test_a_request_that_reached_pr_review_then_halted_passes(self):
+		request = {"state": "halted", "history": [{"to": "spec_drafting"}, {"to": "planning"}, {"to": "building"}, {"to": "pr_review"}, {"to": "halted"}]}
+		self.assertEqual(live_challenge.fast_path_problems(request), [])
+
 	def test_a_request_short_of_pr_review_fails(self):
 		self.assertEqual(len(live_challenge.fast_path_problems({"state": "building", "history": []})), 1)
 

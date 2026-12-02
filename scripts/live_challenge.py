@@ -102,13 +102,15 @@ def _verdict_problems(run):
 
 def fast_path_problems(request):
 	"""Why a request does not show the fast path (a handed-over spec approved
-	by its submission): a spec_review entry in its History, or a request that
-	did not reach pr_review."""
+	by its submission): a spec_review entry in its History, or a History that
+	never reached pr_review. Reaching it is enough: the fixture repository has
+	no origin, so the pull request cannot open and the request halts after."""
 	problems = []
-	if any(t.get("to") == "spec_review" for t in request.get("history") or []):
+	history = request.get("history") or []
+	if any(t.get("to") == "spec_review" for t in history):
 		problems.append("the request's History has a spec_review entry: the spec was not approved by its submission")
-	if request.get("state") != "pr_review":
-		problems.append(f"request state {request.get('state')!r}, want pr_review")
+	if request.get("state") != "pr_review" and not any(t.get("to") == "pr_review" for t in history):
+		problems.append(f"the request's History never reached pr_review (state {request.get('state')!r})")
 	return problems
 
 
@@ -204,7 +206,8 @@ class Challenge:
 		"""The request once it reaches pr_review (fast mode's last condition)."""
 		def step():
 			r = self.request_record()
-			if r.get("state") == "pr_review" or r.get("state") in STOPPED:
+			reached = any(t.get("to") == "pr_review" for t in r.get("history") or [])
+			if reached or r.get("state") == "pr_review" or r.get("state") in STOPPED:
 				return r, r.get("state", "")
 			return None, r.get("state", "")
 		return self.wait("the request to reach pr_review", step)
