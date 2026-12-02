@@ -74,6 +74,7 @@ func TestSafetyContractContainsRequiredControls(t *testing.T) {
 		{"halted", "spec_review"},
 		{"halted", "plan_review"},
 		{"planning", "building"},
+		{"spec_drafting", "planning"},
 		{"building", "planning"},
 		{"halted", "resume_review"},
 	}

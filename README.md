@@ -23,7 +23,7 @@ only on factory-owned evidence.
 | "Done, all tests pass" | Nothing advances on the agent's say-so: each stage is a factory-owned policy decision against durable evidence (test results, diff shape, hashes) |
 | Breaks something it was not asked to touch | The repository's full suite (`full_suite_command`) runs in the sandbox before a pull request; a failure gets up to three corrective builds, each told what failed |
 | Spends until you notice | Model calls leave only through the sandbox's supervisor, under a per-run policy and buildgate's own spend meter |
-| Starts coding from a one-line prompt | You review the spec before code is written and can opt to review the plan |
+| Starts coding from a one-line prompt | You review a drafted spec before code is written (a spec you hand over with `-spec-file` is approved by submitting it) and can opt to review the plan |
 
 **Measured against the agent alone** (`v0.0.18`): 10 requirements on five
 open-source repositories (Go, Java, Python, Ruby, TypeScript), two runs each,
@@ -340,6 +340,9 @@ A request (`factoryd submit` / `quickstart`) moves through these states.
 `[brackets]` are the human gates; everything else is the factory.
 
 ```text
+(spec_drafting -> planning directly: a spec handed over with submit -spec-file,
+ no -plan-dir and no -plan-review is approved by its submission)
+
 submitted -> spec_drafting -> [spec_review] -> planning
                                                        |
                                       [plan_review] (several tickets,

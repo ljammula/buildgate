@@ -58,6 +58,53 @@ func workerEndToEndArgs(t *testing.T, dataDir string) (args, env []string, confi
 // the wake a CLI decision sends, and the argv buildTicketRunArgs hands the
 // build (a missing -temporal-address, -spec or -verify-command fails it).
 func TestWorkerEndToEndRequestReachesAcceptedRun(t *testing.T) {
+	workerEndToEndRequest(t, false)
+}
+
+// handedOverE2ESpec is the spec the fixture's drafting stand-in writes, handed
+// over by the operator instead.
+const handedOverE2ESpec = `# Spec
+
+## Problem
+
+content.txt needs one more line.
+
+## Scope
+
+Append a line to content.txt.
+
+## Non-goals
+
+Nothing else changes.
+
+## Affected services and packages
+
+- content.txt
+
+## Acceptance criteria
+
+1. AC-1: content.txt has one more line than before.
+
+## Risks
+
+None.
+
+## Open questions
+
+None.
+`
+
+// TestWorkerEndToEndHandedOverSpecReachesAcceptedRunWithoutSpecReview is the
+// same path with `submit -spec-file` and no approve: submitting the spec
+// approved it, so the request never waits at spec_review.
+func TestWorkerEndToEndHandedOverSpecReachesAcceptedRunWithoutSpecReview(t *testing.T) {
+	workerEndToEndRequest(t, true)
+}
+
+// workerEndToEndRequest is the body of the end-to-end tests: handedOver
+// submits the operator's own spec and approves nothing; otherwise the spec is
+// drafted and approved through the CLI.
+func workerEndToEndRequest(t *testing.T, handedOver bool) {
 	address := sharedTemporalAddress(t)
 	ws := newFixtureRepo(t)
 	dataDir := t.TempDir()
@@ -142,14 +189,15 @@ func TestWorkerEndToEndRequestReachesAcceptedRun(t *testing.T) {
 		return err == nil
 	})
 
-	out := cli("submit", "-config", configPath, "-data-dir", dataDir, "-verify-command", "true", ws, "Append a line to content.txt")
-	id, _, _ := strings.Cut(out, "\n")
-	if _, err := request.Load(dataDir, id); err != nil {
-		t.Fatalf("submit's first stdout line %q is not a saved request (%v):\n%s", id, err, out)
+	id, out := submitE2ERequest(t, cli, configPath, dataDir, ws, handedOver)
+	if handedOver != strings.Contains(out, "builds without a spec review") {
+		t.Errorf("submit output %q: the no-spec-review line should appear exactly when the spec is handed over", out)
 	}
 
-	waitForRequest(id, "spec_review", inState(request.StateSpecReview))
-	cli("approve", "-config", configPath, "-data-dir", dataDir, id)
+	if !handedOver {
+		waitForRequest(id, "spec_review", inState(request.StateSpecReview))
+		cli("approve", "-config", configPath, "-data-dir", dataDir, id)
+	}
 	// The one-ticket plan is approved by the factory: no plan_review wait.
 
 	// The ticket's run, once its record is terminal and the request has taken
@@ -172,6 +220,43 @@ func TestWorkerEndToEndRequestReachesAcceptedRun(t *testing.T) {
 	}
 	if record.RequestID != id {
 		t.Errorf("run %s request id = %q, want %q", runID, record.RequestID, id)
+	}
+	if handedOver {
+		assertNeverInSpecReview(t, dataDir, id)
+	}
+}
+
+// submitE2ERequest submits the end-to-end request through cli, with the
+// operator's own spec when handedOver, and returns its id and the output.
+func submitE2ERequest(t *testing.T, cli func(args ...string) string, configPath, dataDir, ws string, handedOver bool) (id, out string) {
+	t.Helper()
+	args := []string{"submit", "-config", configPath, "-data-dir", dataDir, "-verify-command", "true"}
+	if handedOver {
+		specFile := filepath.Join(t.TempDir(), "spec.md")
+		if err := os.WriteFile(specFile, []byte(handedOverE2ESpec), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, "-spec-file", specFile)
+	}
+	out = cli(append(args, ws, "Append a line to content.txt")...)
+	id, _, _ = strings.Cut(out, "\n")
+	if _, err := request.Load(dataDir, id); err != nil {
+		t.Fatalf("submit's first stdout line %q is not a saved request (%v):\n%s", id, err, out)
+	}
+	return id, out
+}
+
+// assertNeverInSpecReview fails when the request's History entered spec_review.
+func assertNeverInSpecReview(t *testing.T, dataDir, id string) {
+	t.Helper()
+	r, err := request.Load(dataDir, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range r.History {
+		if h.To == request.StateSpecReview {
+			t.Errorf("History entered spec_review: %+v", h)
+		}
 	}
 }
 

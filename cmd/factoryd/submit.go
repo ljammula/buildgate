@@ -17,6 +17,7 @@ import (
 	"buildgate/internal/consolelink"
 	"buildgate/internal/consoleweb"
 	"buildgate/internal/hostcontrol"
+	"buildgate/internal/projectconfig"
 	"buildgate/internal/request"
 	"buildgate/internal/requestdriver"
 	"buildgate/internal/requestsubmit"
@@ -341,7 +342,7 @@ func newSubmitFlags() (flags *flag.FlagSet, requestFile, issue, verifyCommand, d
 	flags.String("spec-file", "", "Hand over your own spec instead of drafting one. Without an acceptance criteria section, its top-level list items become the criteria. The request text is optional.")
 	flags.String("plan-dir", "", "With -spec-file (required), hand over the plan too: a directory of tickets 001.spec.md, 002.spec.md, ... in dependency order, in the ticket format, covering every acceptance criterion of the spec.")
 	flags.Bool("bug", false, "The request fixes a bug. Ticket 1 must add a test that fails on the base commit and passes on the result, and may not declare Tests-Required: no.")
-	flags.Bool("plan-review", false, "Wait at plan_review for you to approve the tickets even when the plan is one ticket. A plan of several tickets always waits.")
+	flags.Bool("plan-review", false, "Review before building: wait at plan_review even for a one-ticket plan, and at spec_review for a spec given with -spec-file. A plan of several tickets always waits.")
 	flags.Var(&roleChoiceFlag{name: "harness", example: "pifork"}, "harness", "Coding-agent harness for one role of this request, as role=name (e.g. -harness execution=pifork), within roles.<role>.allowed_harnesses. The role is planning or execution. Repeatable.")
 	flags.Var(&roleChoiceFlag{name: "model", example: "sonnet"}, "model", "Model for one role of this request, as role=model (e.g. -model execution=sonnet), within roles.<role>.allowed. The role is planning or execution. Repeatable.")
 	flags.String("config", "", "Session config file or profile name. Empty uses the active profile, then the default paths. Its roles block is validated and bounds -model and -harness.")
@@ -430,10 +431,28 @@ func submitMain(dp *deps, args []string) error {
 	} else {
 		fmt.Println(noConsoleLinkHint(dp, *dataDir))
 	}
+	printSpecWithoutReviewNote(os.Stdout, *dataDir, result.id)
 	if *watch {
 		return watchRequest(dp, os.Stdout, *dataDir, result.id, false)
 	}
 	return nil
+}
+
+// printSpecWithoutReviewNote says, for a handed-over spec that builds without
+// a spec review (request.SpecApprovedBySubmission), that it does and how to
+// ask for the review. A request or repository that opted in prints nothing.
+func printSpecWithoutReviewNote(w io.Writer, dataDir, id string) {
+	r, err := request.Load(dataDir, id)
+	if err != nil {
+		return
+	}
+	repoOptIn := false
+	if cfgFile, _, err := projectconfig.Load(r.Workspace); err == nil && cfgFile != nil {
+		repoOptIn = cfgFile.PlanReview
+	}
+	if r.SpecApprovedBySubmission(repoOptIn) {
+		fmt.Fprintln(w, "This spec builds without a spec review (you wrote it). Add -plan-review to review before building.")
+	}
 }
 
 // noConsoleLinkHint says why submit printed no console link and what fixes

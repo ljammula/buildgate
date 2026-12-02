@@ -162,6 +162,42 @@ func TestMCPRefusesWhatItDoesNotOffer(t *testing.T) {
 	}
 }
 
+// TestMCPSubmitCarriesNoSpec pins submit_request's arguments to the workspace
+// and the request text: a spec handed over by a caller would be approved by
+// its submission, so adding one is a gate change (safety-contract.md, "MCP
+// endpoint").
+func TestMCPSubmitCarriesNoSpec(t *testing.T) {
+	listed, err := mcpConnect(t, mcpTestServer(t.TempDir())).ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("tools/list: %v", err)
+	}
+	for _, tool := range listed.Tools {
+		if tool.Name != "submit_request" {
+			continue
+		}
+		raw, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var schema struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+		}
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for name := range schema.Properties {
+			got = append(got, name)
+		}
+		sort.Strings(got)
+		if strings.Join(got, ",") != "text,workspace" {
+			t.Errorf("submit_request arguments = %v, want only text and workspace", got)
+		}
+		return
+	}
+	t.Fatal("submit_request is not listed")
+}
+
 // TestMCPToolsAreTheContractSet pins the tool table to safety-contract.md's
 // "MCP endpoint" section: these names, one of them not read-only, and every
 // route a read or POST /requests.
