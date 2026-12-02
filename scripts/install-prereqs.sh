@@ -9,6 +9,7 @@
 #   Tool                  macOS: formula     Linux: named source        Missing when
 #   go                    go                 go.dev                     the command is not on PATH
 #   python3, git          python git         apt-get                    the command is not on PATH
+#   git 2.41 or later     git                the distribution's git     git on PATH is older than 2.41
 #   gh                    gh                 GitHub CLI's Linux page    the command is not on PATH
 #   npm (the console)     node               nodejs.org                 the command is not on PATH
 #   docker (the CLI)      docker             Docker's apt repository    the command is not on PATH
@@ -30,6 +31,13 @@
 # distribution's docker.io package and the snap are not named: they can lack
 # the buildx plugin or Compose v2, which the image builds and compose
 # services need.
+#
+# git 2.41 is the oldest git a build runs on (the size of every change is
+# measured with `git --attr-source`). Apple's git on macOS 12 is 2.37: with
+# Homebrew, `brew install git` is run for a git older than that, and the git
+# found first on PATH afterwards must meet it, else the one-line PATH fix is
+# printed and the step fails. A git whose version cannot be read is left as it
+# is (factoryd doctor reports it).
 #
 # terminal-notifier is what makes a desktop notification's click open the
 # request it is about. It is optional: without Homebrew, or when its install
@@ -69,6 +77,19 @@ missing=""
 want() { missing="$missing $1"; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
+# git_old succeeds when the git on PATH reports a version older than 2.41.
+git_old() {
+	have git || return 1
+	out="$(git version 2>/dev/null || true)"
+	case "$out" in "git version "[0-9]*.[0-9]*) ;; *) return 1 ;; esac
+	version="${out#git version }"
+	major="${version%%.*}"
+	rest="${version#*.}"
+	minor="${rest%%.*}"
+	case "$major$minor" in *[!0-9]*) return 1 ;; esac
+	[ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -lt 41 ]; }
+}
+
 # Homebrew installs the buildx plugin outside Docker's plugin directory;
 # link it there when Docker does not find it.
 link_buildx() {
@@ -91,6 +112,9 @@ linux_prereqs() {
 	have python3 || need "python3: sudo apt-get install python3"
 	have gh || need "gh: https://github.com/cli/cli/blob/trunk/docs/install_linux.md"
 	have git || need "git: sudo apt-get install git"
+	if git_old; then
+		need "git 2.41 or later (the git on PATH is older: $(git version)): the distribution's newer git, or https://git-scm.com/download/linux"
+	fi
 	docker_packages=""
 	if ! have docker; then
 		docker_packages="docker-ce-cli docker-buildx-plugin docker-compose-plugin"
@@ -177,6 +201,22 @@ else
 	fi
 
 	link_buildx
+
+	# Homebrew's bin directory is usually ahead of /usr/bin, but not always:
+	# the git first on PATH must meet the floor.
+	if git_old; then
+		if ! have brew; then
+			echo "make install needs git 2.41 or later (the git on PATH is $(git version)) and found no Homebrew (https://brew.sh) to install it with. Install a newer git and put it first on PATH, then re-run 'make install'." >&2
+			exit 1
+		fi
+		echo "Installing git 2.41 or later: brew install git"
+		brew install git
+		hash -r 2>/dev/null || true
+		if git_old; then
+			echo "git on PATH is still $(git version), older than 2.41. Put Homebrew's git first: echo 'export PATH=\"$(brew --prefix)/bin:\$PATH\"' >> ~/.zprofile && exec \$SHELL -l, then re-run 'make install'." >&2
+			exit 1
+		fi
+	fi
 fi
 
 if [ "$os" = Darwin ] && ! have terminal-notifier; then

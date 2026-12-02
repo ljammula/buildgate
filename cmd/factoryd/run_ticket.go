@@ -1291,6 +1291,19 @@ func (tr *ticketRun) prepareSandbox() error {
 	return nil
 }
 
+// requireHostGitFloor refuses a host git older than workspace.GitFloor, or
+// whose version cannot be read, with the sentence doctor's check gives.
+func (tr *ticketRun) requireHostGitFloor() error {
+	out, err := tr.dp.forge.hostGitVersion(tr.lifecycleCtx)
+	if err != nil {
+		return fmt.Errorf("the host's git version cannot be read: %w", err)
+	}
+	if err := wsisolation.CheckGitFloor(out); err != nil {
+		return fmt.Errorf("%w. Upgrade git to %s or later (`brew install git` on macOS, then make sure it is first on PATH), then run again", err, wsisolation.GitFloor)
+	}
+	return nil
+}
+
 // checkProject runs the project-bootstrap preflight and resolves where the workspace, the data dir and the isolated worktrees live, and the Temporal address.
 func (tr *ticketRun) checkProject() error {
 	var err error
@@ -1307,6 +1320,13 @@ func (tr *ticketRun) checkProject() error {
 	}
 	if _, err := os.Stat(*tr.workspace); err != nil {
 		return fmt.Errorf("workspace: %w", err)
+	}
+	// A host git below workspace.GitFloor cannot measure the change (`git
+	// --attr-source`), which a build does after it has run: refuse it here,
+	// before any sandbox, with the upgrade. Not part of the project-bootstrap
+	// preflight, so -skip-project-check does not skip it.
+	if err := tr.requireHostGitFloor(); err != nil {
+		return fmt.Errorf("run not started: %w", err)
 	}
 	// The check submit runs, for a run started without one and for a
 	// request whose repository lost the file since: no build starts on a

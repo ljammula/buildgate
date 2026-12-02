@@ -11,6 +11,7 @@ import (
 	"buildgate/internal/sandbox"
 	"buildgate/internal/toolchain"
 	"buildgate/internal/workflow"
+	"buildgate/internal/workspace"
 	"context"
 	"crypto/x509"
 	"errors"
@@ -550,7 +551,9 @@ func newTestDeps(t testing.TB) *deps {
 			return errors.New("test forge: no pull request is commented on")
 		},
 		hostGitVersionFn: func(context.Context) (string, error) {
-			return "", errors.New("test forge: no git version is read")
+			// Every run checks the host git against the floor: a fixed
+			// version at it, never the machine's.
+			return "git version " + workspace.GitFloor + ".0 (test)", nil
 		},
 		readJobLogFn: func(context.Context, string, int64) (string, error) {
 			return "", errors.New("test forge: no job log is read")

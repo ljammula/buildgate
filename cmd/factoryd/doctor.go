@@ -1736,10 +1736,10 @@ func doctorCheckComposeVersion(ctx context.Context, dockerBinary string) doctorC
 	return doctorCheck{Name: name}
 }
 
-// doctorCheckHostGit warns (advisory) when the host's git is older than the
-// oldest a restack of stacked pull requests runs on (workspace.GitFloor), or
-// its version cannot be read. Nothing else needs that version, so it never
-// fails doctor; a restack on such a git parks its request instead.
+// doctorCheckHostGit fails when the host's git is older than the oldest a
+// build runs on (workspace.GitFloor: every build's change-size measure reads
+// attributes with `git --attr-source`, as a restack's git calls do), or its
+// version cannot be read.
 func doctorCheckHostGit(ctx context.Context) doctorCheck {
 	return doctorHostGitCheck(workspace.HostGitVersion(ctx))
 }
@@ -1747,13 +1747,13 @@ func doctorCheckHostGit(ctx context.Context) doctorCheck {
 // doctorHostGitCheck is doctorCheckHostGit on the `git version` output read
 // (out), or the error reading it.
 func doctorHostGitCheck(out string, err error) doctorCheck {
-	name := "host git is " + workspace.GitFloor + " or later (restacks stacked pull requests)"
+	name := "host git is " + workspace.GitFloor + " or later (every build's size measure, and restacks)"
 	if err == nil {
 		err = workspace.CheckGitFloor(out)
 	}
 	if err != nil {
-		return doctorCheck{Name: name, Err: err, Advisory: true,
-			Fix: "upgrade git to " + workspace.GitFloor + " or later (Homebrew: `brew install git`); until then a request whose stacked pull request needs a restack parks"}
+		return doctorCheck{Name: name, Err: err,
+			Fix: "upgrade git to " + workspace.GitFloor + " or later: `brew install git` on macOS, then make sure it is first on PATH; the distribution's newer git on Linux. Until then a build is refused before it starts"}
 	}
 	return doctorCheck{Name: name}
 }
