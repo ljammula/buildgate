@@ -310,7 +310,8 @@ func doctorFixRepository(workspace, targetRepo string) string {
 // detectRoot (the repository) and created in installDir (the candidate
 // directory, never the repository), exclusively (writeFactoryYMLExclusive)
 // and never through a symlinked directory. With no verifyCommand, a
-// proposal's verify_command and setup lines head the file.
+// proposal's verify_command and setup lines head the file; a proposal that
+// would change any other key is refused.
 func writeDraftedFactoryYML(detectRoot, installDir, verifyCommand string, proposal *factoryProposal) error {
 	path := filepath.Join(installDir, projectconfig.FileName)
 	if err := rejectSymlinkedAncestor(installDir, path); err != nil {
@@ -318,7 +319,13 @@ func writeDraftedFactoryYML(detectRoot, installDir, verifyCommand string, propos
 	}
 	content := factoryYMLWithSandbox(detectRoot, verifyCommand)
 	if verifyCommand == "" && proposal != nil {
-		content = factoryYMLWithProposal(detectRoot, proposal)
+		with := factoryYMLWithProposal(detectRoot, proposal)
+		// The proposal may set verify_command and setup and nothing else:
+		// every other key is the one the factory drafts without it.
+		if err := otherKeysEqual([]byte(with), []byte(content)); err != nil {
+			return fmt.Errorf("the proposal's lines %w", err)
+		}
+		content = with
 	}
 	return writeFactoryYMLExclusive(path, content)
 }

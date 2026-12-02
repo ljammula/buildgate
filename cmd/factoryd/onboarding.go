@@ -191,6 +191,9 @@ type onboarding struct {
 	// and repairCommit the last commit a repair made.
 	repairLogs   []string
 	repairCommit string
+	// approvedYML is the .factory.yml candidate the operator approved, which
+	// a repair revises in place, and lastRevision the last revision written.
+	approvedYML, lastRevision []byte
 }
 
 func newOnboarding(dp *deps, cfg onboardingConfig, p *quickstartPrompter, w io.Writer) *onboarding {
@@ -334,7 +337,7 @@ func (o *onboarding) draftJob(ctx context.Context, agents, propose bool) (*facto
 	in := o.cfg.Agents
 	in.Workspace, in.InstallDir = o.repo, o.candidateDir()
 	in.Propose, in.ProposalOnly = propose, !agents
-	res, err := o.runDraftJob(ctx, in)
+	res, err := o.runDraftJob(ctx, in, nil)
 	if err == nil && propose && res.Proposal == nil {
 		// The job ran and left no usable proposal: ask once more, for the
 		// proposal alone (AGENTS.md is already installed in the candidate),
@@ -343,7 +346,7 @@ func (o *onboarding) draftJob(ctx context.Context, agents, propose bool) (*facto
 		fmt.Fprintf(o.w, "Asking again for a verify command for %s: %s\n", projectconfig.FileName, res.ProposalProblem)
 		retry := in
 		retry.ProposalOnly, retry.ProposalFeedback = true, res.ProposalProblem
-		res, err = o.runDraftJob(ctx, retry)
+		res, err = o.runDraftJob(ctx, retry, nil)
 		agents = false // AGENTS.md is drafted: only the proposal can fail now
 	}
 	switch {

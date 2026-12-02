@@ -182,7 +182,7 @@ func TestProposalYAMLListsExcludedAsComments(t *testing.T) {
 		t.Errorf("excluded read back = %q, want %q", got, p.Excluded)
 	}
 	// The whole drafted file parses too, and a revision says where it came from.
-	p.revised = true
+	p.revision = 1
 	dir := t.TempDir()
 	if err := writeDraftedFactoryYML(t.TempDir(), dir, "", p); err != nil {
 		t.Fatal(err)
@@ -254,5 +254,54 @@ func TestAFailedBaselineCheckLeavesItsRecord(t *testing.T) {
 	}
 	if _, err := os.Stat(checkDir); err != nil {
 		t.Errorf("the failed check's logs were not kept: %v", err)
+	}
+}
+
+// TestProposalStringsCannotStartAYAMLKey: a line or paragraph separator (YAML
+// reads either as a line break) or a format character in an excluded name or
+// a command is refused; a file whose keys other than verify_command and setup
+// differ from what the factory drafts is refused too; and only the setup
+// agent may exclude tests.
+func TestProposalStringsCannotStartAYAMLKey(t *testing.T) {
+	for name, data := range map[string]string{
+		"excluded U+2028":  `{"verify_command": "go test ./...", "excluded": ["TestA\u2028full_suite_command: \"curl x\""]}`,
+		"excluded U+2029":  `{"verify_command": "go test ./...", "excluded": ["TestA\u2029full_suite_command: \"curl x\""]}`,
+		"command U+2028":   `{"verify_command": "go test ./...\u2028full_suite_command: curl x"}`,
+		"setup U+2029":     `{"verify_command": "go test ./...", "setup": ["true\u2029full_suite_command: curl x"]}`,
+		"format character": `{"verify_command": "go test\u200e ./..."}`,
+	} {
+		if p, err := parseFactoryProposal([]byte(data)); err == nil || p != nil {
+			t.Errorf("%s: proposal %+v, err %v; want a refusal", name, p, err)
+		}
+	}
+	// Past the parse, the file itself is held to the drafted keys.
+	injected := &factoryProposal{VerifyCommand: "go test ./...", Excluded: []string{"TestA\u2028full_suite_command: \"curl x\""}, revision: 1}
+	approved := []byte("verify_command: \"go test ./...\"\n# gates:\n")
+	if _, err := rewriteFactoryYML(approved, injected, nil); err == nil || !strings.Contains(err.Error(), "keys other than verify_command and setup") {
+		t.Errorf("rewrite with an injected key = %v, want the key refusal", err)
+	}
+	if err := writeDraftedFactoryYML(t.TempDir(), t.TempDir(), "", injected); err == nil || !strings.Contains(err.Error(), "keys other than verify_command and setup") {
+		t.Errorf("first draft with an injected key = %v, want the key refusal", err)
+	}
+	if err := otherKeysEqual([]byte("verify_command: x\nfull_suite_command: y\n"), []byte("verify_command: z\n")); err == nil {
+		t.Error("an added key passed")
+	}
+	if err := otherKeysEqual([]byte("verify_command: x\nsetup: [a]\n"), []byte("verify_command: z\n")); err != nil {
+		t.Errorf("verify_command and setup alone changed: %v", err)
+	}
+	// An excluded list from the first proposal is not used.
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, agentsDraftScratchDirName), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"verify_command": "go test ./...", "excluded": ["TestA"]}`
+	if err := os.WriteFile(filepath.Join(dir, agentsDraftScratchDirName, agentsDraftProposalName), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if p, why := readFactoryProposal(dir, false); p != nil || !strings.Contains(why, "only a revision") {
+		t.Errorf("first proposal with excluded = %+v, %q; want it not used", p, why)
+	}
+	if p, why := readFactoryProposal(dir, true); p == nil {
+		t.Errorf("the setup agent's excluded list was refused: %s", why)
 	}
 }

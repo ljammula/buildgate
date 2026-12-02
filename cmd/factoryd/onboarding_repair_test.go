@@ -221,7 +221,7 @@ func TestOnboardingRepairStopsAtTheBudget(t *testing.T) {
 	f.onBaseline = func() { clock = clock.Add(8 * time.Minute) }
 	f.scriptBaselines(false, false, false, false)
 	_, err := f.runInteractive(cfg, "y\n")
-	f.requireRepairStopped(err, "its 15-minute budget is spent")
+	f.requireRepairStopped(err, "under 2 minutes of its 15-minute budget were left")
 	launches := f.repairLaunches()
 	if len(launches) != 2 || len(f.baseline) != 3 {
 		t.Fatalf("%d setup agent launches, %d checks; want 2 and 3", len(launches), len(f.baseline))
@@ -245,6 +245,15 @@ func TestOnboardingRepairStopsAfterThreeTries(t *testing.T) {
 		if dir := filepath.Join(f.dataDir, baselineChecksDir, fmt.Sprintf("check-%d", n)); !strings.Contains(f.out.String(), dir) {
 			t.Errorf("output does not name %s", dir)
 		}
+	}
+	// The approved candidate is put back; the last revision is kept beside it.
+	kept, err := os.ReadFile(filepath.Join(f.candidateDir(), projectconfig.FileName))
+	if err != nil || !strings.Contains(string(kept), `verify_command: "python3 -m pytest -q"`) || factoryYMLRevision(kept) != 0 {
+		t.Errorf("kept candidate = %s, %v; want the approved one", kept, err)
+	}
+	last := filepath.Join(f.candidateDir(), onboardingLastRevisionName)
+	if body, err := os.ReadFile(last); err != nil || factoryYMLRevision(body) != 3 || !strings.Contains(f.out.String(), last) {
+		t.Errorf("last revision %s = %q, %v; want revision 3, named in the output", last, body, err)
 	}
 }
 
@@ -292,44 +301,52 @@ func TestOnboardingRepairNeverPushesBeforeTheFinalApproval(t *testing.T) {
 			t.Errorf("output lacks %q:\n%s", want, f.out)
 		}
 	})
-	t.Run("hash mode", func(t *testing.T) {
-		f, cfg := repairOnboarding(t, revisionA)
-		f.scriptBaselines(false, true, true)
-		if _, err := f.run(cfg); err != nil {
-			t.Fatal(err)
-		}
-		first := f.printedHash()
-		f.opener.err = errors.New("refused: no pull request before the final approval")
-		cfg.ApproveHash = first
-		f.out.Reset()
-		out, err := f.run(cfg)
-		if err != nil || out.Approved || out.PRURL != "" {
-			t.Fatalf("approving run: outcome %+v, err %v", out, err)
-		}
-		if f.opener.called || f.pushes != 0 || f.branchExists() {
-			t.Fatal("the revision was pushed or proposed under the first candidate's hash")
-		}
-		revised := f.lastPrintedHash()
-		if revised == first || !strings.Contains(f.out.String(), "The setup agent changed verify_command/setup") {
-			t.Fatalf("revised hash %s, first %s:\n%s", revised, first, f.out)
-		}
-		f.opener.err = nil
-		cfg.ApproveHash = revised
-		out, err = f.run(cfg)
-		if err != nil || out.PRURL == "" {
-			t.Fatalf("rerun with the revised hash: outcome %+v, err %v", out, err)
-		}
-		if len(f.baseline) != 3 || argAfter(f.baseline[2], "-baseline-commit") != out.Commit {
-			t.Errorf("baseline checks = %v; want one more on the approved revision's commit", f.baseline)
-		}
-		committed, _, err := projectconfig.LoadAt(f.repo, out.Commit)
-		if err != nil || committed.VerifyCommand != "python3 -m pytest -q -p no:cacheprovider" {
-			t.Errorf("committed .factory.yml = %+v, %v", committed, err)
-		}
-		if n := len(f.repairLaunches()); n != 1 {
-			t.Errorf("%d setup agent launches, want 1", n)
-		}
-	})
+	t.Run("hash mode", repairInHashMode)
+}
+
+// repairInHashMode: under -approve-onboarding with the first candidate's
+// hash, the revision that passed prints its own hash and opens nothing; the
+// rerun with that hash opens the pull request for exactly those bytes.
+func repairInHashMode(t *testing.T) {
+	f, cfg := repairOnboarding(t, revisionA)
+	f.scriptBaselines(false, true, true)
+	if _, err := f.run(cfg); err != nil {
+		t.Fatal(err)
+	}
+	first := f.printedHash()
+	f.opener.err = errors.New("refused: no pull request before the final approval")
+	cfg.ApproveHash = first
+	f.out.Reset()
+	out, err := f.run(cfg)
+	if err != nil || out.Approved || out.PRURL != "" {
+		t.Fatalf("approving run: outcome %+v, err %v", out, err)
+	}
+	if f.opener.called || f.pushes != 0 || f.branchExists() {
+		t.Fatal("the revision was pushed or proposed under the first candidate's hash")
+	}
+	revised := f.lastPrintedHash()
+	if revised == first || !strings.Contains(f.out.String(), "The setup agent changed verify_command/setup") {
+		t.Fatalf("revised hash %s, first %s:\n%s", revised, first, f.out)
+	}
+	f.opener.err = nil
+	cfg.ApproveHash = revised
+	out, err = f.run(cfg)
+	if err != nil || out.PRURL == "" {
+		t.Fatalf("rerun with the revised hash: outcome %+v, err %v", out, err)
+	}
+	if len(f.baseline) != 3 || argAfter(f.baseline[2], "-baseline-commit") != out.Commit {
+		t.Errorf("baseline checks = %v; want one more on the approved revision's commit", f.baseline)
+	}
+	committed, _, err := projectconfig.LoadAt(f.repo, out.Commit)
+	if err != nil || committed.VerifyCommand != "python3 -m pytest -q -p no:cacheprovider" {
+		t.Errorf("committed .factory.yml = %+v, %v", committed, err)
+	}
+	if n := len(f.repairLaunches()); n != 1 {
+		t.Errorf("%d setup agent launches, want 1", n)
+	}
+	if !strings.Contains(f.opener.calledBody, "revised 1 time(s) by the setup agent") || out.RepairTries != 1 {
+		t.Errorf("repair tries %d; pull request body:\n%s", out.RepairTries, f.opener.calledBody)
+	}
 }
 
 // TestOnboardingRepairKeepsTheApprovedSandboxBlock: every revision's commit
@@ -358,26 +375,64 @@ func TestOnboardingRepairKeepsTheApprovedSandboxBlock(t *testing.T) {
 			t.Error("the revision's commit carries another sandbox block than the approved one")
 		}
 	})
-	t.Run("changed", func(t *testing.T) {
+	t.Run("edited by the operator", func(t *testing.T) {
 		f := newOnboardingFixture(t, npm)
 		setTestRouteKey(t, "REQUEST_JOB_ROLE_TEST_KEY", "sk-test")
 		f.seedAgents(onboardingTestAgents)
 		edited := strings.Replace(factoryYMLWithSandbox(f.repo, "npm test"), `install: ["npm ci"]`, `install: ["npm ci --no-audit"]`, 1)
+		edited += "# kept: the operator's own note\nfull_suite_command: \"npm run test:all\"\n"
 		if !strings.Contains(edited, "--no-audit") {
 			t.Fatalf("no install line to edit:\n%s", edited)
 		}
 		if err := os.WriteFile(filepath.Join(f.candidateDir(), projectconfig.FileName), []byte(edited), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		f.launchWrites(map[string]string{agentsDraftProposalName: `{"verify_command": "npm test", "setup": ["npm rebuild"]}`})
+		f.launchWrites(map[string]string{agentsDraftProposalName: `{"verify_command": "npm test -- --runInBand", "setup": ["npm rebuild"]}`})
 		f.scriptBaselines(false, true)
-		_, err := f.runInteractive(f.config(), "y\n")
-		f.requireRepairStopped(err, "its revision would change the approved sandbox: block")
-		if got, _ := os.ReadFile(filepath.Join(f.candidateDir(), projectconfig.FileName)); string(got) != edited {
-			t.Errorf("the approved candidate was not put back:\n%s", got)
+		out, err := f.runInteractive(f.config(), "y\ny\n")
+		if err != nil || out.PRURL == "" {
+			t.Fatalf("outcome %+v, err %v\n%s", out, err, f.out)
 		}
-		if len(f.baseline) != 1 {
-			t.Errorf("baseline checks = %d, want only the first: a changed block is never checked", len(f.baseline))
+		first := argAfter(f.baseline[0], "-baseline-commit")
+		if blockAt(f, first) != blockAt(f, out.Commit) {
+			t.Error("the operator's edited sandbox block did not survive the revision")
+		}
+		got := f.git("show", out.Commit+":"+projectconfig.FileName) + "\n"
+		for _, line := range strings.SplitAfter(edited, "\n") {
+			if strings.HasPrefix(line, "verify_command:") || line == "" {
+				continue
+			}
+			if !strings.Contains(got, line) {
+				t.Errorf("the approved line %q is not in the revision:\n%s", line, got)
+			}
+		}
+		if !strings.Contains(got, `verify_command: "npm test -- --runInBand"`) {
+			t.Errorf("the revision's verify_command is missing:\n%s", got)
+		}
+		// The second approval shows the change against the approved bytes.
+		for _, want := range []string{"--- a/.factory.yml (approved)", `-verify_command: "npm test"`, `+verify_command: "npm test -- --runInBand"`, ` full_suite_command: "npm run test:all"`} {
+			if !strings.Contains(f.out.String(), want) {
+				t.Errorf("the revision's diff lacks %q:\n%s", want, f.out)
+			}
+		}
+	})
+	t.Run("a commit with another block", func(t *testing.T) {
+		f := newOnboardingFixture(t, npm)
+		flow := newOnboarding(f.dp, f.config(), newQuickstartPrompter(strings.NewReader("")), f.out)
+		flow.repo, flow.key = f.repo, f.key()
+		approved, err := projectconfig.Parse([]byte(factoryYMLWithSandbox(f.repo, "npm test")))
+		if err != nil || approved.Sandbox == nil {
+			t.Fatalf("no drafted block: %v", err)
+		}
+		f.git("checkout", "-q", "-b", "other")
+		other := strings.Replace(factoryYMLWithSandbox(f.repo, "npm test"), `install: ["npm ci"]`, `install: ["npm ci --no-audit"]`, 1)
+		if err := os.WriteFile(filepath.Join(f.repo, projectconfig.FileName), []byte(other), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		f.git("add", projectconfig.FileName)
+		f.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "other block")
+		if flow.sameSandboxBlock(f.git("rev-parse", "HEAD"), approved.Sandbox) {
+			t.Error("a commit with another sandbox block passed as the approved one")
 		}
 	})
 }
@@ -535,5 +590,107 @@ func TestRepairInputHoldsOnlyTheRecordAndASanitizedTail(t *testing.T) {
 	}
 	if string(staged) == "" || !strings.Contains(string(staged), `"verify_command": "go test ./..."`) || strings.Contains(string(staged), "ticket words") {
 		t.Errorf("staged repair.json:\n%.300s", staged)
+	}
+}
+
+// TestRepairRepeatIsTheSameFile: two revisions that write the same file are
+// one, however their setup lists the workspaces install the file already
+// has; another command is not a repeat.
+func TestRepairRepeatIsTheSameFile(t *testing.T) {
+	approved := []byte("verify_command: \"npm test\"\nsetup:\n  - \"npm ci\"\n  - \"npm run build\"\n# gates:\n")
+	r := &revisions{approved: approved, extra: []string{"npm ci"}}
+	key := func(p factoryProposal) string {
+		k, err := r.repeatKey(&p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+	base := key(factoryProposal{VerifyCommand: "npm test", Setup: []string{"npm ci", "npm run build"}})
+	if key(factoryProposal{VerifyCommand: "npm test", Setup: []string{"npm run build"}}) != base {
+		t.Error("a revision that writes the approved file again is not a repeat")
+	}
+	if key(factoryProposal{VerifyCommand: "npm test -- --ci", Setup: []string{"npm run build"}}) == base {
+		t.Error("another verify command is taken for a repeat")
+	}
+}
+
+// TestOnboardingRepairProxyIsNarrowedToTheApprovedBlock: the setup agent's
+// registry proxy has only the approved sandbox: block's registries, as the
+// baseline check's has.
+func TestOnboardingRepairProxyIsNarrowedToTheApprovedBlock(t *testing.T) {
+	f := newOnboardingFixture(t, map[string]string{"package.json": "{}\n", "package-lock.json": "{}\n"})
+	setTestRouteKey(t, "REQUEST_JOB_ROLE_TEST_KEY", "sk-test")
+	f.seedAgents(onboardingTestAgents)
+	f.launchWrites(map[string]string{agentsDraftProposalName: `{"verify_command": "npm test -- --ci"}`})
+	f.scriptBaselines(false, true)
+	if out, err := f.runInteractive(f.config(), "y\ny\n"); err != nil || out.PRURL == "" {
+		t.Fatalf("outcome %+v, err %v", out, err)
+	}
+	launches := f.repairLaunches()
+	if len(launches) != 1 {
+		t.Fatalf("%d setup agent launches, want 1", len(launches))
+	}
+	env := strings.Join(launches[0].Environment, " ")
+	if !strings.Contains(env, "npm_config_registry=") || strings.Contains(env, "PIP_INDEX_URL=") || strings.Contains(env, "GOPROXY=") {
+		t.Errorf("environment = %s; want the npm route alone", env)
+	}
+}
+
+// TestProposingJobRunsWithoutAProxyTheSessionLacks: with no digest-pinned
+// registry_proxy_image, or registry_proxy off, the proposing job and the
+// setup agent run without a registry proxy, and one line says so.
+func TestProposingJobRunsWithoutAProxyTheSessionLacks(t *testing.T) {
+	for name, set := range map[string]func(*onboardingConfig){
+		"no image": func(c *onboardingConfig) { c.Agents.Settings.RegistryProxyImage = "" },
+		"registry_proxy off": func(c *onboardingConfig) {
+			c.Agents.Settings.RegistryProxyConfigured, c.Agents.Settings.RegistryProxy = true, false
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, cfg := repairOnboarding(t, revisionA)
+			set(&cfg)
+			f.scriptBaselines(false, true)
+			if out, err := f.runInteractive(cfg, "y\ny\n"); err != nil || out.PRURL == "" {
+				t.Fatalf("outcome %+v, err %v\n%s", out, err, f.out)
+			}
+			reqs := f.runtime.Requests()
+			if len(reqs) != 2 || len(f.repairLaunches()) != 1 {
+				t.Fatalf("%d launches, %d of the setup agent; want 2 and 1", len(reqs), len(f.repairLaunches()))
+			}
+			for _, req := range reqs {
+				if len(req.Sidecars) != 0 {
+					t.Errorf("sidecars = %+v, want none", req.Sidecars)
+				}
+			}
+			if !strings.Contains(f.out.String(), "The proposing job runs without the registry proxy: ") {
+				t.Errorf("output does not say the job runs without the proxy:\n%s", f.out)
+			}
+		})
+	}
+}
+
+// TestOnboardingRevisionApprovalShowsTheCommittedBytes: the second approval
+// reads the files from the revision's commit; bytes there that do not hash to
+// the checked candidate are refused, and nothing is pushed.
+func TestOnboardingRevisionApprovalShowsTheCommittedBytes(t *testing.T) {
+	f, cfg := repairOnboarding(t, revisionA)
+	f.scriptBaselines(false, true)
+	tamper := false
+	f.onBaseline = func() { tamper = len(f.baseline) == 2 }
+	real := fakeHostOf(f.dp).blobAtCommitFn
+	fakeHostOf(f.dp).blobAtCommitFn = func(ctx context.Context, dir, commit, path string) ([]byte, bool, error) {
+		body, found, err := real(ctx, dir, commit, path)
+		if tamper && path == projectconfig.FileName {
+			body = append(body, []byte("# changed after the check\n")...)
+		}
+		return body, found, err
+	}
+	_, err := f.runInteractive(cfg, "y\ny\n")
+	if err == nil || !strings.Contains(err.Error(), "is not the checked candidate's") {
+		t.Fatalf("err = %v, want the refusal", err)
+	}
+	if f.opener.called || f.pushes != 0 || f.branchExists() {
+		t.Error("a revision whose committed bytes differ was pushed, proposed or left on a branch")
 	}
 }

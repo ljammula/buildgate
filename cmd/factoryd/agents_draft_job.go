@@ -228,7 +228,7 @@ func runAgentsDraftJob(ctx context.Context, in agentsDraftJobInput) (agentsDraft
 		}
 	}
 	if in.Propose {
-		result.Proposal, result.ProposalProblem = readFactoryProposal(draftWorkspace)
+		result.Proposal, result.ProposalProblem = readFactoryProposal(draftWorkspace, in.Repair != nil)
 	}
 	return result, nil
 }
@@ -403,7 +403,9 @@ func installAgentsDraftFrom(worktree, root string, res runner.Result) (bool, err
 // readFactoryProposal reads and parses the proposal the job left in its
 // worktree, through readAgentsDraft (no link out, a regular file, no
 // blocking). A missing or unusable one is nil with the reason in one line.
-func readFactoryProposal(worktree string) (*factoryProposal, string) {
+// An excluded list is taken only from the setup agent (repair): the first
+// proposal has no failed check to exclude tests from.
+func readFactoryProposal(worktree string, repair bool) (*factoryProposal, string) {
 	data, err := readAgentsDraft(worktree, filepath.Join(agentsDraftScratchDirName, agentsDraftProposalName))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, "the drafting model proposed no verify command"
@@ -412,6 +414,9 @@ func readFactoryProposal(worktree string) (*factoryProposal, string) {
 		return nil, "the drafting model's proposal could not be read: " + oneLineAgentsDraftError(err)
 	}
 	p, err := parseFactoryProposal(data)
+	if err == nil && !repair && len(p.Excluded) > 0 {
+		err = errors.New("it excludes tests, which only a revision after a failed baseline check may")
+	}
 	if err != nil {
 		return nil, "the drafting model's proposal is not used: " + oneLineAgentsDraftError(err)
 	}

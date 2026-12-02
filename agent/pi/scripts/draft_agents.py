@@ -46,8 +46,12 @@ PROPOSAL_RETRY_INSTRUCTIONS = prompt_templates.load("draft_agents.proposal_retry
 PROPOSAL_ONLY_INSTRUCTIONS = prompt_templates.load("draft_agents.proposal_only", ("proposal", "context"))
 REPAIR_INSTRUCTIONS = prompt_templates.load(
 	"draft_agents.repair",
-	("verify_command", "setup", "exit_code", "failing", "cause", "setup_failed", "log_tail"),
+	("verify_command", "setup", "exit_code", "cause", "data"),
 )
+
+# The markers that quote the repository's output in the repair prompt; data
+# that holds either is altered so it cannot end or open the quote.
+REPAIR_DATA_MARKERS = ("<<<BASELINE LOG", "BASELINE LOG>>>")
 
 # REPAIR_FIELDS is every key repair.json must hold, with its type.
 REPAIR_FIELDS: dict[str, type] = {
@@ -78,22 +82,34 @@ def load_repair(path: Path) -> dict:
 	return data
 
 
+def neutralise_markers(text: str) -> str:
+	"""text with every repair-prompt marker broken, so it stays inside the quote."""
+	for marker in REPAIR_DATA_MARKERS:
+		text = text.replace(marker, marker.replace("BASELINE LOG", "BASELINE-LOG"))
+	return text
+
+
 def repair_section(repair: dict) -> str:
-	"""The setup agent's part of the prompt for the failed check repair."""
+	"""The setup agent's part of the prompt for the failed check repair: the
+	factory's own fields in the open, everything read from the repository's
+	output (failing test names, the cause's detail, the failed setup command,
+	the log) inside the quote."""
 	failing = ", ".join(str(t) for t in repair["failing_tests"]) or "none named"
 	if repair["failing_count"] > len(repair["failing_tests"]):
 		failing += f" ({repair['failing_count']} in all)"
-	cause = repair["cause"] or "none recognised"
-	if repair["cause_detail"]:
-		cause += f": {repair['cause_detail']}"
+	data = "\n".join((
+		f"failing tests: {failing}",
+		f"cause detail: {repair['cause_detail'] or 'none'}",
+		f"setup command that failed: {repair['setup_failed'] or 'none'}",
+		"log:",
+		repair["log_tail"],
+	))
 	return REPAIR_INSTRUCTIONS.format(
 		verify_command=repair["verify_command"],
 		setup="; ".join(str(c) for c in repair["setup"]) or "none",
 		exit_code=repair["exit_code"],
-		failing=failing,
-		cause=cause,
-		setup_failed=repair["setup_failed"] or "none",
-		log_tail=repair["log_tail"].replace("BASELINE LOG>>>", "BASELINE LOG>>"),
+		cause=repair["cause"] or "none recognised",
+		data=neutralise_markers(data),
 	)
 
 

@@ -33,7 +33,7 @@
         "draft_agents.proposal_only.prompt.md",
         "draft_agents.repair.prompt.md"
       ],
-      "description": "Combines the shared missing-AGENTS.md instructions, the repository workspace, and bounded repository context for the planning-role draft job, with the request for a verify command and setup proposal when the .factory.yml to draft has no verify command (alone when AGENTS.md exists), the reason an earlier run left no usable proposal when it asks again, and, for onboarding's setup agent, the failed baseline check (its commands, structural fields and a delimited, sanitized log tail) to revise the proposal against."
+      "description": "Combines the shared missing-AGENTS.md instructions, the repository workspace, and bounded repository context for the planning-role draft job, with the request for a verify command and setup proposal when the .factory.yml to draft has no verify command (alone when AGENTS.md exists), the reason an earlier run left no usable proposal when it asks again, and, for onboarding's setup agent, the failed baseline check to revise the proposal against: its commands, exit code and cause in the open, and what it read from the repository's output (failing test names, the cause's detail, the failed setup command, the sanitized log tail) between delimiters that data cannot open or close."
     },
     {
       "id": "prompt-source:read-back.context",
