@@ -57,5 +57,5 @@ The stand-ins cover the default request path (`spec_review` ->
 - Throwaway target repo only, never a real project's `main`.
 - One live phase at a time: all model-backed commands share the same
   local model.
-- Docker/colima running; for Phase 2, the Temporal stack too:
-  `docker compose -f docker-compose.temporal.yml up -d`.
+- Docker/colima running; for Phase 2, Temporal too (it needs no Docker):
+  `factoryd doctor -fix` installs and starts it.

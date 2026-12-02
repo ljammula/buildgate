@@ -1,4 +1,4 @@
-.PHONY: checks checks-test test-sharded-test meter-proto with-spinner-test console-walk test vet fmt-check verify verify-live coverage console-test console-build console-build-optional agent-pi-test ci install-prereqs install-prereqs-test live-smoke live-compose live-private-module live-install-cache live-smoke-results live-smoke-test live-round live-round-results live-round-test live-challenge live-challenge-test live-oversize live-oversize-test proving-ground proving-ground-results proving-ground-test baseline baseline-test install temporal-up local-images ghcr-images sandbox-image pifork-image project-sandbox-image meter-image openshell-images registry-proxy-image .local-registry probe-instruction-paths
+.PHONY: checks checks-test test-sharded-test meter-proto with-spinner-test console-walk test vet fmt-check verify verify-live coverage console-test console-build console-build-optional agent-pi-test ci install-prereqs install-prereqs-test live-smoke live-compose live-private-module live-install-cache live-smoke-results live-smoke-test live-round live-round-results live-round-test live-challenge live-challenge-test live-oversize live-oversize-test proving-ground proving-ground-results proving-ground-test baseline baseline-test install local-images ghcr-images sandbox-image pifork-image project-sandbox-image meter-image openshell-images registry-proxy-image .local-registry probe-instruction-paths
 
 # source remains the default for development checkouts. Release users can
 # install the published, digest-pinned images with IMAGE_SOURCE=ghcr.
@@ -31,7 +31,7 @@ BUILD_CA_BUNDLE ?= $(eval export BUILD_CA_BUNDLE := $(shell go run ./cmd/factory
 # DOCKER_CONTEXT that contradicts the config; that refusal stops make. The
 # result is exported, so a sub-make does not ask again.
 FACTORYD_DOCKER_CONTEXT ?= $(eval export FACTORYD_DOCKER_CONTEXT := $(shell go run ./cmd/factoryd docker-context $(if $(FACTORYD_CONFIG),-config "$(firstword $(FACTORYD_CONFIG))") || echo '!'))$(if $(filter !,$(FACTORYD_DOCKER_CONTEXT)),$(error factoryd docker-context failed: see the line above))$(FACTORYD_DOCKER_CONTEXT)
-DOCKER_TARGETS = temporal-up local-images ghcr-images openshell-images .local-registry sandbox-image pifork-image meter-image registry-proxy-image project-sandbox-image
+DOCKER_TARGETS = local-images ghcr-images openshell-images .local-registry sandbox-image pifork-image meter-image registry-proxy-image project-sandbox-image
 $(DOCKER_TARGETS): export DOCKER_CONTEXT = $(FACTORYD_DOCKER_CONTEXT)
 
 # Without the proxy's CA, npm cannot verify the registry; under some Node
@@ -345,31 +345,6 @@ baseline:
 baseline-test:
 	python3 -m unittest scripts/tests/test_baseline.py -v
 
-# Brings up the local Temporal server (docker-compose.temporal.yml:
-# Postgres-backed, `restart: unless-stopped`) so it's already running by
-# the time `factoryd quickstart`/`<run>` looks for it at -temporal-address's
-# default -- best-effort and silently skipped without Docker, same style
-# as console-build-optional above, so `make install` keeps working on a
-# machine that never installed Docker (builds there need a Temporal server of
-# its own). Idempotent: `up -d`
-# against containers already running from the same compose file is a no-op;
-# after a change to a service's definition (a new name for its dynamic
-# config included, but not new content under the same name) it recreates
-# that container, restarting Temporal under any build in flight.
-temporal-up:
-	@if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then \
-		echo "Starting Temporal (docker compose -f docker-compose.temporal.yml up -d)..."; \
-		docker compose -f docker-compose.temporal.yml up -d; \
-		echo "Waiting for Temporal to become ready on localhost:7233..."; \
-		for i in $$(seq 1 60); do \
-			if nc -z 127.0.0.1 7233 2>/dev/null; then echo "Temporal is ready."; exit 0; fi; \
-			sleep 1; \
-		done; \
-		echo "Temporal did not become ready within 60s -- check 'docker compose -f docker-compose.temporal.yml logs temporal'."; \
-	else \
-		echo "Docker not available -- skipping Temporal bring-up (builds need Temporal and will halt until it is running, see USAGE.md, "Temporal: what runs every build")."; \
-	fi
-
 # Resolves the sandbox/meter/registry-proxy images and writes their
 # digest-pinned refs into the session config (factoryd configure-images).
 # IMAGE_SOURCE=source builds from this checkout; IMAGE_SOURCE=ghcr pulls
@@ -434,7 +409,7 @@ ghcr-images:
 # Image builds and automatic project toolchain derivation use BuildKit
 # (RUN --mount, --secret); the legacy builder fails those builds. A Homebrew
 # CLI-only Docker (docker + colima) has no buildx plugin, so check before
-# `install` pulls Temporal or starts a build. Skipped when Docker is absent --
+# `install` starts a build. Skipped when Docker is absent --
 # local-images reports that case itself.
 docker-buildx-check:
 	@if command -v docker >/dev/null 2>&1 && ! docker buildx version >/dev/null 2>&1; then \
@@ -461,7 +436,7 @@ docker-buildx-check:
 # checkout's HEAD instead. The check after install fails the target if the
 # installed binary reports anything else.
 FACTORYD_VERSION = $(shell git rev-parse --short=12 HEAD)$(shell test -z "$$(git status --porcelain --untracked-files=no)" || echo -dirty)
-install: install-prereqs docker-buildx-check temporal-up local-images openshell-images console-build-optional
+install: install-prereqs docker-buildx-check local-images openshell-images console-build-optional
 	scripts/with-spinner.sh "installing factoryd" go install -ldflags "-X buildgate/internal/buildversion.stamped=$(FACTORYD_VERSION)" ./cmd/factoryd
 	@bindir="$$(go env GOBIN)"; [ -n "$$bindir" ] || bindir="$$(go env GOPATH | cut -d: -f1)/bin"; \
 	installed="$$bindir/factoryd"; \

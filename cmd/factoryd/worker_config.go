@@ -133,7 +133,7 @@ func newWorkerFlags() (flags *flag.FlagSet, f workerFlags) {
 	// flag exactly, with the one default (codereview.DefaultPolicy).
 	f.codeReviewPolicy = flags.String("code-review-policy", codereview.DefaultPolicy, "AI code review after every other gate passes: off never runs it, advisory records findings without blocking, required quarantines the run when the review gives no verdict")
 
-	f.temporalAddress = flags.String("temporal-address", "", "Temporal server address. Empty uses localhost:7233 and starts Temporal with Docker if it is down; with FACTORYD_AUTOSTART=0 an address is required.")
+	f.temporalAddress = flags.String("temporal-address", "", "Temporal server address. Empty uses localhost:7233 and starts the pinned Temporal server if it is down; with FACTORYD_AUTOSTART=0 an address is required.")
 	finishFlags(flags)
 	return flags, f
 }

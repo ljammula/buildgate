@@ -14,9 +14,9 @@ import (
 )
 
 // A worker with vm_idle_stop_after set stops buildgate's Docker VM, and the
-// Temporal and OpenShell stacks in it, once nothing has needed it for that
-// long (StopVMWhenIdle). One machine-wide marker file in the Temporal stack
-// directory is the lock, the "no step starts" signal every worker reads
+// OpenShell stack in it, once nothing has needed it for that long
+// (StopVMWhenIdle); Temporal runs on the host and stays up. One machine-wide
+// marker file in the Temporal directory is the lock, the "no step starts" signal every worker reads
 // (VMIdleMarkerPresent) and the record of a stop a later wake undoes.
 const (
 	vmIdleMarkerName = "vm-idle-stop"
@@ -176,7 +176,8 @@ func StopVMWhenIdle(dp Deps, ctx context.Context, w io.Writer, dataDirs []string
 }
 
 // stopStacksAndVM is the stop itself, once the machine was judged idle twice:
-// OpenShell, Temporal, then the VM, and the stopped marker.
+// OpenShell, then the VM, and the stopped marker. Temporal is not in the VM
+// and keeps running.
 func stopStacksAndVM(dp Deps, ctx context.Context, w io.Writer, profile string, dataDirs []string, now func() time.Time) error {
 	var memory uint64
 	if vm, found, err := FindColimaVM(dp, ctx, profile); err == nil && found {
@@ -188,9 +189,6 @@ func stopStacksAndVM(dp Deps, ctx context.Context, w io.Writer, profile string, 
 				return err
 			}
 		}
-	}
-	if _, err := StopTemporal(dp, w); err != nil {
-		return err
 	}
 	others, err := OtherContainers(dp, ctx)
 	if err != nil {
@@ -247,9 +245,9 @@ func checkStillIdle(dp Deps, ctx context.Context, dataDirs []string, now func() 
 }
 
 // WakeVMAfterIdleStop undoes an idle stop (or repairs a partial one): it
-// starts the VM and Temporal's stack (EnsureTemporal), then startRuntime
-// (the OpenShell stack, which must answer), and only then removes the marker, so no step starts
-// before both answer. An error leaves the marker for the next attempt.
+// makes sure Temporal answers (EnsureTemporal), then startRuntime (which
+// starts the VM and the OpenShell stack, which must answer), and only then
+// removes the marker, so no step starts before both answer. An error leaves the marker for the next attempt.
 func WakeVMAfterIdleStop(dp Deps, ctx context.Context, w io.Writer, startRuntime func(context.Context, io.Writer) error) error {
 	if dp.EnsureTemporal(ctx, w) == "" {
 		return errors.New("Temporal did not start")

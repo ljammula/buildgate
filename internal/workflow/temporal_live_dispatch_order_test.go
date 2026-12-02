@@ -18,7 +18,7 @@ import (
 // TestTemporalLiveOneSlotQueueServesWaitingStepsInOrder pins the server
 // setting that makes the worker's one-slot jobs queue first come, first
 // served (matching.numTaskqueueWritePartitions=1, in
-// docker-compose.temporal.yml and scripts/temporal-test-server.sh): steps
+// hostcontrol.TemporalServerArgs and scripts/temporal-test-server.sh): steps
 // queued while the slot is busy run in the order they were scheduled, and a
 // busy workflow's next step, scheduled after them, waits its turn. With the
 // default four write partitions the waiting steps run in random order and the

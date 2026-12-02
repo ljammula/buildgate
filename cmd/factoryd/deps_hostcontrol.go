@@ -55,6 +55,18 @@ func (dp *deps) SpawnWorker(w io.Writer, binaryPath string, configPath string, d
 func (dp *deps) TemporalHealthy(ctx context.Context, addr string) error {
 	return dp.temporal.healthy(ctx, addr)
 }
+func (dp *deps) TemporalServerVersion(ctx context.Context, addr string) (string, error) {
+	return dp.temporal.serverVersion(ctx, addr)
+}
+func (dp *deps) EnsureTemporalBinary(ctx context.Context) (string, error) {
+	return dp.temporal.ensureBinary(ctx)
+}
+func (dp *deps) SpawnTemporal(w io.Writer, binaryPath string, args []string, pidPath string, logPath string) error {
+	return dp.host.spawnTemporal(w, binaryPath, args, pidPath, logPath)
+}
+func (dp *deps) LegacyTemporalContainers(ctx context.Context) []string {
+	return legacyTemporalContainers(ctx, dp)
+}
 
 func (dp *deps) WorkerServiceState(ctx context.Context, path string) string {
 	return doctorCheckWorkerService(ctx, dp, path).Name
@@ -74,6 +86,15 @@ func (impl realTemporal) healthy(ctx context.Context, addr string) error {
 }
 func (impl realTemporal) ensure(ctx context.Context, w io.Writer) string {
 	return hostcontrol.RealEnsure(impl.dp, ctx, w)
+}
+func (impl realTemporal) serverVersion(ctx context.Context, addr string) (string, error) {
+	return realTemporalServerVersion(ctx, addr)
+}
+func (impl realTemporal) ensureBinary(ctx context.Context) (string, error) {
+	return ensureTemporalBinary(ctx)
+}
+func (impl realHost) spawnTemporal(w io.Writer, binaryPath string, args []string, pidPath string, logPath string) error {
+	return hostcontrol.RealSpawnTemporal(impl.dp, w, binaryPath, args, pidPath, logPath)
 }
 func (impl realDocker) colimaBinary() string  { return hostcontrol.RealColimaBinary(impl.dp) }
 func (impl realHost) launchctlBinary() string { return hostcontrol.RealLaunchctlBinary(impl.dp) }

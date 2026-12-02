@@ -22,7 +22,7 @@ Pre-run one full request the day before so you have a request id to fall back on
 - [ ] Docker running (`docker info`); `make install` already built the sandbox/meter/registry-proxy images from source and pulled OpenShell's; the gateway and meter are running (`factoryd doctor -fix`).
 - [ ] A model route: an OpenAI-compatible `/v1` endpoint (e.g. a local model), `ANTHROPIC_API_KEY`, GitHub Copilot, or ChatGPT via a `codex` login. `quickstart` detects a Codex/Copilot/Anthropic login and offers it. See README's model-route table.
 - [ ] `python3`, `git`, `go` on PATH. `gh auth login` only if you want a PR to open (see below).
-- [ ] Temporal needs nothing from you: `make install`, `quickstart`, `submit` and `worker` start it with Docker when it is down, and a run halts if it can't start (builds run only on Temporal; [`USAGE.md`](USAGE.md#temporal-what-runs-every-build)).
+- [ ] Temporal needs nothing from you: `make install`, `quickstart`, `submit` and `worker` start it when it is down, and a run halts if it can't start (builds run only on Temporal; [`USAGE.md`](USAGE.md#temporal-what-runs-every-build)).
 - [ ] The right binary: `which -a factoryd` and `factoryd version`. A stale build earlier on PATH runs fewer `doctor` checks.
 - [ ] `factoryd doctor` prints no failures.
 - [ ] Repo, data dir and config under `$HOME`, not `/tmp` (Docker on macOS often doesn't share `/private/tmp`).

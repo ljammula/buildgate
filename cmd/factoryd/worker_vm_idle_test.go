@@ -395,7 +395,14 @@ func (r *idleRig) withRuntime() {
 func TestVMIdleFailedStopAfterTheStacksStoppedIsUndoneInTheSameTick(t *testing.T) {
 	rig := newIdleRig(t, 30*time.Minute)
 	ctx := context.Background()
-	// A foreign container shows up only once Temporal's stack was stopped.
+	// A foreign container shows up only once the OpenShell stack was stopped.
+	openshell, err := hostcontrol.OpenShellStackPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(openshell, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	fakeTemporalOf(rig.dp).ensureFn = func(context.Context, io.Writer) string { rig.ensured++; return "localhost:7233" }
 	rig.colima = hostcontroltest.NewColima(t, "colima-buildgate", false, "factoryd-local-registry", "someones-db")
 	rig.colima.SetList(t, `{"name":"buildgate","status":"Running","memory":8589934592}`)

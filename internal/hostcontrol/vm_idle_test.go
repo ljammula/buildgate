@@ -40,9 +40,8 @@ func TestStopVMWhenIdleStopsThePinnedBuildgateVMAndRecordsIt(t *testing.T) {
 	if !strings.Contains(f.ColimaCalls(), "stop --profile buildgate") {
 		t.Errorf("colima calls = %q, want a stop of the buildgate profile", f.ColimaCalls())
 	}
-	log, _ := os.ReadFile(f.DockerLog)
-	if !strings.Contains(string(log), "compose -f") || !strings.Contains(string(log), " stop") {
-		t.Errorf("Temporal's stack was not stopped:\n%s", log)
+	if log, _ := os.ReadFile(f.DockerLog); strings.Contains(string(log), "compose") {
+		t.Errorf("a compose stack was stopped, but Temporal no longer runs in Docker:\n%s", log)
 	}
 	m, found, err := ReadVMIdleMarker(idleNow())
 	if err != nil || !found || m.State != VMIdleStopped || m.MemoryBytes != 8<<30 {
@@ -147,17 +146,15 @@ func TestStopVMWhenIdleSecondStopperIsRefused(t *testing.T) {
 	}
 }
 
-func TestWakeVMAfterIdleStopStartsTheVMAndStackThenClearsTheMarker(t *testing.T) {
+func TestWakeVMAfterIdleStopChecksTemporalThenStartsTheRuntimeAndClearsTheMarker(t *testing.T) {
 	t.Setenv(AutostartEnvVar, "1")
 	dp := newFakeDeps(t)
 	f := newColimaFake(dp, t, "colima-buildgate", true)
 	f.SetList(t, `{"name":"buildgate","status":"Stopped","memory":8589934592}`)
 	dp.env["DOCKER_CONTEXT"], dp.env[PinnedDockerContextEnv] = "colima-buildgate", "colima-buildgate"
 	roomyHost(dp)
-	stubTemporalProbe(dp, t, func() bool {
-		log, _ := os.ReadFile(f.DockerLog)
-		return strings.Contains(string(log), "up -d")
-	})
+	// Temporal runs on the host and stayed up through the stop.
+	stubTemporalProbe(dp, t, func() bool { return true })
 	dp.dockerBinaryFn = f.DockerBinary
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	dp.ensureTemporalFn = func(ctx context.Context, w io.Writer) string { return RealEnsure(dp, ctx, w) }
@@ -175,8 +172,8 @@ func TestWakeVMAfterIdleStopStartsTheVMAndStackThenClearsTheMarker(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(f.ColimaCalls(), "start --profile buildgate") {
-		t.Errorf("colima calls = %q, want the VM started", f.ColimaCalls())
+	if strings.Contains(f.ColimaCalls(), "start") {
+		t.Errorf("colima calls = %q: the wake starts the VM through the runtime's own start, not through Temporal", f.ColimaCalls())
 	}
 	if !runtimeStartedWithMarker || VMIdleMarkerPresent() {
 		t.Errorf("runtime started under the marker=%v, marker left=%v: want it removed only after both stacks are up", runtimeStartedWithMarker, VMIdleMarkerPresent())
@@ -264,5 +261,20 @@ func TestStopVMWhenIdleCancelledDuringTheSettleWaitClearsTheMarker(t *testing.T)
 	}
 	if VMIdleMarkerPresent() || strings.Contains(f.ColimaCalls(), "stop") {
 		t.Errorf("marker=%v colima=%q after a cancelled stop", VMIdleMarkerPresent(), f.ColimaCalls())
+	}
+}
+
+// TestVMIdleStopLeavesTemporalRunning: the server runs on the host under the
+// service manager, so stopping the VM does not touch its service.
+func TestVMIdleStopLeavesTemporalRunning(t *testing.T) {
+	dp, _ := idleFake(t, "factoryd-local-registry")
+	dp.serviceManagerFn = func() ServiceManager { return Launchd }
+	dp.launchdServicePIDFn = func(string) (int, bool) { return 4242, true }
+	dp.launchctlFn = func(args ...string) ([]byte, error) {
+		t.Errorf("an idle stop ran launchctl %v", args)
+		return nil, nil
+	}
+	if err := StopVMWhenIdle(dp, context.Background(), io.Discard, nil, idleNow, stillIdle); err != nil {
+		t.Fatalf("StopVMWhenIdle = %v", err)
 	}
 }

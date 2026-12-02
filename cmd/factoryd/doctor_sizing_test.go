@@ -81,9 +81,9 @@ func TestDoctorCheckParallelMemory(t *testing.T) {
 		wantFix  string
 	}{
 		{"fits", 2, "4g", "", "17179869184", "", ""},
-		{"does not fit", 4, "4g", "", "8589934592", "limits add up to 17.5 GiB (4 × 4.0 GiB, 1.5 GiB for Temporal, the gateway, the meter and the registry proxy), Docker has 8.0 GiB -- limits, not measured use", "Docker Desktop: Settings > Resources"},
-		{"sidecars counted with compose services on", 4, "4g", "512m", "8589934592", "limits add up to 18.0 GiB (4 × 4.0 GiB, 1.5 GiB for Temporal, the gateway, the meter and the registry proxy, 1 × 0.5 GiB of compose sidecars)", "Compose sidecars are counted at compose_services_memory per run"},
-		{"one job counts the stack too", 1, "4g", "", "4294967296", "limits add up to 5.5 GiB (1 × 4.0 GiB", "max_parallel_jobs: 1 and sandbox_memory: 2560m fit Docker's 4.0 GiB; or lower max_parallel_jobs"},
+		{"does not fit", 4, "4g", "", "8589934592", "limits add up to 17.1 GiB (4 × 4.0 GiB, 1.1 GiB for the gateway, the meter and the registry proxy), Docker has 8.0 GiB -- limits, not measured use", "Docker Desktop: Settings > Resources"},
+		{"sidecars counted with compose services on", 4, "4g", "512m", "8589934592", "limits add up to 17.6 GiB (4 × 4.0 GiB, 1.1 GiB for the gateway, the meter and the registry proxy, 1 × 0.5 GiB of compose sidecars)", "Compose sidecars are counted at compose_services_memory per run"},
+		{"one job counts the stack too", 1, "4g", "", "4294967296", "limits add up to 5.1 GiB (1 × 4.0 GiB", "max_parallel_jobs: 1 and sandbox_memory: 2560m fit Docker's 4.0 GiB; or lower max_parallel_jobs"},
 		{"the stack fits beside one job", 1, "4g", "", "6442450944", "", ""},
 		{"unparseable", 4, "4g", "", "lots", "parse Docker MemTotal", ""},
 		{"empty memory", 4, "", "", "8589934592", "sandbox_memory is empty: every launch is refused with \"sandbox resource limits are required\"", ""},
@@ -123,7 +123,7 @@ func TestDoctorCheckParallelMemory(t *testing.T) {
 		// serial count (4 × 4 GiB) still warns.
 		s.MaxParallelJobs = 4
 		docker, _ = sizingFake{memTotal: "12884901888"}.install(t)
-		checkSizingRow(t, doctorCheckParallelMemory(realMemDeps(t), context.Background(), docker, s, stats.MemoryPeaks{}, quickTimeouts), "limits add up to 17.5 GiB (4 × 4.0 GiB, 1.5 GiB for Temporal")
+		checkSizingRow(t, doctorCheckParallelMemory(realMemDeps(t), context.Background(), docker, s, stats.MemoryPeaks{}, quickTimeouts), "limits add up to 17.1 GiB (4 × 4.0 GiB, 1.1 GiB for the gateway")
 	})
 	t.Run("a challenger runs after the review where Docker's memory is under jobs x 2 x sandbox_memory", func(t *testing.T) {
 		s := sessionconfig.DefaultSettings()
@@ -148,7 +148,7 @@ func TestDoctorCheckParallelMemory(t *testing.T) {
 		s.MaxParallelJobs, s.SandboxMemory = 2, "4g"
 		s.Roles = &sessionconfig.Roles{Challenger: &sessionconfig.RoleConfig{Model: "m"}}
 		// 9.4 GiB: one job at 4g fits alone, but the review and the
-		// challenger together (2 × 4g + 1.5 GiB) do not.
+		// challenger together (2 × 4g + 1.1 GiB) do not.
 		docker, _ := sizingFake{memTotal: "10093173145"}.install(t)
 		c := doctorCheckParallelMemory(realMemDeps(t), context.Background(), docker, s, stats.MemoryPeaks{}, quickTimeouts)
 		if strings.Contains(c.Fix, "fit Docker's") {

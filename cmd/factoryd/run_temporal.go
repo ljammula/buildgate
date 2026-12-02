@@ -526,9 +526,9 @@ func startRunWorkflow(dp *deps, runCtx context.Context, temporalClient client.Cl
 	if err != nil && workflow.IsInvalidSearchAttributeError(err) {
 		// See workflow.RunSearchAttributes's own doc comment: a dev server
 		// not configured with the three custom search attributes (see
-		// docker-compose.temporal.yml) rejects the start outright. Memo
+		// hostcontrol.TemporalServerArgs) rejects the start outright. Memo
 		// alone never needs registration, so it's kept on the retry.
-		log.Printf("run %s: Temporal server rejected custom search attributes (see docker-compose.temporal.yml for how to register them); retrying without them", opts.ID)
+		log.Printf("run %s: Temporal server rejected custom search attributes (factoryd registers them when it starts the server; a server of your own needs them registered); retrying without them", opts.ID)
 		startOpts.TypedSearchAttributes = temporal.SearchAttributes{}
 		execution, err = temporalClient.ExecuteWorkflow(runCtx, startOpts, workflow.RunWorkflow, runInput)
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,7 +14,6 @@ import (
 	"time"
 
 	"buildgate/internal/hostcontrol"
-	"buildgate/internal/sessionconfig"
 )
 
 // standIn starts a `sleep` as a fake worker/serve. It is reaped in the
@@ -259,12 +259,28 @@ func fakeDockerRecording(dp *deps, t *testing.T) (binary, argvFile string) {
 	return binary, argvFile
 }
 
+// fakeTemporalService makes dp's service manager launchd with the Temporal
+// service running, and records every launchctl call. Call it after
+// stubStopSeams, which answers that no service runs.
+func fakeTemporalService(dp *deps) *[]string {
+	fakeHostOf(dp).serviceManagerFn = func() hostcontrol.ServiceManager { return hostcontrol.Launchd }
+	fakeHostOf(dp).launchdServicePIDFn = func(domain string) (int, bool) {
+		return 4242, strings.HasSuffix(domain, "/"+hostcontrol.TemporalService.Label)
+	}
+	var calls []string
+	fakeHostOf(dp).launchctlFn = func(args ...string) ([]byte, error) {
+		calls = append(calls, strings.Join(args, " "))
+		return nil, nil
+	}
+	return &calls
+}
+
 func TestStopAllStopsEveryProfileThenTemporal(t *testing.T) {
 	dp := newTestDeps(t)
 	stubStopSeams(dp, t)
+	launchctl := fakeTemporalService(dp)
 	f := newProfileFixture(t, "default", "work")
 	t.Setenv("HOME", t.TempDir())
-	_, argvFile := fakeDockerRecording(dp, t)
 	qDefault, qWork := standIn(t), standIn(t)
 	writePIDFile(t, f.roots["default"], "quickstart-queue-run.pid", qDefault.Process.Pid)
 	writePIDFile(t, f.roots["work"], "quickstart-queue-run.pid", qWork.Process.Pid)
@@ -276,16 +292,9 @@ func TestStopAllStopsEveryProfileThenTemporal(t *testing.T) {
 	if !waitDead(t, qDefault.Process.Pid) || !waitDead(t, qWork.Process.Pid) {
 		t.Fatalf("a profile's worker survived -all:\n%s", out.String())
 	}
-	argv, err := os.ReadFile(argvFile)
-	if err != nil {
-		t.Fatalf("docker was not run: %v\n%s", err, out.String())
-	}
-	stack := filepath.Join(sessionconfig.ConfigDir(), "temporal", "docker-compose.yml")
-	if strings.TrimSpace(string(argv)) != "compose -f "+stack+" stop" {
-		t.Errorf("docker argv = %q, want compose -f %s stop", argv, stack)
-	}
-	if _, err := os.Stat(stack); err != nil {
-		t.Errorf("the compose file should be written when absent: %v", err)
+	want := "bootout gui/" + strconv.Itoa(os.Getuid()) + "/" + hostcontrol.TemporalService.Label
+	if len(*launchctl) != 1 || (*launchctl)[0] != want {
+		t.Errorf("launchctl calls = %q, want one %q", *launchctl, want)
 	}
 	if !strings.Contains(out.String(), "temporal: stopped") {
 		t.Errorf("output lacks the temporal line:\n%s", out.String())
@@ -295,9 +304,9 @@ func TestStopAllStopsEveryProfileThenTemporal(t *testing.T) {
 func TestStopAllKeepsTemporalWhileAWorkerIsStillLive(t *testing.T) {
 	dp := newTestDeps(t)
 	stubStopSeams(dp, t)
+	launchctl := fakeTemporalService(dp)
 	f := newProfileFixture(t, "default", "work")
 	t.Setenv("HOME", t.TempDir())
-	_, argvFile := fakeDockerRecording(dp, t)
 	queue := standIn(t)
 	writePIDFile(t, f.roots["work"], "quickstart-queue-run.pid", queue.Process.Pid)
 	writeFreshHeartbeatWithoutAddress(t, f.roots["work"], queue.Process.Pid, "req-1")
@@ -306,8 +315,8 @@ func TestStopAllKeepsTemporalWhileAWorkerIsStillLive(t *testing.T) {
 	if err := stopRun(dp, []string{"-all"}, &out); err == nil {
 		t.Fatalf("want an error while a request is building:\n%s", out.String())
 	}
-	if _, err := os.Stat(argvFile); err == nil {
-		t.Error("Temporal must not be stopped while a worker is live")
+	if len(*launchctl) != 0 {
+		t.Errorf("Temporal must not be stopped while a worker is live: %q", *launchctl)
 	}
 	if !strings.Contains(out.String(), "temporal: not stopped") {
 		t.Errorf("output lacks the temporal refusal:\n%s", out.String())
@@ -317,8 +326,8 @@ func TestStopAllKeepsTemporalWhileAWorkerIsStillLive(t *testing.T) {
 	if err := stopRun(dp, []string{"-all", "-force"}, &out); err != nil {
 		t.Fatalf("stop -all -force: %v\n%s", err, out.String())
 	}
-	if _, err := os.Stat(argvFile); err != nil {
-		t.Error("-force should stop Temporal")
+	if len(*launchctl) != 1 {
+		t.Errorf("-force should stop Temporal: %q", *launchctl)
 	}
 	if !waitDead(t, queue.Process.Pid) {
 		t.Error("-force should stop the building worker")
@@ -334,21 +343,15 @@ func TestStopAllIsExclusiveWithConfigAndDataDir(t *testing.T) {
 	}
 }
 
-func TestStopFailsOnADockerError(t *testing.T) {
+func TestStopFailsWhenTheTemporalServiceWillNotStop(t *testing.T) {
 	dp := newTestDeps(t)
 	stubStopSeams(dp, t)
+	fakeTemporalService(dp)
+	fakeHostOf(dp).launchctlFn = func(...string) ([]byte, error) { return []byte("boom"), errors.New("exit status 5") }
 	newProfileFixture(t, "default")
 	t.Setenv("HOME", t.TempDir())
-	tmp := t.TempDir()
-	binary := filepath.Join(tmp, "docker")
-	if err := writeExecutable(binary, []byte("#!/bin/sh\necho boom >&2\nexit 1\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	prev := dp.docker.dockerBinary()
-	fakeDockerOf(dp).dockerBinaryFn = func() string { return binary }
-	t.Cleanup(func() { fakeDockerOf(dp).dockerBinaryFn = func() string { return prev } })
 	var out bytes.Buffer
 	if err := stopRun(dp, []string{"-all"}, &out); err == nil || !strings.Contains(out.String(), "boom") {
-		t.Errorf("err=%v out=%q, want a failure carrying docker's message", err, out.String())
+		t.Errorf("err=%v out=%q, want a failure carrying launchctl's message", err, out.String())
 	}
 }
