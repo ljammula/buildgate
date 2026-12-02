@@ -332,10 +332,11 @@ the count started over), except one refused because the model route's
 credential is missing or expires too soon, which waits in `resume_review`
 with cause `route_credential`; a read-back that fails halts it, and the poll after
 `factoryd retry` records the push when origin is at the replay run's commit.
-The host's git must be 2.41 or later (the replay reads attributes with `git
---attr-source`): an older one parks the request naming both versions, and
-`factoryd retry` restacks once git is upgraded; `factoryd doctor` warns
-about it. While whether a
+The host's git must be 2.41 or later (every build's size measure and the
+replay read attributes with `git --attr-source`): a build on an older one is
+refused before it starts, an older one parks a restack naming both versions,
+and `factoryd retry` restacks once git is upgraded; `factoryd doctor` fails
+its git row. While whether a
 restack is needed cannot be told (origin cannot be read, or the pull request
 is on ticket N's branch and its run records no `stack_base_sha`), or while an
 interrupted restack cannot be settled (origin or its replay run cannot be

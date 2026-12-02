@@ -35,6 +35,10 @@ for formula in "$@"; do
     colima) cat "$COLIMA_STUB" > "$BIN/colima"; chmod +x "$BIN/colima" ;;
     python) printf '#!/bin/sh\\n' > "$BIN/python3"; chmod +x "$BIN/python3" ;;
     node) printf '#!/bin/sh\\n' > "$BIN/npm"; chmod +x "$BIN/npm" ;;
+    git)
+      dest="$BIN"
+      if [ -n "${BREW_GIT_ELSEWHERE:-}" ]; then dest="$BREW_PREFIX/bin"; mkdir -p "$dest"; fi
+      printf '#!/bin/sh\\necho git version 2.50.1\\n' > "$dest/git"; chmod +x "$dest/git" ;;
     *) printf '#!/bin/sh\\n' > "$BIN/$formula"; chmod +x "$BIN/$formula" ;;
   esac
 done
@@ -140,6 +144,48 @@ class InstallPrereqsTest(unittest.TestCase):
         self.assertEqual(self.brew_calls(), [])
         self.assertEqual(self.colima_calls(), [])
         self.assertEqual(result.stdout, "")
+
+    def old_git(self):
+        self.install("git", "#!/bin/sh\necho 'git version 2.37.1 (Apple Git-137.1)'\n")
+
+    def test_a_git_older_than_2_41_gets_brew_git_on_a_mac(self):
+        self.have(*EVERYTHING)
+        self.old_git()
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.brew_calls(), ["install git"])
+
+    def test_a_git_at_2_41_is_left_alone(self):
+        self.have(*EVERYTHING)
+        self.install("git", "#!/bin/sh\necho 'git version 2.41.0'\n")
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.brew_calls(), [])
+
+    def test_an_old_git_still_first_on_path_prints_the_path_fix(self):
+        self.have(*EVERYTHING)
+        self.old_git()
+        result = self.run_script(BREW_GIT_ELSEWHERE="1")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("older than 2.41", result.stderr)
+        self.assertIn("/bin:", result.stderr)
+        self.assertIn(".zprofile", result.stderr)
+
+    def test_an_old_git_without_homebrew_fails_naming_the_floor(self):
+        self.have(*EVERYTHING, brew=False)
+        self.old_git()
+        result = self.run_script()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("git 2.41 or later", result.stderr)
+
+    def test_linux_names_the_git_floor(self):
+        self.have(*EVERYTHING, brew=False)
+        self.old_git()
+        self.system("Linux")
+        result = self.run_script()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("git 2.41 or later", result.stderr)
+        self.assertEqual(self.brew_calls(), [])
 
     def test_macos_before_12_is_refused_before_anything_is_installed(self):
         self.macos("11.7.10")
