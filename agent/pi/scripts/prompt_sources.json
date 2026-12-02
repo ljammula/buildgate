@@ -29,9 +29,10 @@
       "template_refs": [
         "draft_agents.prompt.md",
         "draft_agents.proposal.prompt.md",
+        "draft_agents.proposal_retry.prompt.md",
         "draft_agents.proposal_only.prompt.md"
       ],
-      "description": "Combines the shared missing-AGENTS.md instructions, the repository workspace, and bounded repository context for the planning-role draft job, with the request for a verify command and setup proposal when the .factory.yml to draft has no verify command (alone when AGENTS.md exists)."
+      "description": "Combines the shared missing-AGENTS.md instructions, the repository workspace, and bounded repository context for the planning-role draft job, with the request for a verify command and setup proposal when the .factory.yml to draft has no verify command (alone when AGENTS.md exists), and the reason an earlier run left no usable proposal when it asks again."
     },
     {
       "id": "prompt-source:read-back.context",

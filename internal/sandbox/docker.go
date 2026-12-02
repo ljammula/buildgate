@@ -2105,6 +2105,7 @@ var HarnessSiblingModules = map[string]bool{
 	"draft_agents.prompt.md":                     true,
 	"draft_agents.proposal.prompt.md":            true,
 	"draft_agents.proposal_only.prompt.md":       true,
+	"draft_agents.proposal_retry.prompt.md":      true,
 	"draft_spec.design_guide.prompt.md":          true,
 	"draft_spec.example_check.prompt.md":         true,
 	"draft_spec.keep_structure.prompt.md":        true,

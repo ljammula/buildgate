@@ -318,7 +318,7 @@ func writeDraftedFactoryYML(detectRoot, installDir, verifyCommand string, propos
 	}
 	content := factoryYMLWithSandbox(detectRoot, verifyCommand)
 	if verifyCommand == "" && proposal != nil {
-		content = proposal.yaml() + content
+		content = factoryYMLWithProposal(detectRoot, proposal)
 	}
 	return writeFactoryYMLExclusive(path, content)
 }

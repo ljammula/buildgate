@@ -20,6 +20,7 @@ import (
 	"buildgate/internal/release"
 	"buildgate/internal/requestdriver"
 	"buildgate/internal/requestsubmit"
+	"buildgate/internal/sandbox"
 	"buildgate/internal/sandbox/sandboxtest"
 	wsisolation "buildgate/internal/workspace"
 )
@@ -1122,14 +1123,63 @@ func TestOnboardingRefusedDraftAsksTheModelAgainOnTheNextRun(t *testing.T) {
 		t.Fatalf("second run: %v", err)
 	}
 	reqs := f.runtime.Requests()
-	if len(reqs) != 2 {
-		t.Fatalf("%d model jobs, want a second one asking for the proposal again", len(reqs))
+	if len(reqs) != 3 {
+		t.Fatalf("%d model jobs, want the first run's two and a third asking for the proposal again", len(reqs))
 	}
-	if command := strings.Join(reqs[1].Command, " "); strings.Contains(command, "--out ") || !strings.Contains(command, "--proposal-out ") {
+	if command := strings.Join(reqs[2].Command, " "); strings.Contains(command, "--out ") || !strings.Contains(command, "--proposal-out ") {
 		t.Errorf("second job command = %s, want the proposal alone: the AGENTS.md candidate is kept", command)
 	}
 	if !strings.Contains(f.out.String(), `+verify_command: "python3 -m pytest -q"`) || !strings.Contains(f.out.String(), "candidate sha256: ") {
 		t.Errorf("second run output:\n%s\nwant the proposal offered for approval", f.out)
+	}
+}
+
+// TestOnboardingAsksForAProposalOnceMoreWithTheReason: a job that succeeded
+// and left no proposal is run once more, for the proposal alone, and told why
+// the first left none; the AGENTS.md the first drafted is not drafted again.
+func TestOnboardingAsksForAProposalOnceMoreWithTheReason(t *testing.T) {
+	f, cfg := proposalOnboarding(t, pythonRepoFiles, nil)
+	launches := 0
+	first := draftJobWrites(t, map[string]string{"AGENTS.md": onboardingTestAgents})
+	second := draftJobWrites(t, map[string]string{agentsDraftProposalName: testProposal})
+	f.runtime.Run = func(req sandbox.SandboxRequest) {
+		launches++
+		if launches == 1 {
+			first(req)
+			return
+		}
+		second(req)
+	}
+	if _, err := f.run(cfg); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	reqs := f.runtime.Requests()
+	if len(reqs) != 2 {
+		t.Fatalf("%d model jobs, want the job and one more for the proposal", len(reqs))
+	}
+	one, two := strings.Join(reqs[0].Command, " "), strings.Join(reqs[1].Command, " ")
+	if !strings.Contains(one, "--out ") || strings.Contains(one, "--proposal-feedback") {
+		t.Errorf("first job command = %s, want AGENTS.md and no feedback", one)
+	}
+	if strings.Contains(two, "--out ") || !strings.Contains(two, "--proposal-out ") || !strings.Contains(two, "--proposal-feedback the drafting model proposed no verify command") {
+		t.Errorf("second job command = %s, want the proposal alone with the reason", two)
+	}
+	if !strings.Contains(f.out.String(), `+verify_command: "python3 -m pytest -q"`) {
+		t.Errorf("output lacks the second job's proposal:\n%s", f.out)
+	}
+}
+
+// TestOnboardingDoesNotRetryAFailedDraftJob: a job that exited non-zero (a
+// timeout or a route failure ends the same way) is not asked again.
+func TestOnboardingDoesNotRetryAFailedDraftJob(t *testing.T) {
+	f, cfg := proposalOnboarding(t, pythonRepoFiles, nil)
+	f.seedAgents(onboardingTestAgents)
+	f.runtime.Lines, f.runtime.ExitCode = []string{"draft_agents: agent timed out after 10 minutes"}, 2
+	if _, err := f.run(cfg); err == nil {
+		t.Fatal("a run with no proposal was not refused")
+	}
+	if n := len(f.runtime.Requests()); n != 1 {
+		t.Errorf("%d model jobs, want one: a failed job is not retried", n)
 	}
 }
 

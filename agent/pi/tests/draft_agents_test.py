@@ -147,9 +147,22 @@ def test_run_draft_for_the_proposal_alone_writes_no_agents_file(tmp_path: Path, 
 	assert not (workspace / draft_agents.DRAFT_RELATIVE_PATH).exists()
 
 
-def test_run_draft_for_the_proposal_alone_fails_when_none_is_written(tmp_path: Path, monkeypatch, capsys) -> None:
+def test_retry_prompt_carries_reason(tmp_path: Path) -> None:
+	reason = "the drafting model proposed no verify command"
+	prompt = draft_agents.build_prompt(
+		"Write AGENTS.md.", tmp_path, None, draft_agents.PROPOSAL_RELATIVE_PATH, proposal_feedback=reason,
+	)
+	assert reason in prompt
+	assert str(draft_agents.PROPOSAL_RELATIVE_PATH) in prompt
+	plain = draft_agents.build_prompt("Write AGENTS.md.", tmp_path, None, draft_agents.PROPOSAL_RELATIVE_PATH)
+	assert reason not in plain
+	assert "`command -v <name>`" in plain and "`tox`" in plain
+
+
+def test_proposal_only_without_file_exits_zero(tmp_path: Path, monkeypatch) -> None:
 	workspace = tmp_path / "repo"
 	workspace.mkdir()
+	proposal_out = tmp_path / "p.json"
 	monkeypatch.setattr(draft_agents.build_app, "sh", _fake_agent_writing(workspace, {}, []))
-	assert draft_agents.run_draft(workspace, _instructions(tmp_path), None, 1, adapter=_Adapter(), proposal_out=tmp_path / "p.json") == 2
-	assert "wrote no verify command proposal" in capsys.readouterr().err
+	assert draft_agents.run_draft(workspace, _instructions(tmp_path), None, 1, adapter=_Adapter(), proposal_out=proposal_out) == 0
+	assert not proposal_out.exists()
