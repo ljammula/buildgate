@@ -91,12 +91,6 @@ stderr: flag provided but not defined: -zz-not-a-flag
 stderr: Usage: factoryd reset-stop-line [flags]
 stderr:   Clear a repository's stop line
 
-$ factoryd override-rate -zz-not-a-flag
-exit 1
-stderr: flag provided but not defined: -zz-not-a-flag
-stderr: Usage: factoryd override-rate [flags]
-stderr:   Report how many accepted runs needed an override
-
 $ factoryd check-ticket -zz-not-a-flag
 exit 1
 stderr: flag provided but not defined: -zz-not-a-flag

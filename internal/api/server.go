@@ -172,10 +172,8 @@ type ProjectCheckResponse struct {
 // and got a real, reportable answer.
 type ProjectChecker func(context.Context, ProjectCheckRequest) (ProjectCheckResponse, error)
 
-// ProjectStats is GET /projects/{project}/stats's response: the same
-// acceptance-rate/override-rate numbers `factoryd override-rate` already
-// computes (CLI-only, repo-wide, not project-scoped), promoted to a
-// per-project figure a team lead can actually decide on.
+// ProjectStats is GET /projects/{project}/stats's response: a project's
+// acceptance-rate and override-rate figures, which a team lead can decide on.
 // OverrideRatePercent/MedianAcceptedCostMicroUSD are pointers, not zero
 // values, so a project with zero accepted runs (nothing to compute a
 // rate or median against) renders as "no data" rather than a misleading

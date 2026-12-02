@@ -278,56 +278,6 @@ func readReleaseDecision(t *testing.T, dataDir, project, runID string) release.D
 	return decision
 }
 
-// TestIntegrationOverrideRateReportsAcceptedAndOverriddenCounts pins the
-// `factoryd override-rate` subcommand added per the plan's 2026-08-28
-// Opus review: it must count one plainly-accepted run and one
-// accepted-via-override run correctly, and its output must name both.
-func TestIntegrationOverrideRateReportsAcceptedAndOverriddenCounts(t *testing.T) {
-	// not parallel-safe: newFixtureRepo calls testfixture.NewGitRepo, which uses t.Setenv (GIT_CONFIG_GLOBAL/GIT_CONFIG_SYSTEM); t.Setenv forbids t.Parallel on the same test.
-	dataDir := t.TempDir()
-
-	// A plain, unattended acceptance.
-	clean := runFactorydWithSpecFlagsAndDataDir(t, newFixtureRepo(t), "commit", "true", "# fixture spec\nTests-Required: no -- integration fixture doesn't exercise tests_red_on_base\n", "30s", nil, nil, dataDir)
-	if clean.State != run.StateAccepted {
-		t.Fatalf("clean run state = %q, want %q", clean.State, run.StateAccepted)
-	}
-
-	// A run that quarantines on scope, then is overridden to accepted.
-	specContent := "# Ticket: fixture\n\n## Out of scope\n\nAllowed-Files: content.txt\n"
-	quarantined := runFactorydWithSpecFlagsAndDataDir(t, newFixtureRepo(t), "commit_extra", "true", specContent, "30s", nil, nil, dataDir)
-	if quarantined.State != run.StateQuarantined {
-		t.Fatalf("quarantined run state = %q, want %q", quarantined.State, run.StateQuarantined)
-	}
-	overrideCmd := factorydCommand(t, "override",
-		"-run", quarantined.ID,
-		"-data-dir", dataDir,
-		"-by", "operator",
-		"-reason", "reviewed manually: out-of-scope file was benign",
-		"-state", "accepted",
-	)
-	if out, err := overrideCmd.CombinedOutput(); err != nil {
-		t.Fatalf("factoryd override: %v: %s", err, out)
-	}
-
-	rateCmd := factorydCommand(t, "override-rate", "-data-dir", dataDir)
-	out, err := rateCmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("factoryd override-rate: %v: %s", err, out)
-	}
-	got := string(out)
-	for _, want := range []string{
-		"runs recorded: 2",
-		"reached accepted: 2",
-		"accepted via human override: 1",
-		"any override recorded (accepted or not): 1",
-		"override rate among accepted runs: 50%",
-	} {
-		if !strings.Contains(got, want) {
-			t.Errorf("override-rate output = %q, want it to contain %q", got, want)
-		}
-	}
-}
-
 // TestIntegrationOverrideRecordsReleaseDecision is the regression test for
 // a real Codex review finding on PR #45: an override to accepted is
 // exactly the internal/release.MergePolicy.AllowOverrides=true case, but
