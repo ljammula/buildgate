@@ -140,12 +140,6 @@ type WorkerConfig struct {
 	DraftSpecInterpreter    string
 	SpecDraftTimeoutMinutes int
 
-	// ReadBack is the read-back job for a handed-over spec (see
-	// ReadBackRunner), run with the spec-drafting job's script directory,
-	// interpreter and timeout above. Nil leaves every handed-over spec's
-	// read-back unavailable, which spec_review notes.
-	ReadBack ReadBackRunner
-
 	// planTicketsScript/planTicketsInterpreter/planTicketsTimeoutMinutes
 	// mirror draftSpecScript/draftSpecInterpreter/specDraftTimeoutMinutes
 	// above, for the request driver's own plan-drafting job
@@ -190,7 +184,7 @@ type WorkerConfig struct {
 // per-invocation rather than daemon-wide, so they were restored as
 // Tier-1 flags there and are forwarded through this argv like every
 // other Tier-1 field above instead of through cfg.settings.
-// joinInts is ns as a comma-separated list, the form of -challenge-answers.
+// joinInts is ns as a comma-separated list, the form of -challenge-covered.
 func joinInts(ns []int) string {
 	parts := make([]string, len(ns))
 	for i, n := range ns {
@@ -312,7 +306,7 @@ func challengeArgs(entry *QueueEntry) []string {
 	var args []string
 	if entry.Challenge {
 		args = append(args, "-challenge", "-challenge-spec", entry.ChallengeSpecPath,
-			"-challenge-criteria", strconv.Itoa(entry.ChallengeCriteria), "-challenge-answers", joinInts(entry.ChallengeAnswers), "-challenge-covered", joinInts(entry.ChallengeCovered),
+			"-challenge-criteria", strconv.Itoa(entry.ChallengeCriteria), "-challenge-covered", joinInts(entry.ChallengeCovered),
 			"-challenge-approved-sha256", entry.ChallengeApprovedSHA256, "-challenge-approved-bytes", strconv.Itoa(entry.ChallengeApprovedBytes))
 	}
 	if entry.ChallengeHeld != "" {

@@ -106,7 +106,7 @@ func sandboxAttemptMargin(hasRegistryProxy bool, composeReadyTimeout time.Durati
 
 // runSandboxWithRetriesVia launches one sandboxed worker through rt,
 // retrying infrastructure failures. It is the launch of every model job a
-// request runs (drafting, planning, the read-back, the AGENTS.md draft); a
+// request runs (drafting, planning, the AGENTS.md draft); a
 // job whose script then exits non-zero says so with requestJobExitError.
 //
 // extraRunInput, when non-empty, is a second host file copied into the

@@ -3073,7 +3073,6 @@ func quickstartReportRequestState(dataDir, configPath string, r *request.Request
 	case request.StateSpecReview:
 		fmt.Fprintf(w, "Spec drafted for request %s: %s\nReview it, then run: factoryd approve%s %s\n", r.ID, request.SpecPath(dataDir, r.ID), arg, r.ID)
 		printReviewNotes(w, dataDir, r)
-		printReadBack(w, r)
 		return nil
 	case request.StatePlanReview:
 		fmt.Fprintf(w, "Plan drafted for request %s: %s\nReview it, then run: factoryd approve%s %s\n", r.ID, filepath.Join(request.Dir(dataDir, r.ID), "tickets"), arg, r.ID)

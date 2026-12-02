@@ -1862,30 +1862,12 @@ def instructions_diff_block(path: Path | None) -> str:
 	return "\n\n" + INSTRUCTIONS_DIFF.format(touched=touched, diff=neutralise_instructions_diff(text.rstrip("\n"))).removesuffix("\n")
 
 
-# The heading factoryd's criteria file puts before the read-back answers the
-# operator approved with the spec (requestdriver.AnsweredQuestionsHeading,
-# which renders the block after it): the criteria end at its first line.
-SPEC_ANSWERS_HEADING = "# Questions answered at spec review"
-
-
-def _split_criteria_file(path: Path) -> tuple[list[str], str]:
-	"""(criteria lines, answers block) of a criteria file: the lines before
-	the first line equal to SPEC_ANSWERS_HEADING, and that line on, verbatim
-	("" when the file has none)."""
-	lines = path.read_text().splitlines(keepends=True)
-	for index, line in enumerate(lines):
-		if line.rstrip("\r\n") == SPEC_ANSWERS_HEADING:
-			return lines[:index], "".join(lines[index:]).rstrip("\n")
-	return lines, ""
-
-
 def read_acceptance_criteria(path: Path) -> list[str]:
 	"""Returns one criterion per non-empty, non-comment line of path (the
 	approved spec's own numbered acceptance criteria, one per line, e.g.
-	"1. Foo does X"), up to the read-back answers block
-	when the file carries one."""
+	"1. Foo does X")."""
 	criteria = []
-	for line in _split_criteria_file(path)[0]:
+	for line in path.read_text().splitlines():
 		line = line.strip()
 		if line and not line.startswith("#"):
 			criteria.append(line)

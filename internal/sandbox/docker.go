@@ -2118,7 +2118,6 @@ var HarnessSiblingModules = map[string]bool{
 	"plan_tickets.previous_draft.prompt.md":      true,
 	"plan_tickets.prompt.md":                     true,
 	"plan_tickets.scoped_sections.prompt.md":     true,
-	"read_back.prompt.md":                        true,
 	"review.instructions_diff.prompt.md":         true,
 }
 

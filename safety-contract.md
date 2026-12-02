@@ -96,8 +96,8 @@ DNS-rebinding attacker reaching the loopback port through XHR, fetch, or a
 the same user can already forge these headers, or run `factoryd approve`/
 `cancel` directly against the data directory.
 
-Request writes (approve, reject, spec/ticket edits, read-back
-answers, retry, resume, cancel, create;
+Request writes (approve, reject, spec/ticket edits,
+retry, resume, cancel, create;
 `internal/api.Server.authorizeRequestWrite`):
 
 - Without a token, a request is accepted only when all of these hold:
@@ -279,7 +279,7 @@ The credential of a console that is not on the machine (`internal/api`'s
 
 | Property | Rule |
 |---|---|
-| What it opens | The read routes (`authorizeRead`) and the request writes (`authorizeRequestWrite`): create, approve, reject, retry, resume, cancel, the spec and ticket edits, and the read-back answers. A request created with it may carry every field `POST /requests` accepts, a verify command included: it is the operator's credential, and the same holder approves the plan |
+| What it opens | The read routes (`authorizeRead`) and the request writes (`authorizeRequestWrite`): create, approve, reject, retry, resume, cancel, and the spec and ticket edits. A request created with it may carry every field `POST /requests` accepts, a verify command included: it is the operator's credential, and the same holder approves the plan |
 | What it never opens | `POST /runs/{id}/override` (`authorizeOverride` compares against the override token only), the start-class routes (`authorizeStart`), and `POST /mcp` (`serveMCP` compares against the MCP token only). The MCP token and the start token open no gate route |
 | Who needs it | While the gate is on, a request that is not local (`Server.local`, above), or any request once a read token is set, reads only with the gate token or the read token (`gateRequired`), and `/console-config.json` asks the console for the gate token. The console's own files, `/console-config.json` and `/healthz` stay open: the page has to load before it can be given the token |
 | Local use | The gate decides nothing for a local request: it reads and writes as [Console loopback writes](#console-loopback-writes) says |
@@ -418,7 +418,7 @@ follow it, and no means to pass a gate.
 | T-18 | A build edits or replaces a script under `.factory/` that a repository command runs, so a gate judges the build with the build's own script | Every build, verify and gate sandbox mounts `.factory/` read-only from the commit `.factory.yml` was read from; a worktree shape the mount cannot carry halts the run (`factory_dir_failed`) before the sandbox starts | The snapshot's SHA-256 is on each attempt; `.factory/` is a protected path, so a result commit that changes it is refused at release | partial; a script that calls files outside `.factory/` runs the build's copy of them, as `verify_command: make test` does |
 | T-19 | A build plants an instruction in its notes so that it becomes a line of `AGENTS.md` every later agent obeys | The text rule refuses markup, quotes of shell syntax, URLs and anything over one short line; the host renders the line and the whole file; one request changes at most five lines; the operator reads the exact section in the spec at spec review; the release check passes only a byte-equal `AGENTS.md` of mode 100644 under that one name and no other changed file, only while the base still holds the `AGENTS.md` the text was rendered from, and refuses any other run that changes the file of a repository with a memory section or adds the marker text to one without; the memory request's own reviews read the base commit's instructions (SC-019); a reviewer's comment starts no build that rewords a line (SC-020) | A line in force is removed by a memory request (`factoryd memory propose -remove`), or by an ordinary human commit; `factoryd memory off` and the kill switch stop further proposals and the release of a memory request already in flight; the `memory.repositories` switch stops further proposals only | partial; a plausible but wrong line can be approved by a person, and no command a line names is checked |
 | T-20 | A secret, a hostname or a personal path reaches a public repository's `AGENTS.md` through a memory line | The text rule refuses URLs in any form (`//`, `www.`), address-shaped tokens, home paths, absolute paths (outside a quoted command a `/` followed by a letter or `.` unless a letter, digit, `.`, `_` or `/` precedes it; inside one a `/` followed by a letter, `.` or `/` at its start or after a space or `=`), e-mail addresses, any unbroken run of 20 or more characters of `A-Za-z0-9+/_-` that holds at least one letter and at least one digit (key ids, hashes, encoded secrets; a long word, relative path or variable name with no digit passes) and any text secret redaction would change; a repository's candidates, stop marker and proposals are kept under a key of its name and root path, never shared with a repository of the same name, and candidates are collected only from runs recorded against that root; memory is off for a repository until the operator lists it; the operator reads every line at spec review and again on the pull request | The line is removed by a memory request or a human commit; history rewriting is the operator's own action | partial; the rule is pattern-based: a bare internal name, a secret of letters only or digits only, and a path after a character other than a space or `=` inside a command pass it |
-| T-21 | A challenger spends a round on a test of behaviour the spec never asked for or a broken test; a build steers the challenger (through instruction files or text in its diff) into tests that pass vacuously; a challenge file attacks the host or is edited by the build it judges | Each challenge file names, in a structural header, the numbered acceptance criterion or read-back answer it derives from; the factory holds its copy on the host, checks its SHA-256 before each mount, and runs it only in a gate sandbox with no model route on a scratch worktree, by a reproduction runner's per-test report where one covers the file, else by the repository's own `verify_command`'s exit status, and a red result only when two launches agree; the challenger launches with the base commit's instruction files (SC-019) and none of the build's session, handoff or notes; a red challenge starts at most one round and never quarantines (SC-022) | A declined or still-red challenge is listed in the pull request with the build's one-line reason; the person who merges reads it | partial; whether a test really tests the criterion its header cites is not checked; a wrong test costs one round; a vacuous test passes and is committed into the pull request |
+| T-21 | A challenger spends a round on a test of behaviour the spec never asked for or a broken test; a build steers the challenger (through instruction files or text in its diff) into tests that pass vacuously; a challenge file attacks the host or is edited by the build it judges | Each challenge file names, in a structural header, the numbered acceptance criterion it derives from; the factory holds its copy on the host, checks its SHA-256 before each mount, and runs it only in a gate sandbox with no model route on a scratch worktree, by a reproduction runner's per-test report where one covers the file, else by the repository's own `verify_command`'s exit status, and a red result only when two launches agree; the challenger launches with the base commit's instruction files (SC-019) and none of the build's session, handoff or notes; a red challenge starts at most one round and never quarantines (SC-022) | A declined or still-red challenge is listed in the pull request with the build's one-line reason; the person who merges reads it | partial; whether a test really tests the criterion its header cites is not checked; a wrong test costs one round; a vacuous test passes and is committed into the pull request |
 | T-22 | A build edits the CI that judges its pull request, or a check's log plants text to steer the build of a CI round | The CI definition paths are built-in protected paths; a check's log reaches a build only as SC-018 values (one line each, cut, cleaned, quoted as data); only a required check's completed failure starts a round, at most one per check per ticket | A run that changes a CI definition path is denied release; the same required check failing again parks the request in `resume_review` | partial; a file a CI workflow calls (a `Makefile`, a package script) is not protected, as for `.factory/` (T-18); the CI definition paths are a closed list |
 | T-23 | A build shapes its change to read smaller than it is (code in files that match the test patterns, files it marks generated) so an oversized change opens one pull request, or places code of an earlier `pr_order` group under a later group's paths so a mixed change opens one pull request | The size is measured on the host from git numbers only; `test_patterns` and the generated and lock-file lists are read from the commit `.factory.yml` was read from, never the result commit, and git reads no attributes file of the run's commits | The change opens one pull request at its measured size; the person reviewing reads the diff | partial; a file that matches `test_patterns` and holds production code counts as a test; `pr_order` groups are path patterns, so a migration written outside its group's paths ships with the code |
 
@@ -699,7 +699,7 @@ requires a new contract review and an updated machine-checkable test.
   failed gates gave no verdict (below). A challenger job that ends so hands
   over no test: the run goes on without a challenge and the pull request
   names the cause (SC-022). A request's model job (spec drafting,
-  planning; a read-back so refused is a failed read-back) whose launch's ledger gives `provider_quota` fails
+  planning) whose launch's ledger gives `provider_quota` fails
   with that fact in its error (`sandbox.ProviderQuotaError`: the launch's
   route and the provider's times, from the same ledger, never from the
   job's log), and the request waits in `resume_review` from `spec_drafting`
@@ -743,7 +743,7 @@ requires a new contract review and an updated machine-checkable test.
   type, the run halts with the cause and keeps its worktree, and a ticket
   build refused before its run existed, a corrective, PR-review or restack
   round refused before its run existed (uncounted, as any unresolved
-  round), and a spec-drafting, read-back or planning job
+  round), and a spec-drafting or planning job
   wait in `resume_review` with the cause instead of halting, quarantining
   or starting again on the next poll. Before that can happen, the request
   driver checks the routes on the host immediately before the first launch
@@ -768,13 +768,12 @@ requires a new contract review and an updated machine-checkable test.
   printed ends nothing. The holder's own wait may end by itself: the
   factory's one automatic provider-quota resume of a request, a minute after the reset
   time of the refusal that ended its step (the automatic resume, under
-  "Request lifecycle: a lost step waits for a human"). Rounds, a read-back and the challenger are not held
+  "Request lifecycle: a lost step waits for a human"). Rounds and the challenger are not held
   and meet the limit as before. What reaches `resume_review` with the cause is what that check
   does not see: a credential that fails between the check and the launch,
-  the sandbox runtime's budget check, a read-back, and the rounds above. A refused resume of a kept build
-  keeps that build as the one `resume` continues. The read-back otherwise
-  never stops its request, and a resume after it reruns the whole spec
-  drafting pass.
+  the sandbox runtime's budget check, and the rounds above. A refused resume of a kept build
+  keeps that build as the one `resume` continues. A resume of a spec-drafting
+  job reruns the whole spec drafting pass.
   A spec-drafting or planning job whose sandbox does not start
   halts its request. The run halts with the cause
   as its `HaltReasonCode`, a ticket run keeps its worktree (one built on an existing branch
@@ -1081,8 +1080,8 @@ A repository can require that parts of a change ship as separate pull requests, 
     not a containment. It reads the base commit's instruction files (SC-019).
     It is given the approved spec (re-hashed against the hash `spec_review`
     approved), followed, unless every criterion is labelled `AC-<n>` with its
-    own number, by each criterion the factory numbers with its ID, the
-    read-back answers and the list of the diff's changed paths, and no build
+    own number, by each criterion the factory numbers with its ID, and the
+    list of the diff's changed paths, and no build
     session, handoff, agent notes, review finding or build prompt (SC-018). It
     may run its tests in its own sandbox before it hands them over; nothing it
     reports is read as a verdict. A single-ticket `factoryd run` outside a
@@ -1100,8 +1099,7 @@ A repository can require that parts of a change ship as separate pull requests, 
     on the challenge record and checked before each mount; its content is
     never recorded there. A file whose first lines carry no derivation header
     (one fixed header line naming one numbered acceptance criterion of the
-    approved spec, `AC-<n>`, or one numbered read-back answer, that the spec
-    or the answers hold) is held, not run, and is one note in the pull
+    approved spec, `AC-<n>`, that the spec holds) is held, not run, and is one note in the pull
     request; the header is read as a label and a number, never as prose. The
     header also names the file's subject, `subject: <path>[, <path>]` (one to
     three repo-relative paths), the source files the test exercises and a fix
@@ -1125,8 +1123,8 @@ A repository can require that parts of a change ship as separate pull requests, 
     subject rule nor the memory changes a verdict the factory's own gates
     give, and `diff_scope` stays the backstop of every round. A request
     ticket's challenge may cite only a criterion that the ticket or an earlier
-    ticket of the request lists under its `### Acceptance criteria covered`
-    (or an answer): a file whose header cites any other criterion is held and
+    ticket of the request lists under its `### Acceptance criteria covered`:
+    a file whose header cites any other criterion is held and
     not run, with a note, and the challenger is told the covered criteria; a
     ticket whose own coverage cannot be read is not narrowed. A file the shape
     rules refuse is a note naming its rule.
@@ -1525,12 +1523,11 @@ cancelled before an upgrade.
 
 A spec the operator hands over with `factoryd submit -spec-file` and no
 `-plan-dir` is approved by its submission: the request moves from
-`spec_drafting` to `planning` with no read-back job and no `spec_review`, and
+`spec_drafting` to `planning` with no `spec_review`, and
 the one-ticket plan, the factory's plan approval, the build and every gate
 after it are as above. The move is `internal/request.ApproveSpecByFactory`,
 the twin of `ApprovePlanByFactory`, and every condition below must hold; any
-that does not leaves the request on today's path, the read-back and
-`spec_review`, so the factory fails toward the human:
+that does not leaves the request on today's path, `spec_review`, so the factory fails toward the human:
 
 - the spec is as handed over: `SpecImported` and no spec-stage feedback
   (`SpecAsHandedOver`);

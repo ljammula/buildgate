@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """The challenger job: ONE sandboxed launch, ONE agentic model turn that may
 read the repository, write new test files and run them, on a scratch copy of
-the result commit (SC-022). The approved spec (with the operator's read-back
-answers) and the list of changed paths are the only inputs: no build session,
+the result commit (SC-022). The approved spec and the list of changed paths are the only inputs: no build session,
 handoff, agent notes, review finding or build prompt reaches it.
 
 Nothing this script reports is a verdict. The host reads the new files from
@@ -71,7 +70,7 @@ def run_challenge(
 def main() -> int:
 	parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 	parser.add_argument("--workspace", required=True, type=Path)
-	parser.add_argument("--spec", required=True, type=Path, help="The approved spec, with the read-back answers appended.")
+	parser.add_argument("--spec", required=True, type=Path, help="The approved spec, with its numbered acceptance criteria appended.")
 	parser.add_argument("--changed-paths", type=Path, default=None, help="File with one changed path per line.")
 	parser.add_argument("--setup-command", action="append", default=[], help="Repository setup command, run in order before the turn (the build's own flag).")
 	parser.add_argument("--harness", choices=sorted(harness_adapters.ADAPTERS), default="pi", help="Coding agent to drive (see harness_adapters.py).")

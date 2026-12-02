@@ -822,11 +822,3 @@ func TestAnEditedSubmissionApprovedSpecNamesTheSubmissionAndTheRecovery(t *testi
 		t.Errorf("with a person's approval: error = %v, want the re-approve message", err)
 	}
 }
-
-func TestChangedReadBackAnswersOfASubmissionApprovedSpecNameTheSubmission(t *testing.T) {
-	r := &Request{ID: "req-1", SubmittedAt: "2026-09-11T12:00:00Z", ApprovedSHA256: map[string]string{specFileName: "x"}, ApprovedReadBackSHA256: "other"}
-	err := verifyApprovedReadBack(r)
-	if err == nil || !strings.Contains(err.Error(), "since the request was submitted at 2026-09-11T12:00:00Z") || !strings.Contains(err.Error(), "submit it again") {
-		t.Errorf("verifyApprovedReadBack error = %v", err)
-	}
-}

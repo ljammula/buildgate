@@ -50,10 +50,6 @@ func TestDecisionsRefuseALapsedGateAtomically(t *testing.T) {
 		do    func(dataDir string) error
 	}{
 		"approve": {StateSpecReview, func(d string) error { _, err := Approve(d, "req-5", "alice", now, nil, expiry); return err }},
-		"approve shown": {StateSpecReview, func(d string) error {
-			_, err := ApproveShown(d, "req-5", "alice", now, nil, expiry)
-			return err
-		}},
 		"reject": {StatePlanReview, func(d string) error {
 			_, err := RejectAnchored(d, "req-5", "alice", "no", nil, now, expiry)
 			return err

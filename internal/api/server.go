@@ -690,7 +690,6 @@ func NewServer(dataDir string, opts ...Option) *Server {
 	s.mux.HandleFunc("POST /requests/{id}/resume", s.resumeRequest)
 	s.mux.HandleFunc("POST /requests/{id}/cancel", s.cancelRequest)
 	s.mux.HandleFunc("PUT /requests/{id}/spec", s.updateRequestSpec)
-	s.mux.HandleFunc("PUT /requests/{id}/read-back/answers/{qid}", s.answerRequestReadBack)
 	s.mux.HandleFunc("PUT /requests/{id}/tickets/{n}", s.updateRequestTicket)
 	s.mux.HandleFunc("GET /requests/{id}/revisions", s.listRequestRevisions)
 	s.mux.HandleFunc("GET /requests/{id}/revisions/{n}", s.getRequestRevision)
@@ -3782,23 +3781,17 @@ func (s *Server) approveRequest(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	// ApproveShown, not Approve: the API approves what the client displayed
-	// (the CLI path stays unconditional).
-	loaded, err := request.ApproveShown(s.dataDir, id, by, time.Now(), body.ExpectedSHA256, opts...)
+	loaded, err := request.Approve(s.dataDir, id, by, time.Now(), body.ExpectedSHA256, opts...)
 	s.noteGateExpired(id, err)
 	if errors.Is(err, os.ErrNotExist) {
 		writeError(w, http.StatusNotFound, "request not found")
-		return
-	}
-	if errors.Is(err, request.ErrReadBackNotShown) {
-		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
 	// request.ErrIllegalTransition is a precondition failure -- the
 	// request just isn't in a state this call can act on -- not a
 	// malformed request, so it maps to 409 like every other
 	// "the resource changed under you" refusal on this route
-	// (ErrReadBackNotShown, ErrApprovalStale below). Every other
+	// (ErrApprovalStale below). Every other
 	// request.Approve error (a hash mismatch, a bug request's ticket 1
 	// opting out of tests, ...) is still a caller-input/precondition problem, never
 	// an internal failure, so it keeps its prior 400 -- mirrors

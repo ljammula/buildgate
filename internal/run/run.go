@@ -2303,7 +2303,7 @@ type ChallengeFile struct {
 	Path     string `json:"path"`
 	SHA256   string `json:"sha256,omitempty"`
 	HostPath string `json:"host_path,omitempty"`
-	// Criterion is the header's label, "AC-<n>" or "answer-<n>".
+	// Criterion is the header's label, "AC-<n>".
 	Criterion string `json:"criterion,omitempty"`
 	// Subject is the header's `subject:` paths: the source files the test
 	// exercises and a fix would change.

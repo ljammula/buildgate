@@ -120,21 +120,6 @@ func TestAPlanDraftingJobWithNoUsableRouteCredentialWaitsInResumeReview(t *testi
 	wantRouteCredentialWait(t, dataDir, id, request.StatePlanning)
 }
 
-// The read-back otherwise never stops a request; one whose route credential
-// could not be used read nothing that a fresh credential would not, so the
-// request waits for it instead of reaching spec_review without its read-back.
-func TestAReadBackWithNoUsableRouteCredentialWaitsInResumeReview(t *testing.T) {
-	dataDir := t.TempDir()
-	r := requestdrivertest.HandedOverRequest(t, dataDir, requestdrivertest.CanonicalValidSpec)
-	runner := func(context.Context, string, *request.Request, string, requestdriver.WorkerConfig) (*request.ReadBack, *request.SpecEvidence, error) {
-		return nil, nil, errExpiredCredential
-	}
-	if err := requestdriver.AdvanceSpecDrafting(newFakeDeps(t), context.Background(), dataDir, r, readBackConfig(runner), requestdrivertest.FailingSpecDraftRunner(t), time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	wantRouteCredentialWait(t, dataDir, r.ID, request.StateSpecDrafting)
-}
-
 // errRoundCredential is a round's runner refused before its run record
 // existed: runMainWithReady resolved the route's credential first.
 var errRoundCredential = fmt.Errorf("roles.execution: %w", sandbox.RouteCredentialError(errors.New("codex access token expires within the required 6h0m0s margin")))

@@ -20,11 +20,6 @@ export interface ApproveDialogProps extends FlowProps {
    * response for the same request can supply it). Null/absent shows "—".
    */
   readonly costSummary?: CostSummary | null;
-  /**
-   * The read-back questions whose answer box holds text not yet saved: the
-   * dialog warns that the text is not part of this approval.
-   */
-  readonly unsavedAnswers?: readonly string[];
 }
 
 /**
@@ -40,7 +35,6 @@ export interface ApproveDialogProps extends FlowProps {
 export function ApproveDialog({
   request,
   costSummary = null,
-  unsavedAnswers = [],
   open,
   onOpenChange,
   onDone,
@@ -53,7 +47,6 @@ export function ApproveDialog({
         <ApproveBody
           request={request}
           costSummary={costSummary}
-          unsavedAnswers={unsavedAnswers}
           by={by}
           onOpenChange={onOpenChange}
           onDone={onDone}
@@ -66,20 +59,12 @@ export function ApproveDialog({
 interface BodyProps {
   readonly request: RequestSummary;
   readonly costSummary: CostSummary | null;
-  readonly unsavedAnswers: readonly string[];
   readonly by: string;
   readonly onOpenChange: (open: boolean) => void;
   readonly onDone: FlowProps["onDone"];
 }
 
-function ApproveBody({
-  request: latestRequest,
-  costSummary,
-  unsavedAnswers,
-  by,
-  onOpenChange,
-  onDone,
-}: BodyProps) {
+function ApproveBody({ request: latestRequest, costSummary, by, onOpenChange, onDone }: BodyProps) {
   // The approval is bound to what was on screen when the operator pressed
   // Approve. The caller's record can change while this dialog is open (the
   // event stream delivers a redraft), and the operator has not read that
@@ -126,12 +111,6 @@ function ApproveBody({
             formatUsageLines(cost).map((line) => <li key={line}>Usage so far: {line}</li>)
           )}
           <li>Prior rejections: {request.rejections.length}</li>
-          {request.state === "spec_review" && unsavedAnswers.length > 0 ? (
-            <li className="text-tone-danger mt-2">
-              {`Unsaved answer${unsavedAnswers.length === 1 ? "" : "s"} to ${unsavedAnswers.join(", ")}: ` +
-                "not part of this approval and not sent to the build. Save or clear it first, or approve without it."}
-            </li>
-          ) : null}
         </ul>
       }
       confirmLabel="Approve"

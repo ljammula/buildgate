@@ -31,7 +31,7 @@ def failed(message: str) -> subprocess.CompletedProcess:
 class ChallengePromptTests(unittest.TestCase):
 	def test_the_prompt_carries_the_spec_the_paths_and_the_header_rule_and_nothing_else(self):
 		prompt = challenge.challenge_prompt(APPROVED, ["internal/widget/widget.go", "docs/widget.md"])
-		for want in ("1. The widget is rounded to two places.", "- internal/widget/widget.go", "at most 5 new test files", "buildgate-challenge: AC-2", "buildgate-challenge: answer-1", "Do not modify any existing file"):
+		for want in ("1. The widget is rounded to two places.", "- internal/widget/widget.go", "at most 5 new test files", "buildgate-challenge: AC-2", "Do not modify any existing file"):
 			self.assertIn(want, prompt)
 		for gone in ("handoff", "finding", "earlier attempt", "session"):
 			self.assertNotIn(gone, prompt.lower().replace("test files", ""))

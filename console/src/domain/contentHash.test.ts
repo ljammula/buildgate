@@ -1,11 +1,5 @@
 import { type JsonObject, asObject } from "@/domain/decode";
-import {
-  expectedSha256For,
-  readBackAnswersKey,
-  readBackAnswersSha256,
-  sha256Hex,
-  sha256HexBytes,
-} from "@/domain/contentHash";
+import { expectedSha256For, sha256Hex, sha256HexBytes } from "@/domain/contentHash";
 import { type RequestSummary, decodeRequestSummary } from "@/domain/request";
 import { readFixtureJson } from "@/test/fixtures";
 
@@ -47,10 +41,9 @@ test("sha256HexBytes hashes raw bytes, not decoded text (a non-UTF-8 file must h
 });
 
 describe("expectedSha256For", () => {
-  test("spec_review hashes spec.md under that literal key, and the read-back answers shown under theirs", () => {
+  test("spec_review hashes spec.md under that literal key", () => {
     expect(expectedSha256For(request("spec_review", "# Spec\n"))).toEqual({
       "spec.md": "603c828a03383f98b82bf9c6787deeb5c40c02871a1b8d6ba14b0d538020a02b",
-      [readBackAnswersKey]: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     });
   });
 
@@ -101,11 +94,6 @@ describe("golden vectors (test/fixtures/vectors/content-hash.json)", () => {
     tickets: { index: number; spec_path: string; content: string }[];
     want: Record<string, string>;
   }
-  interface ReadBackVector {
-    name: string;
-    questions: { id: string; text: string; answer: string }[];
-    sha256: string;
-  }
 
   const digests = vectors.digests as DigestVector[];
   const approvals = vectors.approvals as ApprovalVector[];
@@ -134,19 +122,6 @@ describe("golden vectors (test/fixtures/vectors/content-hash.json)", () => {
         content: t.content,
       }));
       expect(expectedSha256For(request(a.state, a.spec, tickets))).toEqual(a.want);
-    });
-  }
-
-  const readBackAnswers = vectors.read_back_answers as ReadBackVector[];
-  test("the read-back answers section is present", () => {
-    expect(readBackAnswers.length).toBeGreaterThan(0);
-  });
-  for (const v of readBackAnswers) {
-    test(`read-back answers: ${v.name}`, () => {
-      const questions = v.questions.map((q) => ({ ...q, answeredBy: "", answeredAt: "" }));
-      expect(
-        readBackAnswersSha256({ summary: "s", unavailable: "", specSha256: "", questions }),
-      ).toBe(v.sha256);
     });
   }
 });

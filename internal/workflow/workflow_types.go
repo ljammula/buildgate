@@ -511,15 +511,13 @@ type RunWorkflowInput struct {
 	// Challenge is set by the request driver for a ticket's first build only
 	// (SC-022): after every gate and the review the challenger job runs once.
 	// ChallengeSpecPath is the run's snapshot of the approved spec with the
-	// read-back answers appended, ChallengeSpecSHA256 its hash when the
-	// snapshot was taken, ChallengeCriteria how many numbered criteria a file's
-	// header may cite and ChallengeAnswers the numbers of the answered
-	// read-back questions it may cite.
+	// criteria blocks appended, ChallengeSpecSHA256 its hash when the
+	// snapshot was taken and ChallengeCriteria how many numbered criteria a
+	// file's header may cite.
 	Challenge           bool   `json:"challenge,omitempty"`
 	ChallengeSpecPath   string `json:"challenge_spec_path,omitempty"`
 	ChallengeSpecSHA256 string `json:"challenge_spec_sha256,omitempty"`
 	ChallengeCriteria   int    `json:"challenge_criteria,omitempty"`
-	ChallengeAnswers    []int  `json:"challenge_answers,omitempty"`
 	// ChallengeCovered are the criteria the ticket and the tickets before it
 	// cover: a file's header may cite only these. Empty: any 1..ChallengeCriteria.
 	ChallengeCovered []int `json:"challenge_covered,omitempty"`

@@ -14,16 +14,8 @@ import (
 	"buildgate/internal/testfixture"
 )
 
-func failingReadBack(t *testing.T) requestdriver.WorkerConfig {
-	t.Helper()
-	return readBackConfig(func(context.Context, string, *request.Request, string, requestdriver.WorkerConfig) (*request.ReadBack, *request.SpecEvidence, error) {
-		t.Fatal("the read-back ran")
-		return nil, nil, nil
-	})
-}
-
 // A spec the operator handed over, with no plan and no opt-in, is approved by
-// its submission: no read-back job, no spec_review, the factory on the
+// its submission: no spec_review, the factory on the
 // History entry, and one ticket, the spec itself, after the next pass.
 func TestAHandedOverSpecBuildsWithoutSpecReview(t *testing.T) {
 	dataDir := t.TempDir()
@@ -32,7 +24,7 @@ func TestAHandedOverSpecBuildsWithoutSpecReview(t *testing.T) {
 	if err := r.Save(dataDir); err != nil {
 		t.Fatal(err)
 	}
-	cfg := failingReadBack(t)
+	cfg := requestdriver.WorkerConfig{}
 	if err := requestdriver.AdvanceSpecDrafting(newFakeDeps(t), context.Background(), dataDir, r, cfg, requestdrivertest.FailingSpecDraftRunner(t), time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -49,8 +41,8 @@ func TestAHandedOverSpecBuildsWithoutSpecReview(t *testing.T) {
 	if last.From != request.StateSpecDrafting || last.To != request.StatePlanning || last.By != "factory" {
 		t.Errorf("last History entry = %+v, want the factory's spec_drafting -> planning", last)
 	}
-	if got.ReadBack != nil || got.ApprovedBy != "" {
-		t.Errorf("ReadBack = %+v, ApprovedBy = %q, want neither", got.ReadBack, got.ApprovedBy)
+	if got.ApprovedBy != "" {
+		t.Errorf("ApprovedBy = %q, want none", got.ApprovedBy)
 	}
 	if err := request.VerifyApprovedHashes(dataDir, got); err != nil || got.ApprovedSHA256["spec.md"] == "" {
 		t.Errorf("spec.md not pinned and verifying: %v %v", got.ApprovedSHA256, err)
@@ -77,7 +69,7 @@ func TestADraftedSpecStillWaitsAtSpecReview(t *testing.T) {
 	draft := func(context.Context, string, *request.Request, requestdriver.WorkerConfig) (string, *request.SpecEvidence, error) {
 		return requestdrivertest.DraftedSpec, &request.SpecEvidence{}, nil
 	}
-	if err := requestdriver.AdvanceSpecDrafting(newFakeDeps(t), context.Background(), dataDir, r, failingReadBack(t), draft, time.Now()); err != nil {
+	if err := requestdriver.AdvanceSpecDrafting(newFakeDeps(t), context.Background(), dataDir, r, requestdriver.WorkerConfig{}, draft, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if r.State != request.StateSpecReview {
@@ -101,23 +93,17 @@ func repoWithFactoryYML(t *testing.T, content string) string {
 	return dir
 }
 
-// advanceToReview drives r's spec_drafting pass with a read-back that records
-// whether it ran, and reports that.
-func advanceToReview(t *testing.T, dataDir string, r *request.Request) (readBackRan bool) {
+// advanceToReview drives r's spec_drafting pass.
+func advanceToReview(t *testing.T, dataDir string, r *request.Request) {
 	t.Helper()
-	cfg := readBackConfig(func(context.Context, string, *request.Request, string, requestdriver.WorkerConfig) (*request.ReadBack, *request.SpecEvidence, error) {
-		readBackRan = true
-		return draftedReadBack(), &request.SpecEvidence{}, nil
-	})
-	if err := requestdriver.AdvanceSpecDrafting(newFakeDeps(t), context.Background(), dataDir, r, cfg, requestdrivertest.FailingSpecDraftRunner(t), time.Now()); err != nil {
+	if err := requestdriver.AdvanceSpecDrafting(newFakeDeps(t), context.Background(), dataDir, r, requestdriver.WorkerConfig{}, requestdrivertest.FailingSpecDraftRunner(t), time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	return readBackRan
 }
 
 // A request that opted in to review (its own flag, or the repository's
-// committed .factory.yml) keeps both gates: its handed-over spec is read back
-// and waits at spec_review.
+// committed .factory.yml) keeps both gates: its handed-over spec waits at
+// spec_review.
 func TestAPlanReviewOptInKeepsBothGates(t *testing.T) {
 	for _, tc := range []string{"request", "repository"} {
 		t.Run(tc, func(t *testing.T) {
@@ -131,16 +117,16 @@ func TestAPlanReviewOptInKeepsBothGates(t *testing.T) {
 			if err := r.Save(dataDir); err != nil {
 				t.Fatal(err)
 			}
-			ran := advanceToReview(t, dataDir, r)
-			if r.State != request.StateSpecReview || !ran || r.ReadBack == nil {
-				t.Fatalf("State = %q, read-back ran = %v, ReadBack = %+v; want spec_review after a read-back", r.State, ran, r.ReadBack)
+			advanceToReview(t, dataDir, r)
+			if r.State != request.StateSpecReview {
+				t.Fatalf("State = %q, want spec_review", r.State)
 			}
 		})
 	}
 }
 
 // Every condition that does not hold sends the handed-over spec to
-// spec_review through the read-back, and leaves no approval pinned.
+// spec_review, and leaves no approval pinned.
 func TestAHandedOverSpecFallsBackToSpecReview(t *testing.T) {
 	withDecision := requestdrivertest.CanonicalValidSpec[:len(requestdrivertest.CanonicalValidSpec)-len("None.\n")] + "1. [NEEDS DECISION] Keep the key for how long?\n"
 	cases := []struct {
@@ -170,9 +156,9 @@ func TestAHandedOverSpecFallsBackToSpecReview(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := t.TempDir()
 			r := tc.setup(t, dataDir)
-			ran := advanceToReview(t, dataDir, r)
-			if r.State != request.StateSpecReview || !ran {
-				t.Fatalf("State = %q, read-back ran = %v; want spec_review after a read-back", r.State, ran)
+			advanceToReview(t, dataDir, r)
+			if r.State != request.StateSpecReview {
+				t.Fatalf("State = %q, want spec_review", r.State)
 			}
 			if len(r.ApprovedSHA256) != 0 {
 				t.Errorf("ApprovedSHA256 = %v, want none", r.ApprovedSHA256)

@@ -289,10 +289,9 @@ func runSpecDraftJobIn(ctx context.Context, dataDir string, r *request.Request, 
 	return specMD, evidence, nil
 }
 
-// specStageJob is one spec-stage model job runSpecStageJob launches: the
-// spec-drafting job (draft_spec.py) or a handed-over spec's read-back
-// (read_back.py). Both run with the spec-drafting role, the spec-drafting
-// job's interpreter and timeout, and one read-only input file.
+// specStageJob is the spec-stage model job runSpecStageJob launches: the
+// spec-drafting job (draft_spec.py), run with the spec-drafting role, its
+// interpreter and timeout, and one read-only input file.
 type specStageJob struct {
 	// script is the resolved script path, scriptName its file name for
 	// error text.
@@ -450,7 +449,7 @@ func readSpecDraftOutputs(scratchDir string) (string, *request.SpecEvidence, err
 }
 
 // readSpecStageEvidence reads a spec-stage job's evidence.json (draft_spec.py's
-// write_evidence shape, which read_back.py writes too) from scratchDir: nil
+// write_evidence shape) from scratchDir: nil
 // when the file is missing or not JSON, an error for a schema_version this
 // factoryd does not understand.
 func readSpecStageEvidence(scratchDir string) (*request.SpecEvidence, error) {

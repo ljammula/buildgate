@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import type { RequestSummary } from "@/domain/request";
 
@@ -24,26 +24,12 @@ export interface RequestDialogs {
   readonly openApprove: () => void;
   readonly onOpenChange: (open: boolean) => void;
   readonly onDone: () => void;
-  /** The read-back questions whose answer box holds text not yet saved, in id order. */
-  readonly unsavedAnswers: readonly string[];
-  /** The read-back panel's report of one answer box (stable across renders). */
-  readonly onAnswerDraftChanged: (questionId: string, unsaved: boolean) => void;
 }
 
 /** Which approval flow dialog is open. */
 export function useRequestDialogs(request: RequestSummary): RequestDialogs {
   const [active, setActive] = useState<ActiveDialog | null>(null);
-  const [unsaved, setUnsaved] = useState<ReadonlySet<string>>(new Set());
   const finished = useRef(false);
-  const onAnswerDraftChanged = useCallback((questionId: string, isUnsaved: boolean) => {
-    setUnsaved((current) => {
-      if (current.has(questionId) === isUnsaved) return current;
-      const next = new Set(current);
-      if (isUnsaved) next.add(questionId);
-      else next.delete(questionId);
-      return next;
-    });
-  }, []);
 
   function openApprove() {
     finished.current = false;
@@ -65,7 +51,5 @@ export function useRequestDialogs(request: RequestSummary): RequestDialogs {
     onDone: () => {
       finished.current = true;
     },
-    unsavedAnswers: [...unsaved].sort(),
-    onAnswerDraftChanged,
   };
 }

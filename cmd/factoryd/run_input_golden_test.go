@@ -119,9 +119,9 @@ func runInputGoldenFlags(t *testing.T, workspace, dataDir, inputs, runID, addres
 		"-bug",
 		"-sandbox-image", fakeSandboxImage,
 		"-registry-proxy",
-		"-challenge", "-challenge-spec", write("challenge-spec.md", challengeGoldenSpec+"\nAnswered.\n"),
+		"-challenge", "-challenge-spec", write("challenge-spec.md", challengeGoldenSpec+"\nCriteria.\n"),
 		"-challenge-approved-sha256", challengeGoldenSpecSHA256(), "-challenge-approved-bytes", strconv.Itoa(len(challengeGoldenSpec)),
-		"-challenge-criteria", "3", "-challenge-answers", "2,5", "-challenge-covered", "1,3",
+		"-challenge-criteria", "3", "-challenge-covered", "1,3",
 		"-challenge-held", write("held.json", heldManifest), "-challenge-round",
 		"-resume-session-of", "golden-quarantined",
 	}
@@ -332,7 +332,7 @@ func replayGolden(t *testing.T, golden string, carve *run.Carve) {
 			}
 		}
 		heldManifest := flags[slices.Index(flags, "-challenge-held")+1]
-		for _, refused := range []string{"-challenge-held", "-challenge-spec", "-challenge-criteria", "-challenge-answers", "-challenge-covered", "-challenge-approved-sha256", "-challenge-approved-bytes"} {
+		for _, refused := range []string{"-challenge-held", "-challenge-spec", "-challenge-criteria", "-challenge-covered", "-challenge-approved-sha256", "-challenge-approved-bytes"} {
 			if i := slices.Index(flags, refused); i >= 0 {
 				flags = slices.Delete(flags, i, i+2)
 			}
@@ -427,7 +427,7 @@ func commitFactoryYML(t *testing.T, workspace, content string) {
 }
 
 // challengeGoldenSpec is the approved spec the golden's challenge flags name;
-// the file holds it followed by the read-back answers.
+// the file holds it followed by the criteria blocks.
 const challengeGoldenSpec = "# Approved spec\n\n- `Parse` returns a map.\n"
 
 func challengeGoldenSpecSHA256() string {
