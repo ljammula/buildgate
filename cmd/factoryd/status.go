@@ -119,9 +119,9 @@ func statusProgressColumn(e statusEntry) string {
 
 // TemporalUIURL maps a Temporal server address to its Web UI's page for one
 // workflow execution (USAGE_REFERENCE.md, "Observe a run in Temporal": the UI's default port, 8233,
-// is a fixed offset from the gRPC frontend's default port, 7233, in this
-// repo's own docker-compose.temporal.yml — not a general Temporal
-// convention, so this only applies when address uses that exact default
+// is a fixed offset from the gRPC frontend's default port, 7233, in the
+// server factoryd starts (hostcontrol.TemporalServerArgs) — not a general
+// Temporal convention, so this only applies when address uses that exact default
 // port). Returns "" for any other port, rather than guess at a mapping
 // that wouldn't actually be the same server's own UI, and for an empty
 // workflowID (nothing to link to yet).

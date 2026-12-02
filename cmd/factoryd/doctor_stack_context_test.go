@@ -58,7 +58,6 @@ func TestStackInPinnedContext(t *testing.T) {
 		names := "buildgate-openshell-gateway-1 buildgate-openshell-meter-1 factoryd-local-registry buildgate-temporal-1 buildgate-postgresql-1"
 		for _, want := range []string{
 			"`docker --context colima update --restart=no " + names + " && docker --context colima stop " + names + "`, then `factoryd doctor -fix`",
-			"move Temporal's history first (USAGE.md, \"Move an existing install into buildgate's VM\")",
 		} {
 			if !strings.Contains(c.Fix, want) {
 				t.Errorf("fix lacks %q: %s", want, c.Fix)
@@ -72,7 +71,7 @@ func TestStackInPinnedContext(t *testing.T) {
 		dp := newTestDeps(t)
 		stackContexts(t, dp, map[string][]string{"colima-buildgate": stack, "colima": {"buildgate-temporal-ui-1"}}, colima, pinned)
 		c, _ := doctorCheckStackInPinnedContext(dp, context.Background(), "docker", "colima-buildgate")
-		if c.Err == nil || !strings.Contains(c.Fix, "move Temporal's history first") {
+		if c.Err == nil || !strings.Contains(c.Fix, "update --restart=no buildgate-temporal-ui-1") {
 			t.Errorf("row = %+v", c)
 		}
 	})

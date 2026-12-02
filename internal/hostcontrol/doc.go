@@ -1,5 +1,5 @@
 // Package hostcontrol starts, finds and stops the processes and containers
-// factoryd depends on on the operator's machine: the Temporal stack, the
+// factoryd depends on on the operator's machine: the Temporal server, the
 // Colima VM, the worker and the console serve, whether launchd supervises
 // them or factoryd spawned them itself.
 //

@@ -1,19 +1,16 @@
 package hostcontrol
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"syscall"
 	"time"
 
-	"buildgate"
 	"buildgate/internal/consolelink"
 	"buildgate/internal/daemonheartbeat"
 	"buildgate/internal/sanitize"
@@ -30,8 +27,6 @@ func RealLaunchdServicePID(dp Deps, domain string) (int, bool) {
 var (
 	// stopExitTimeout is how long stop waits for a SIGTERMed process.
 	stopExitTimeout = 15 * time.Second
-	// stopTemporalTimeout bounds `docker compose stop`.
-	stopTemporalTimeout = 2 * time.Minute
 )
 
 // StopOutcome is what stopping one data dir left behind.
@@ -186,38 +181,6 @@ func samePath(a, b string) bool {
 	absA, errA := filepath.Abs(a)
 	absB, errB := filepath.Abs(b)
 	return errA == nil && errB == nil && absA == absB
-}
-
-// StopTemporal runs `docker compose -f <embedded stack> stop`, writing the
-// stack file first when autostart never has.
-func StopTemporal(dp Deps, w io.Writer) (stopped bool, err error) {
-	dir, err := TemporalStackDir()
-	if err != nil {
-		fmt.Fprintf(w, "temporal: %v\n", err)
-		return false, err
-	}
-	composePath := filepath.Join(dir, "docker-compose.yml")
-	if err := writeIfChanged(composePath, buildgate.TemporalCompose); err != nil {
-		fmt.Fprintf(w, "temporal: %v\n", err)
-		return false, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), stopTemporalTimeout)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, dp.DockerBinary(), "compose", "-f", composePath, "stop").CombinedOutput()
-	if err != nil {
-		if errors.Is(err, exec.ErrNotFound) {
-			fmt.Fprintf(w, "temporal: skipped, %s not found\n", dp.DockerBinary())
-			return false, nil
-		}
-		if name, ok := MissingDockerContext(string(out)); ok {
-			fmt.Fprintf(w, "temporal: not running (docker context %q no longer exists)\n", name)
-			return false, nil
-		}
-		fmt.Fprintf(w, "temporal: `docker compose stop` failed: %v: %s\n", err, sanitize.Line(LastLine(string(out))))
-		return false, err
-	}
-	fmt.Fprintf(w, "temporal: stopped (`docker compose -f %s stop`)\n", composePath)
-	return true, nil
 }
 
 // missingContextRE matches the docker CLI's refusal when its selected

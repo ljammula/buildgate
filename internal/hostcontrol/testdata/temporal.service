@@ -1,0 +1,16 @@
+[Unit]
+Description=buildgate Temporal server
+
+[Service]
+Type=simple
+ExecStart="/home/me/.config/factoryd/temporal/bin/temporal-1.9.1" "server" "start-dev" "--ip" "127.0.0.1" "--port" "7233" "--ui-port" "8233" "--db-filename" "/home/me/.config/factoryd/temporal/temporal.db" "--dynamic-config-value" "matching.numTaskqueueWritePartitions=1" "--search-attribute" "FactoryTicket=Keyword" "--search-attribute" "FactoryProject=Keyword" "--search-attribute" "FactoryRunID=Keyword" "--log-format" "json"
+Restart=always
+RestartSec=10
+UMask=0077
+WorkingDirectory=-/home/me/.config/factoryd/temporal
+Environment="HOME=/home/me"
+StandardOutput=append:/home/me/.config/factoryd/temporal/temporal.log
+StandardError=append:/home/me/.config/factoryd/temporal/temporal.log
+
+[Install]
+WantedBy=default.target

@@ -352,7 +352,7 @@ func newRunFlags() (flags *flag.FlagSet, f runFlags) {
 	f.baselineCheck = flags.Bool("baseline-check", false, "check that the repository's verify and full-suite commands pass in the sandbox, with no model call and nothing built. Takes -workspace, no ticket")
 	f.baselineCommit = flags.String("baseline-commit", "", "internal: with -baseline-check and -on-branch, the full id of the commit that branch is at. The check reads .factory.yml, AGENTS.md and the sandbox approval from it, not from HEAD")
 	f.requireDeclaredScope = flags.Bool("require-declared-scope", false, "halt before the build if the ticket does not declare Allowed-Files:")
-	f.temporalAddress = flags.String("temporal-address", "", "Temporal server address. Empty uses localhost:7233 and starts it with Docker if it is down; with FACTORYD_AUTOSTART=0 the address is required. An unreachable server halts the run")
+	f.temporalAddress = flags.String("temporal-address", "", "Temporal server address. Empty uses localhost:7233 and starts the pinned server if it is down; with FACTORYD_AUTOSTART=0 the address is required. An unreachable server halts the run")
 	f.repository = flags.String("repository", "", "repository name; runs that pass the same name run one at a time")
 	f.runID = flags.String("run-id", "", "internal: the run's id, set by serve for a run it starts")
 	f.challenge = flags.Bool("challenge", false, "internal: after every gate and the review, run the challenger job once on the result (SC-022); a request's ticket build sets it")

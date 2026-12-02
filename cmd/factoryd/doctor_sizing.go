@@ -57,9 +57,9 @@ func dockerOutput(ctx context.Context, timeout time.Duration, dockerBinary strin
 }
 
 // dockerInfraReserve is the memory counted for the containers that run
-// beside the sandboxes in Docker's VM: Temporal and its Postgres, the
-// OpenShell gateway, the meter and the registry proxy.
-const dockerInfraReserve = 3 << 29
+// beside the sandboxes in Docker's VM: the OpenShell gateway, the meter, the
+// registry proxy and the local image registry. Temporal runs on the host.
+const dockerInfraReserve = 9 << 27
 
 // parallelMemoryFix is the fix of an over-committed Docker VM. With
 // docker_context pinning a Colima VM it names that VM.
@@ -129,7 +129,7 @@ func doctorCheckParallelMemory(dp *deps, ctx context.Context, dockerBinary strin
 			fix += "; " + s
 		}
 		return doctorCheck{Name: name, Advisory: true,
-			Err: fmt.Errorf("limits add up to %s (%d × %s, %s for Temporal, the gateway, the meter and the registry proxy%s), Docker has %s -- limits, not measured use: builds can still fit, but if they all grew to their limits the kernel would OOM-kill one%s", formatGiB(need), sandboxes, formatGiB(each), formatGiB(dockerInfraReserve), sidecarsText, formatGiB(total), measuredClause(measured)),
+			Err: fmt.Errorf("limits add up to %s (%d × %s, %s for the gateway, the meter and the registry proxy%s), Docker has %s -- limits, not measured use: builds can still fit, but if they all grew to their limits the kernel would OOM-kill one%s", formatGiB(need), sandboxes, formatGiB(each), formatGiB(dockerInfraReserve), sidecarsText, formatGiB(total), measuredClause(measured)),
 			Fix: fix}
 	}
 	detail += measuredClause(measured)

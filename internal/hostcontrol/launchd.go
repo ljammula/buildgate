@@ -20,22 +20,20 @@ const ServeServiceLabel = "dev.factoryd.serve"
 
 // WorkerPlistPath returns where service install writes the LaunchAgent
 // plist: ~/Library/LaunchAgents/dev.factoryd.worker.plist.
-func WorkerPlistPath() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", fmt.Errorf("resolve home directory: %w", err)
-	}
-	return filepath.Join(home, "Library", "LaunchAgents", WorkerServiceLabel+".plist"), nil
-}
+func WorkerPlistPath() (string, error) { return launchAgentPlistPath(WorkerServiceLabel) }
 
 // ServePlistPath returns where service install writes the serve
 // LaunchAgent plist: ~/Library/LaunchAgents/dev.factoryd.serve.plist.
-func ServePlistPath() (string, error) {
+func ServePlistPath() (string, error) { return launchAgentPlistPath(ServeServiceLabel) }
+
+// launchAgentPlistPath is the plist of the LaunchAgent label under the user's
+// ~/Library/LaunchAgents.
+func launchAgentPlistPath(label string) (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("resolve home directory: %w", err)
 	}
-	return filepath.Join(home, "Library", "LaunchAgents", ServeServiceLabel+".plist"), nil
+	return filepath.Join(home, "Library", "LaunchAgents", label+".plist"), nil
 }
 
 // UnescapeXML reverses escapeXML, for reading a value back out of a plist

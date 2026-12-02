@@ -56,10 +56,10 @@ run whose Temporal is unreachable halts.
 ```text
 factoryd submit / console / quickstart / worker / doctor -fix
    |
-   |-- Temporal   healthy at localhost:7233? --no--> Docker usable and FACTORYD_AUTOSTART != 0?
-   |                  | yes                            | yes: docker compose up -d (compose file
-   |                  v                                |      embedded in factoryd), wait until healthy
-   |              use Temporal <------ healthy --------+
+   |-- Temporal   healthy at localhost:7233? --no--> FACTORYD_AUTOSTART != 0?
+   |                  | yes (and the pinned           | yes: download + hash-check the pinned CLI,
+   |                  v  server version)              |      start it under launchd/systemd (or
+   |              use Temporal <------ healthy --------+      detached), wait until healthy
    |                                                   | no / never healthy: one line why,
    |                                                   v no worker starts; a single run halts
    |-- worker  drain lock held for this data dir? --no--> start it (pid + log path printed)

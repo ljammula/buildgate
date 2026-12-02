@@ -114,11 +114,9 @@ func stopRunWith(dp *deps, args []string, w io.Writer, opts stopOptions) error {
 	if stopOpenShellIfStarted(dp, w, dirs) {
 		total.Failed = true
 	}
-	stopped, err := hostcontrol.StopTemporal(dp, w)
-	if err != nil {
+	if _, err := hostcontrol.StopTemporal(dp, w); err != nil {
 		total.Failed = true
-	}
-	if stopped && !opts.keepColima {
+	} else if !opts.keepColima {
 		hostcontrol.StopColimaAfterStopAll(dp, w)
 	}
 	return hostcontrol.StopResult(total)

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>dev.factoryd.temporal</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Users/me/.config/factoryd/temporal/bin/temporal-1.9.1</string>
+		<string>server</string>
+		<string>start-dev</string>
+		<string>--ip</string>
+		<string>127.0.0.1</string>
+		<string>--port</string>
+		<string>7233</string>
+		<string>--ui-port</string>
+		<string>8233</string>
+		<string>--db-filename</string>
+		<string>/Users/me/.config/factoryd/temporal/temporal.db</string>
+		<string>--dynamic-config-value</string>
+		<string>matching.numTaskqueueWritePartitions=1</string>
+		<string>--search-attribute</string>
+		<string>FactoryTicket=Keyword</string>
+		<string>--search-attribute</string>
+		<string>FactoryProject=Keyword</string>
+		<string>--search-attribute</string>
+		<string>FactoryRunID=Keyword</string>
+		<string>--log-format</string>
+		<string>json</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>/Users/me/.config/factoryd/temporal</string>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>Umask</key>
+	<integer>63</integer>
+	<key>StandardOutPath</key>
+	<string>/Users/me/.config/factoryd/temporal/temporal.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Users/me/.config/factoryd/temporal/temporal.log</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>HOME</key>
+		<string>/Users/me</string>
+	</dict>
+</dict>
+</plist>

@@ -498,15 +498,15 @@ started only when the Mac has the VM's memory plus 6 GiB available
 (`vm_stat`) and its memory less every running colima VM's leaves 6 GiB, so
 macOS does not swap; `factoryd doctor` shows both
 (`Docker VM colima-buildgate: <N> GiB, running`, `Mac memory available`) and
-warns when `max_parallel_jobs` × `sandbox_memory` plus 1.5 GiB for the stack
-exceeds the VM. A config `quickstart` writes is sized to
+warns when `max_parallel_jobs` × `sandbox_memory` plus 1.1 GiB for the
+gateway, meter and registry proxy exceeds the VM. A config `quickstart` writes is sized to
 the VM buildgate creates: where the defaults (`max_parallel_jobs: 2`,
 `sandbox_memory: 4g`) do not fit, it states `max_parallel_jobs: 1` and a
-`sandbox_memory` that does (`2g` on a 4 GiB VM). Once builds have run, the VM holds its whole
+`sandbox_memory` that does (`2560m` on a 4 GiB VM). Once builds have run, the VM holds its whole
 configured memory on the host (the VM process's `footprint`; `ps` RSS reads
 higher because it counts shared pages) and keeps it until it stops. A build's
 `sandbox_memory` is a ceiling: a Go build peaked at 1.26 GiB and a small
-Python build at 0.2 GiB; Temporal (server, Postgres, UI) holds 0.3 to 0.4 GiB.
+Python build at 0.2 GiB. Temporal runs on the host, not in the VM.
 `factoryd stats` prints what your own runs used (`sandbox peak memory`): the
 peaks include page cache, so they are an upper bound and reach `sandbox_memory`
 when the cache filled it; how many sandboxes waited for memory, and for how
@@ -530,42 +530,32 @@ the VM, for such a repository.
 next factoryd command starts it.
 
 With `vm_idle_stop_after: 30m` in the session config, a worker stops buildgate's own VM
-(`colima-buildgate`, never another profile) and the Temporal and OpenShell stacks in it once nothing
+(`colima-buildgate`, never another profile) and the OpenShell stack in it once nothing
 has needed it for that long: every request is finished, halted or quarantined, no build or sandbox
 runs, no wake is pending, and the VM runs no container but buildgate's own. The stopped worker keeps
-running. A saved decision, a new request or a worker start brings the VM back within a minute;
+running, and so does Temporal, which is not in the VM. A saved decision, a new request or a worker start brings the VM back within a minute;
 `factoryd status` and `factoryd doctor` say `VM stopped while idle since ...` meanwhile. A request
 waiting at a review gate or a pull request keeps the VM up. A stop that fails partway is undone at once; a worker that died mid-stop is repaired by the next worker within 15 minutes. Off by default; needs autostart on.
 
 **Move an existing install into buildgate's VM.** An install that ran in
-colima's default VM (context `colima`) keeps its Temporal history this way;
-colima forwards a host port from whichever VM bound it first, so the old
-stack must stop before the new one can answer:
+colima's default VM (context `colima`) moves its OpenShell stack and local
+registry; colima forwards a host port from whichever VM bound it first, so the
+old stack must stop before the new one can answer. Temporal's history is not
+moved: the server runs on the host and starts with an empty database.
 
 ```text
 1. Each profile under ~/.config/factoryd/ gets the line
      docker_context: colima-buildgate
-2. Stop buildgate's Temporal in the old VM:
-     docker --context colima compose -p buildgate stop
-3. Export its history:
-     mkdir -p ~/buildgate/backups/temporal
-     docker --context colima run --rm -v buildgate_temporal-postgres-data:/v:ro \
-       -v ~/buildgate/backups/temporal:/out alpine tar czf /out/t.tgz -C /v .
-4. Create buildgate's VM, starting nothing in it:
+2. Create buildgate's VM, starting nothing in it:
      factoryd docker-context -ensure-vm
-5. Put the history in the new VM before its Temporal starts:
-     docker --context colima-buildgate volume create buildgate_temporal-postgres-data
-     docker --context colima-buildgate run --rm -v buildgate_temporal-postgres-data:/v \
-       -v ~/buildgate/backups/temporal:/in:ro alpine tar xzf /in/t.tgz -C /v
-6. From the buildgate checkout: make install   (the images, built in the new VM)
-7. Retire the old stack (it stays in that VM, stopped, until you remove it):
+3. From the buildgate checkout: make install   (the images, built in the new VM)
+4. Retire the old stack (it stays in that VM, stopped, until you remove it):
      docker --context colima update --restart=no buildgate-openshell-gateway-1 buildgate-openshell-meter-1 factoryd-local-registry buildgate-temporal-1 buildgate-temporal-ui-1 buildgate-postgresql-1
      docker --context colima stop buildgate-openshell-gateway-1 buildgate-openshell-meter-1 factoryd-local-registry buildgate-temporal-1 buildgate-temporal-ui-1 buildgate-postgresql-1
-8. factoryd doctor -fix
+5. factoryd doctor -fix
 ```
 
-`docker compose` warns once that the volume was not created by Compose, and
-uses it. `doctor -fix` issues a new OpenShell client bundle for the new VM's
+`doctor -fix` issues a new OpenShell client bundle for the new VM's
 gateway, keeping the old one, and only the newest, as `~/.config/factoryd/openshell/mtls.replaced-<time>`.
 
 | Path | Needs |
@@ -1167,8 +1157,8 @@ every request verb takes `-config`):
 | Watch every request, approve/reject | `factoryd serve`, open the printed URL (`console: http://<addr>/#t=<token>`) — embedded in the binary, same origin as the API. [Mission Control](#mission-control) is the landing screen; "Runs" reaches the per-run view |
 | New run and the Projects screen's stats and release without a build-time token | The `#t=<token>` fragment in `serve`'s printed URL is captured into the browser on first load and reused thereafter. Changes on every `serve` restart — re-open the newly printed link. `quickstart`/`service install` instead generate a *stable* token file, reused across restarts; `factoryd console [-open]` reprints it. After `service install -require-tokens`, the link also carries the console token (`&c=`), which every tab keeps |
 | Quick offline run summary | `factoryd status` — first line `profile: <name> (<config path>) · data dir <dir>` (`-json`: `profile`, `config_path`), then a table of open requests under a header row (id, project, state, age, time in this state, ticket, PR URL or reason) and one of their runs (ticket and launch suffix, project, state, time, cost, PR URL or reason). Ages are one unit (`24d`, `3h`, `5m`); a reason longer than 80 characters ends in `…` (`factoryd watch -no-follow <id>` or `-v` prints it whole). Finished requests (`done`, `closed`, `cancelled`) and their runs are counted in a closing line, and listed with `-all`. `-all-profiles` is one table of every profile's open requests. `-project`, `-state`, `-n` (default 20), `-v`, `-json`. On `chatgpt-codex`/`github-copilot`, cost reads `(API-price est.; billed to your subscription)` (aggregates: `(includes subscription-billed runs; API-price est.)`). While `worker` is alive, also prints `worker route: <credential-mode> · <worker-model>` — which subscription is billed; the route itself is daemon-wide, changed by the operator via `worker`/`quickstart -route`, not per request |
-| Remove buildgate from this machine | `factoryd uninstall [-dry-run] [-yes] [-force] [-purge]`: stops everything `stop -all` does, then removes the launchd services, the Temporal containers (`docker compose -p buildgate down`), the OpenShell gateway and meter containers (`docker compose -p buildgate-openshell down`), the `factoryd-local-registry` container, the images `make install` built (`localhost:5050/{buildgate-worker,factoryd-meter,factoryd-registry-proxy,project-worker}:local`), the `buildgate` skill in `~/.agents/skills` and `~/.claude/skills` (only a real directory holding a `SKILL.md`; a symlink is left), and the `factoryd` binary. Only steps whose target exists are listed. If a worker cannot be stopped (a request is building) nothing else is removed; `-force` cancels the build. `~/.config/factoryd` and `~/buildgate` stay unless `-purge` (also drops the Temporal volumes and the gateway's state; you type `purge` to confirm). With `-purge` the gateway's own state on the Docker VM (`/var/lib/openshell`: its database, keys and stored credentials) is deleted too, through a throwaway container of the worker image run before that image is removed; if the image is already gone it prints the manual command (`colima ssh -- sudo rm -rf /var/lib/openshell`) instead. Reinstall with `make install` |
-| Stop what factoryd started | `factoryd stop [-config <profile>] [-all] [-force]`: SIGTERMs this data dir's `worker` and `serve` (found via `quickstart-*.pid`, the worker heartbeat and `console-address`, each checked to still be a factoryd process) and prints one line per process. One that launchd or systemd supervises (`service install`) is left running with a pointer to `factoryd service remove`. Refuses while a request is building unless `-force`; a forced stop cancels a `worker` build (its Temporal workflow is terminated and the run halted; the ticket is rebuilt from scratch at the next `worker` start), while a `worker`'s building requests wait in `resume_review` from the next worker start and `factoryd retry <id>` continues or rebuilds them. `-all` does this for every profile's data dir, then `docker compose stop` on the embedded Temporal stack, then, when `docker_context` pins a colima VM and no other container runs in it, `colima stop -p <profile>` (the next command starts it; left running under `FACTORYD_AUTOSTART=0`; with no pin no colima VM is stopped); it refuses while any `worker` is still live unless `-force` |
+| Remove buildgate from this machine | `factoryd uninstall [-dry-run] [-yes] [-force] [-purge]`: stops everything `stop -all` does, then removes the launchd or systemd services, the Temporal server's service and downloaded CLI, any Docker Temporal containers an earlier install left (`docker compose -p buildgate down`), the OpenShell gateway and meter containers (`docker compose -p buildgate-openshell down`), the `factoryd-local-registry` container, the images `make install` built (`localhost:5050/{buildgate-worker,factoryd-meter,factoryd-registry-proxy,project-worker}:local`), the `buildgate` skill in `~/.agents/skills` and `~/.claude/skills` (only a real directory holding a `SKILL.md`; a symlink is left), and the `factoryd` binary. Only steps whose target exists are listed. If a worker cannot be stopped (a request is building) nothing else is removed; `-force` cancels the build. `~/.config/factoryd` and `~/buildgate` stay unless `-purge` (also drops Temporal's database, the old Docker Temporal volumes and the gateway's state; you type `purge` to confirm). With `-purge` the gateway's own state on the Docker VM (`/var/lib/openshell`: its database, keys and stored credentials) is deleted too, through a throwaway container of the worker image run before that image is removed; if the image is already gone it prints the manual command (`colima ssh -- sudo rm -rf /var/lib/openshell`) instead. Reinstall with `make install` |
+| Stop what factoryd started | `factoryd stop [-config <profile>] [-all] [-force]`: SIGTERMs this data dir's `worker` and `serve` (found via `quickstart-*.pid`, the worker heartbeat and `console-address`, each checked to still be a factoryd process) and prints one line per process. One that launchd or systemd supervises (`service install`) is left running with a pointer to `factoryd service remove`. Refuses while a request is building unless `-force`; a forced stop cancels a `worker` build (its Temporal workflow is terminated and the run halted; the ticket is rebuilt from scratch at the next `worker` start), while a `worker`'s building requests wait in `resume_review` from the next worker start and `factoryd retry <id>` continues or rebuilds them. `-all` does this for every profile's data dir, then stops the Temporal server's service (or its detached process), then, when `docker_context` pins a colima VM and no other container runs in it, `colima stop -p <profile>` (the next command starts it; left running under `FACTORYD_AUTOSTART=0`; with no pin no colima VM is stopped); it refuses while any `worker` is still live unless `-force` |
 | Everything waiting on you, across profiles | `factoryd inbox [-config <profile>] [-project <name>] [-json]`: every request in `spec_review`, `plan_review`, `pr_review`, `resume_review`, `halted` or `quarantined` in each distinct profile data dir, oldest first. Each entry: `<age>  <profile>  <state>  <id>  <title>`, then the `factoryd approve -config <profile> <id>` / `factoryd reject -config <profile> -reason "..." <id>` commands (the PR URL for `pr_review`; `reason:` and `next:` for halted/quarantined), then `look before deciding: factoryd inspect -config <profile> <id>` when there is anything to look at, then `console: <link>` when a console link resolves. A memory request's title is prefixed `[memory]` (and its `factoryd status` row ends with `[memory]`). Prints `Nothing is waiting on you.` when empty |
 | Look at the work before deciding | `factoryd inspect -config <profile> <id>`: at a spec or plan review, the commands that open the drafted files; for built work, each ticket's latest run with its state, the size of the change and its files, each gate's result, the review's findings and the challenger's verdict. `-commands` adds what the console request page's **Commands to look at the work** panel shows: `git -C <repository> log`/`diff` of exactly the commits the gates checked, a `git worktree add` line for a copy of your own, the verdict and report files and the logs. Try or change the work in your own copy (or `gh pr checkout`), never in the factory's worktree, and remember that running the tests on your Mac runs model-written code outside the sandbox |
 | What a run did before its first round | The console run page's **Start-up** list, above the Timeline: the six steps image, workspace, verify (the baseline), install (registry proxy and sidecars), sandbox and agent, each pending, running, done, failed or skipped, with what it did, the lock it waits on when it is the step waiting, and a log where the factory recorded one (`GET /runs/{id}` `startup_steps`, `GET /runs/{id}/log?step=<name>`). `factoryd watch` leads its footer with `start-up 4/6: install (running 42s)` until the first round |
@@ -1488,37 +1478,62 @@ factoryd <run> (one ticket) ---> RunWorkflow <--------------+
                                   as Activities)
                                         |
                                         v
-                          Temporal server (Postgres volume)
+                          Temporal server (one SQLite file)
 ```
 
 ### Start and stop the server
 
+factoryd installs and starts the server itself: one pinned
+`temporal server start-dev` process (Temporal CLI 1.9.1, server 1.32.0) with
+its history in one SQLite file, `~/.config/factoryd/temporal/temporal.db`.
+It needs no Docker.
+
 ```sh
-make temporal-up                                        # or:
-docker compose -f docker-compose.temporal.yml up -d
-docker compose -f docker-compose.temporal.yml down      # stop, keep data
-docker compose -f docker-compose.temporal.yml down -v   # stop, wipe data
+factoryd doctor -fix      # installs and starts it, if it is not running
+factoryd stop -all        # stops it (and the OpenShell stack, and the VM)
 ```
 
-- `make install` runs `temporal-up` for you (skipped without Docker); `worker` and `quickstart` start it too when it is down (below), sharing this same stack and volume.
-- Postgres-backed; data persists in a named volume.
-- One write partition per task queue (`matching.numTaskqueueWritePartitions: 1`,
-  the stack's dynamic config), so steps waiting for a job slot start in the
-  order they were queued. A stack started without it gets it on its next
-  `make temporal-up` (or `make install`, which runs it), which recreates the
-  Temporal container: run either with no build in flight. A Temporal server of
-  your own needs the same value.
+- The CLI is downloaded once from the Temporal CLI's GitHub release, checked
+  against a SHA-256 compiled into factoryd, and kept in
+  `~/.config/factoryd/temporal/bin`. `make install` finishes with
+  `doctor -fix`, which does this; `worker`, `quickstart`, `submit` and the
+  single-ticket run do it too when Temporal is down. Behind an HTTPS proxy
+  the download follows the environment's proxy settings and the CA bundle
+  `doctor -fix` wrote for a network that intercepts TLS.
+- A launchd LaunchAgent (macOS, `dev.factoryd.temporal`) or a systemd user
+  unit (Linux, `factoryd-temporal.service`) runs it, restarted whenever it
+  exits and started at login. With no service manager or no user manager (a
+  shell under `su`), factoryd starts it as a detached process and says so;
+  `doctor` then warns `Temporal is not supervised: it will not come back after
+  a crash or reboot`. Its log is `~/.config/factoryd/temporal/temporal.log`.
+- `factoryd stop -all` stops the service (its definition stays; the next
+  command starts it again). `factoryd uninstall` removes the service and the
+  downloaded CLI; `-purge` also removes the database.
+- One write partition per task queue (`matching.numTaskqueueWritePartitions=1`),
+  so steps waiting for a job slot start in the order they were queued, and the
+  three search attributes (`FactoryTicket`, `FactoryProject`, `FactoryRunID`)
+  are registered at start. A Temporal server of your own needs the same
+  value.
+- The history is one SQLite file with a single writer: no second server
+  instance can share it, and a lost or corrupt file loses the history of
+  builds in flight (their requests wait in `resume_review`). Keep
+  `~/.config/factoryd` on a local disk; `doctor` warns when it is on a network
+  filesystem.
+- The server answering at `localhost:7233` must be the pinned one. Another
+  version (an older Docker-based Temporal an earlier install left, or a dev
+  server of yours) fails the `doctor` row; for the earlier install's
+  containers `doctor -fix` removes them and starts this server, whose history
+  starts empty (builds in flight end in `resume_review`; the old history stays
+  in the Docker volume until `uninstall -purge`).
 - Web UI: http://localhost:8233. gRPC: `localhost:7233`.
-- Set `TEMPORAL_POSTGRES_PASSWORD` (env or `.env`) before the first `up`
-  anywhere shared. The default, `temporal`, is for local use only.
 
 ### The default address
 
 - Temporal is the default. `quickstart`, `worker` and a single-ticket
-  run dial `localhost:7233`; if nothing answers and Docker works, they start the
-  compose stack embedded in the binary (first start pulls images, behind a
-  spinner, up to 3 minutes), then print "Temporal started at ...". If it
-  cannot start, they print one line saying why and the run halts.
+  run dial `localhost:7233`; if nothing answers, they install and start the
+  pinned server (the first start downloads it, behind a spinner, up to 2
+  minutes), then print "Temporal started at ...". If it cannot start, they
+  print one line saying why and the run halts.
   `FACTORYD_AUTOSTART=0` neither starts nor auto-selects it: an address must
   then be given with `-temporal-address`, or the command is refused.
 - `worker` forwards the address it settled on to every ticket it builds (each
@@ -1526,7 +1541,7 @@ docker compose -f docker-compose.temporal.yml down -v   # stop, wipe data
   unreachable explicit server halts the run ([`USAGE_REFERENCE.md`](USAGE_REFERENCE.md#temporal-repository-owners-observing)).
 - `factoryd doctor` fails its Temporal check when Temporal is unreachable
   (builds need it); `doctor -fix` starts it.
-- The stack publishes its frontend (7233) and Web UI (8233) on `127.0.0.1`
+- The server binds its frontend (7233) and Web UI (8233) on `127.0.0.1`
   only: the frontend takes workflow signals with no authentication, so no
   other machine reaches it. From another machine, forward the ports over ssh
   (`ssh -L 7233:127.0.0.1:7233 -L 8233:127.0.0.1:8233 <host>`).
@@ -1665,7 +1680,7 @@ What changes for a build:
 
 | Want | Do |
 |---|---|
-| Durable, retryable execution on Temporal | Every build runs on it (`worker`, a single-ticket run, `live-smoke`): Temporal at `localhost:7233`, started with Docker when it is down (`make temporal-up` does the same by hand). If it cannot start the run halts; with `FACTORYD_AUTOSTART=0` an address must be given with `-temporal-address`. See [Temporal](#temporal-what-runs-every-build) |
+| Durable, retryable execution on Temporal | Every build runs on it (`worker`, a single-ticket run, `live-smoke`): Temporal at `localhost:7233`, installed and started by factoryd when it is down (`factoryd doctor -fix` does the same by hand). If it cannot start the run halts; with `FACTORYD_AUTOSTART=0` an address must be given with `-temporal-address`. See [Temporal](#temporal-what-runs-every-build) |
 | A different harness for one request | `factoryd submit -harness execution=<name> ...` (within `roles.execution.allowed_harnesses`) |
 | Per-repo defaults | Commit `.factory.yml` |
 | Prove the pipeline end to end before merging pipeline changes | `make live-smoke` (real Docker, real model route, a few minutes) |
@@ -1682,7 +1697,9 @@ What changes for a build:
 | A run log says `buildgate: the worker cannot write /scratch` (the step exits 95) or `permission denied` under `/scratch` | The worker image predates the per-launch scratch volume, or a custom image lacks `/scratch` owned by `65532:65532` with mode `770`; the launch fails at the worker's setup | Rebuild the image: `make install`. A profile that pins an image of its own (a project or toolchain image) keeps it through `make install`: rebuild that image on the new worker image and re-point its `sandbox_image`. `factoryd doctor` reports the active image as `a new scratch volume is writable by the worker`, and every other profile's as `profile <name>: its sandbox_image can run this factoryd's worker`; a baseline that halts on it says the worker image predates this factoryd, not that the verify command fails |
 | A command in a build fails with `no space left on device` | Docker's data disk in the VM is full: each build's per-launch scratch volume holds its Go caches (a large Go build's can approach 4 GiB), and images and build cache share the disk. `factoryd doctor` warns on `Docker disk has room for <N> builds` when the free space of the sandbox image's container root (Docker's data filesystem on overlay2) is under 4 GiB per parallel build | Free Docker space (`docker builder prune`, `docker image prune`; `factoryd doctor -fix` reclaims leftover scratch volumes) or grow the VM's disk, or lower `max_parallel_jobs` |
 | A step ends `signal: killed`, or several containers die at once | The Docker VM ran out of memory and the kernel killed a container: `max_parallel_jobs` builds of up to `sandbox_memory` each add up to more than the VM has. `factoryd doctor` warns on `memory limits: max_parallel_jobs <N> × sandbox_memory <X> within Docker's memory` (limits, not measured use) | Lower `max_parallel_jobs` or `sandbox_memory` in the session config, or give the VM more memory (buildgate's VM: `colima stop -p buildgate && colima start -p buildgate --memory <GiB> --activate=false`, keeping 6 GiB of the Mac free; another colima VM: `colima stop && colima start --memory <GiB>`; Docker Desktop: Settings > Resources; native Linux: the host's memory) |
-| `doctor` fails `buildgate's containers run only in docker context colima-buildgate`, or its health rows pass while builds reach an old gateway | The gateway, meter, `factoryd-local-registry` or Temporal still runs in another colima VM, which colima may forward their host ports (17670-17672, 5050, 7233) from | The row's fix: `docker --context <ctx> update --restart=no <names> && docker --context <ctx> stop <names>`, then `factoryd doctor -fix`; move Temporal's history first when it also runs there ("Move an existing install into buildgate's VM") |
+| `doctor` fails `Temporal (localhost:7233)` with `is server <version> and buildgate runs 1.32.0` or `is the retired Docker stack` | Something other than buildgate's pinned server answers on 7233: Docker Temporal containers an earlier install left (they come back with the VM), or a dev server of yours | `factoryd doctor -fix` removes the earlier install's containers (their history is not migrated: builds in flight end in `resume_review`) and starts the pinned server; stop a server of your own first |
+| `Temporal not available (... not healthy at localhost:7233 within 2m0s; see ~/.config/factoryd/temporal/temporal.log)`, or `doctor` warns `Temporal is not supervised` | The server did not come up (read the log: a busy port 7233 or 8233, a database on a full or network disk), or no launchd or systemd user manager took it (a shell under `su`, an ssh login without a session), so it runs detached and will not restart after a crash or reboot | Fix what the log names and rerun `factoryd doctor -fix`. For the warning: log in to a session with a user service manager, `factoryd stop -all`, then `factoryd doctor -fix` installs the service |
+| `doctor` fails `buildgate's containers run only in docker context colima-buildgate`, or its health rows pass while builds reach an old gateway | The gateway, meter, `factoryd-local-registry` or a Docker Temporal an earlier install left still runs in another colima VM, which colima may forward their host ports (17670-17672, 5050, 7233) from | The row's fix: `docker --context <ctx> update --restart=no <names> && docker --context <ctx> stop <names>`, then `factoryd doctor -fix` ("Move an existing install into buildgate's VM"); Temporal's history there is not moved |
 | buildgate uses the wrong Docker VM: its containers, images or runs are in another colima profile, or appear after `colima start -p <other>` | The session config sets no `docker_context`, so buildgate follows the docker CLI's current context, which another colima start or `docker context use` moved | Add `docker_context: colima-buildgate` to the session config (`factoryd doctor -fix` creates that VM), or the context you want; `make install` to rebuild the images in it. `factoryd doctor` refuses to run while `DOCKER_HOST` or another `DOCKER_CONTEXT` is exported: unset it |
 | `factoryd doctor` warns `N leftover scratch volume(s) of finished runs` | A factoryd was killed before it removed a launch's `bg-scratch-<sandbox>` volume | `factoryd doctor -fix` removes the volumes of runs that are no longer in flight |
 | Every launch fails with `Landlock probe child exited with status 1` or `the worker command did not start within 2m0s of its release`, while `doctor` shows the gateway and meter healthy | Docker's VM has no Landlock or AppArmor (Docker Desktop), or colima shares `~/buildgate` over `9p`, whose permission bits keep the sandbox's user out | `factoryd doctor`'s "Docker can run sandboxes" row names the first; for either, run Docker in colima with `sshfs` or `virtiofs` mounts, not `9p` ("Data directory and colima") |

@@ -289,9 +289,9 @@ func doctorMain(dp *deps, args []string) error {
 	// buildgate's own Docker VM (docker_context colima-<profile>, a Mac),
 	// created or started first with -fix: every check after it needs Docker.
 	vmChecks := doctorDockerVMChecks(dp, settings, *fix, []string{*workspace, *targetRepo}, os.Stdout)
-	// With -fix the Temporal check can start Docker itself (a Colima VM that
-	// `stop -all` stopped), so it runs before the checks that need Docker.
-	// Its row keeps its place at the end.
+	// With -fix the Temporal check installs and starts the server (it needs
+	// no Docker, but removing the retired Docker stack does), so it runs
+	// before the checks that depend on it. Its row keeps its place at the end.
 	var fixedTemporal *doctorCheck
 	if *fix && in.temporalAddress == "" {
 		check := doctorCheckTemporal(dp, context.Background(), true, os.Stdout)
@@ -315,14 +315,8 @@ func doctorMain(dp *deps, args []string) error {
 		return err
 	}
 	checks = append(vmChecks, checks...)
-	// Temporal, the OpenShell stack and Docker's sizing all run in Docker.
-	switch {
-	case fixedTemporal != nil:
-		checks = append(checks, needingDocker(*fixedTemporal)...)
-	case in.temporalAddress == "":
-		// An explicit -temporal-address already has its own reachability check.
-		checks = append(checks, needingDocker(doctorCheckTemporal(dp, context.Background(), false, os.Stdout))...)
-	}
+	// The OpenShell stack and Docker's sizing run in Docker; Temporal does not.
+	checks = append(checks, doctorTemporalRows(dp, in.temporalAddress != "", fixedTemporal)...)
 	checks = append(checks, doctorOpenShellChecks(dp, context.Background(), in, *fix, os.Stdout)...)
 	checks = append(checks, needingDocker(doctorSizingChecksAfterFix(dp, *fix, in, checks)...)...)
 	checks = append(checks, doctorWorkerBinaryChecks(dp, in.dataDir, time.Now())...)

@@ -193,7 +193,7 @@ Same shape as Phase 1, run through the `-repository` flows of
 `USAGE_REFERENCE.md` ("Temporal: repository owners, observing"),
 because per-repository exclusivity exists only there:
 
-0. Local Temporal server up (`docker-compose.temporal.yml`); `factoryd
+0. Local Temporal server up (`factoryd doctor -fix` starts it); `factoryd
    doctor -temporal-address localhost:7233` green. Cheap fail-closed
    check first: stop the server and start a run with default
    a plain run — expect `halted`/`HaltConfirmed` naming

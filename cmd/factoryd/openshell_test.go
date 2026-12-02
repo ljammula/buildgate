@@ -79,6 +79,7 @@ func TestOpenShellRenderedGatewayConfig(t *testing.T) {
 func TestStopAllStopsOpenShellBeforeTemporalWhenItWasStarted(t *testing.T) {
 	dp := newTestDeps(t)
 	stubStopSeams(dp, t)
+	launchctl := fakeTemporalService(dp)
 	newProfileFixture(t, "default")
 	t.Setenv("HOME", t.TempDir())
 	_, argvFile := fakeDockerRecording(dp, t)
@@ -91,13 +92,16 @@ func TestStopAllStopsOpenShellBeforeTemporalWhenItWasStarted(t *testing.T) {
 		t.Fatalf("stop -all: %v\n%s", err, out.String())
 	}
 	argv, _ := os.ReadFile(argvFile)
-	temporal := filepath.Join(sessionconfig.ConfigDir(), "temporal", "docker-compose.yml")
-	want := "compose -p buildgate-openshell stop gateway\ncompose -p buildgate-openshell stop meter\ncompose -f " + temporal + " stop\n"
+	want := "compose -p buildgate-openshell stop gateway\ncompose -p buildgate-openshell stop meter\n"
 	if string(argv) != want {
 		t.Errorf("docker argv = %q, want %q", argv, want)
 	}
-	if !strings.Contains(out.String(), "openshell: stopped") {
-		t.Errorf("output lacks the openshell line:\n%s", out.String())
+	if len(*launchctl) != 1 {
+		t.Errorf("launchctl calls = %q, want Temporal's service stopped once", *launchctl)
+	}
+	o, tm := strings.Index(out.String(), "openshell: stopped"), strings.Index(out.String(), "temporal: stopped")
+	if o < 0 || tm < 0 || o > tm {
+		t.Errorf("want the openshell line before the temporal line:\n%s", out.String())
 	}
 }
 

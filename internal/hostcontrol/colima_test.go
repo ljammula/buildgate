@@ -70,21 +70,15 @@ func TestAutostartStartsColimaWhenDockerIsDownThenProceeds(t *testing.T) {
 	f := newColimaFake(dp, t, "colima-work", true)
 	f.SetList(t, `{"name":"work","status":"Stopped","memory":4294967296}`)
 	roomyHost(dp)
-	stubTemporalProbe(dp, t, func() bool {
-		log, _ := os.ReadFile(f.DockerLog)
-		return strings.Contains(string(log), "up -d")
-	})
-	dp.dockerBinaryFn = func() string { return filepath.Join(f.Dir, "docker") }
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	var out bytes.Buffer
-	if got := StartTemporal(dp, context.Background(), &out); got == "" {
-		t.Fatalf("startTemporal failed:\n%s", out.String())
+	if err := ensureDocker(dp, context.Background(), &out, "OpenShell not started"); err != nil {
+		t.Fatalf("ensureDocker = %v\n%s", err, out.String())
 	}
 	if got := strings.TrimSpace(f.ColimaCalls()); got != "list --json\nstart --profile work --activate=false" {
 		t.Errorf("colima calls = %q, want the list, then start --profile work --activate=false", got)
 	}
-	if !strings.Contains(out.String(), "Temporal started at") {
-		t.Errorf("output lacks the Temporal line:\n%s", out.String())
+	if !strings.Contains(out.String(), "Colima started") {
+		t.Errorf("output lacks the Colima line:\n%s", out.String())
 	}
 }
 
@@ -97,20 +91,14 @@ func TestAutostartReportsWhyColimaCouldNotStart(t *testing.T) {
 	if err := os.WriteFile(f.StartFail, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	stubTemporalProbe(dp, t, func() bool { return false })
-	dp.dockerBinaryFn = func() string { return filepath.Join(f.Dir, "docker") }
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	var out bytes.Buffer
-	if got := StartTemporal(dp, context.Background(), &out); got != "" {
-		t.Fatalf("startTemporal = %q, want empty", got)
+	err := ensureDocker(dp, context.Background(), &bytes.Buffer{}, "OpenShell not started")
+	if err == nil {
+		t.Fatal("ensureDocker succeeded although Colima did not start")
 	}
 	for _, want := range []string{"docker is not usable", "`colima start` failed", "colima-start.log"} {
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("output lacks %q:\n%s", want, out.String())
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error lacks %q: %v", want, err)
 		}
-	}
-	if log, _ := os.ReadFile(f.DockerLog); strings.Contains(string(log), "compose") {
-		t.Errorf("compose ran although Colima did not start:\n%s", log)
 	}
 }
 
@@ -118,11 +106,7 @@ func TestAutostartDockerDownWithoutColimaStartsNothing(t *testing.T) {
 	dp := newFakeDeps(t)
 	t.Setenv(AutostartEnvVar, "1")
 	f := newColimaFake(dp, t, "desktop-linux", true)
-	stubTemporalProbe(dp, t, func() bool { return false })
-	dp.dockerBinaryFn = func() string { return filepath.Join(f.Dir, "docker") }
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	var out bytes.Buffer
-	StartTemporal(dp, context.Background(), &out)
+	_ = ensureDocker(dp, context.Background(), &bytes.Buffer{}, "OpenShell not started")
 	if f.ColimaCalls() != "" {
 		t.Errorf("colima ran although it is not the provider: %q", f.ColimaCalls())
 	}
@@ -137,15 +121,9 @@ func TestAutostartIgnoresColimaWithoutItsContext(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newColimaFake(dp, t, name, true)
 			f.SetList(t, `{"name":"default","status":"Stopped","memory":4294967296}`)
-			stubTemporalProbe(dp, t, func() bool { return false })
-			dp.dockerBinaryFn = func() string { return filepath.Join(f.Dir, "docker") }
-			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-			var out bytes.Buffer
-			if got := StartTemporal(dp, context.Background(), &out); got != "" {
-				t.Fatalf("startTemporal = %q", got)
-			}
-			if f.ColimaCalls() != "" || !strings.Contains(out.String(), "docker is not usable") {
-				t.Errorf("colima=%q out=%q", f.ColimaCalls(), out.String())
+			err := ensureDocker(dp, context.Background(), &bytes.Buffer{}, "OpenShell not started")
+			if f.ColimaCalls() != "" || err == nil || !strings.Contains(err.Error(), "docker is not usable") {
+				t.Errorf("colima=%q err=%v", f.ColimaCalls(), err)
 			}
 		})
 	}
