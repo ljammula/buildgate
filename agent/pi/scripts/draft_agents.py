@@ -10,8 +10,11 @@ successfully.
 With --proposal-out the model also writes a proposal for a .factory.yml with
 no verify command: a JSON object of `verify_command` and optional `setup`.
 Without --out it writes only that proposal (the repository has its
-AGENTS.md). This script checks only that the file exists; the Go caller
-parses it, and runs nothing from it outside the baseline check's sandbox.
+AGENTS.md). A job that exits 0 with no proposal file is not an error: the Go
+caller names that, and may run the job again with --proposal-feedback, the
+reason the first run left none usable. This script checks nothing else; the Go
+caller parses the file, and runs nothing from it outside the baseline check's
+sandbox.
 """
 
 from __future__ import annotations
@@ -34,6 +37,7 @@ INVENTORY_MAX_LINES = 300
 
 DRAFT_INSTRUCTIONS = prompt_templates.load("draft_agents", ("instructions", "draft_path", "context", "proposal"))
 PROPOSAL_INSTRUCTIONS = prompt_templates.load("draft_agents.proposal", ("proposal_path",))
+PROPOSAL_RETRY_INSTRUCTIONS = prompt_templates.load("draft_agents.proposal_retry", ("reason",))
 PROPOSAL_ONLY_INSTRUCTIONS = prompt_templates.load("draft_agents.proposal_only", ("proposal", "context"))
 
 
@@ -76,10 +80,20 @@ def repository_context(workspace: Path) -> str:
 	return "\n\n".join(sections) or "No repository context was available; inspect the workspace directly."
 
 
-def build_prompt(instructions: str, workspace: Path, draft_path: Path | None, proposal_path: Path | None = None) -> str:
+def build_prompt(
+	instructions: str,
+	workspace: Path,
+	draft_path: Path | None,
+	proposal_path: Path | None = None,
+	proposal_feedback: str | None = None,
+) -> str:
 	"""The model's prompt: draft AGENTS.md at draft_path, and the proposal at
-	proposal_path when given; with no draft_path, the proposal alone."""
+	proposal_path when given; with no draft_path, the proposal alone. With
+	proposal_feedback, the proposal section opens with why an earlier run left
+	none usable."""
 	proposal = PROPOSAL_INSTRUCTIONS.format(proposal_path=str(proposal_path)) if proposal_path else ""
+	if proposal and proposal_feedback:
+		proposal = PROPOSAL_RETRY_INSTRUCTIONS.format(reason=proposal_feedback.strip()) + proposal
 	context = repository_context(workspace)
 	if draft_path is None:
 		return PROPOSAL_ONLY_INSTRUCTIONS.format(proposal=proposal, context=context)
@@ -105,6 +119,7 @@ def run_draft(
 	thinking: str | None = None,
 	adapter=build_app.DEFAULT_ADAPTER,
 	proposal_out: Path | None = None,
+	proposal_feedback: str | None = None,
 ) -> int:
 	instructions = instructions_path.read_text(encoding="utf-8")
 	draft_path = workspace / DRAFT_RELATIVE_PATH
@@ -113,6 +128,7 @@ def run_draft(
 		instructions, workspace,
 		DRAFT_RELATIVE_PATH if out_path is not None else None,
 		PROPOSAL_RELATIVE_PATH if proposal_out is not None else None,
+		proposal_feedback,
 	)
 	session_dir = workspace / ".factory-agents-draft" / "session"
 	session_dir.mkdir(parents=True, exist_ok=True)
@@ -151,9 +167,7 @@ def run_draft(
 	if proposal_out is not None:
 		if proposal_path.is_file() and proposal_path.read_text(encoding="utf-8").strip():
 			copy_output(proposal_path, proposal_out)
-		elif out_path is None:
-			print("draft_agents: agent exited 0 but wrote no verify command proposal", file=sys.stderr)
-			return 2
+		# No file is not a job failure: the Go caller names it and asks once more.
 	return 0
 
 
@@ -163,6 +177,7 @@ def main() -> int:
 	parser.add_argument("--instructions", required=True, type=Path)
 	parser.add_argument("--out", type=Path, default=None, help="where the AGENTS.md draft goes; omitted, none is drafted")
 	parser.add_argument("--proposal-out", type=Path, default=None, help="where the verify command proposal goes; omitted, none is asked for")
+	parser.add_argument("--proposal-feedback", default=None, help="why an earlier run left no usable proposal; the prompt carries it")
 	parser.add_argument("--timeout-minutes", type=int, default=10)
 	parser.add_argument("--thinking", choices=build_app.THINKING_LEVELS, default=None)
 	parser.add_argument("--harness", choices=sorted(harness_adapters.ADAPTERS), default="pi")
@@ -174,7 +189,7 @@ def main() -> int:
 	return run_draft(
 		args.workspace.resolve(), args.instructions.resolve(), args.out,
 		args.timeout_minutes, thinking=args.thinking, adapter=adapter,
-		proposal_out=args.proposal_out,
+		proposal_out=args.proposal_out, proposal_feedback=args.proposal_feedback,
 	)
 
 

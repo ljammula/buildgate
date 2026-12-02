@@ -22,22 +22,30 @@ var sandboxRegistryOfEcosystem = map[string]string{"npm": "npm", "PyPI": "pypi",
 // pull request's diff and approves that (doctor -approve-onboarding);
 // nothing here writes or approves anything.
 func sandboxBlockDraft(repoRoot string) string {
+	_, draft := sandboxDraft(repoRoot)
+	return draft
+}
+
+// sandboxDraft is sandboxBlockDraft's text, and, when that text is the
+// workspaces `setup:` line, the install command it runs ("" otherwise), so a
+// caller that writes its own setup list can fold the command into it.
+func sandboxDraft(repoRoot string) (workspaceInstall, text string) {
 	matches, err := languageprofile.Detect(repoRoot)
 	if err != nil || len(matches) != 1 {
-		return ""
+		return "", ""
 	}
 	profile := matches[0].Profile
 	if profile.InstallCommand == "" {
-		return ""
+		return "", ""
 	}
 	if info, err := os.Lstat(filepath.Join(repoRoot, profile.InstallRequires)); err != nil || !info.Mode().IsRegular() {
-		return ""
+		return "", ""
 	}
 	for _, p := range profile.CachePaths {
 		// A cache path the repository tracks would have the install write
 		// over committed files.
 		if out, err := exec.Command("git", "-C", repoRoot, "ls-files", "--", p).Output(); err != nil || len(strings.TrimSpace(string(out))) > 0 {
-			return ""
+			return "", ""
 		}
 	}
 	if profile.UsesWorkspaces(repoRoot) {
@@ -48,10 +56,10 @@ func sandboxBlockDraft(repoRoot string) string {
 		// allowed files.
 		for _, p := range profile.CachePaths {
 			if err := exec.Command("git", "-C", repoRoot, "check-ignore", "-q", "--", p+"/").Run(); err != nil {
-				return ""
+				return "", ""
 			}
 		}
-		return fmt.Sprintf("# setup: the workspaces' links leave node_modules, which a sandbox install cannot cache, so each step installs itself.\nsetup: [%s]\n", quotedYAMLList([]string{profile.InstallCommand}))
+		return profile.InstallCommand, fmt.Sprintf("# setup: the workspaces' links leave node_modules, which a sandbox install cannot cache, so each step installs itself.\nsetup: [%s]\n", quotedYAMLList([]string{profile.InstallCommand}))
 	}
 	var registries []string
 	for _, eco := range profile.RegistryProxyEcosystems {
@@ -66,7 +74,7 @@ func sandboxBlockDraft(repoRoot string) string {
 	fmt.Fprintf(&b, "  install: [%s]\n", quotedYAMLList([]string{profile.InstallCommand}))
 	fmt.Fprintf(&b, "  cache_paths: [%s]\n", quotedYAMLList(profile.CachePaths))
 	fmt.Fprintf(&b, "  registries: [%s]\n", strings.Join(registries, ", "))
-	return b.String()
+	return "", b.String()
 }
 
 // factoryYMLWithSandbox is factoryYMLContent, with repoRoot's profile's lint
@@ -74,4 +82,18 @@ func sandboxBlockDraft(repoRoot string) string {
 // when its profile has one.
 func factoryYMLWithSandbox(repoRoot, verifyCommand string) string {
 	return factoryYMLContent(verifyCommand, detectedLintCommand(repoRoot)) + sandboxBlockDraft(repoRoot)
+}
+
+// factoryYMLWithProposal is the .factory.yml text of a repository with no
+// verify command given or detected: the proposal's lines, then the same
+// content as factoryYMLWithSandbox. When the sandbox draft is the workspaces
+// `setup:` line, its install command joins the proposal's one setup list
+// instead of a second `setup:` key.
+func factoryYMLWithProposal(repoRoot string, p *factoryProposal) string {
+	install, draft := sandboxDraft(repoRoot)
+	content := factoryYMLContent("", detectedLintCommand(repoRoot))
+	if install == "" {
+		return p.yamlWithSetup(nil) + content + draft
+	}
+	return p.yamlWithSetup([]string{install}) + content
 }

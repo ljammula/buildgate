@@ -82,3 +82,37 @@ func TestParseFactoryProposalHoldsItToTheSetupEntryLimits(t *testing.T) {
 		}
 	}
 }
+
+// TestDraftedFactoryYMLHasOneSetupListForWorkspacesWithAProposal: an npm
+// workspaces repository's sandbox draft is a setup line, and a proposal may
+// carry setup too; the drafted file holds one setup list (the install first,
+// then the proposal's other commands), which projectconfig.Parse accepts: a
+// second setup key would be a duplicate mapping key.
+func TestDraftedFactoryYMLHasOneSetupListForWorkspacesWithAProposal(t *testing.T) {
+	repo := commitFiles(t, map[string]string{"package.json": `{"workspaces":["packages/*"]}`, "package-lock.json": "{}\n", ".gitignore": "node_modules/\n"})
+	for name, tc := range map[string]struct {
+		setup []string
+		want  []string
+	}{
+		"proposal repeats the install": {[]string{"npm ci", "npm run build"}, []string{"npm ci", "npm run build"}},
+		"proposal has other setup":     {[]string{"npm run build"}, []string{"npm ci", "npm run build"}},
+		"proposal has no setup":        {nil, []string{"npm ci"}},
+	} {
+		dir := t.TempDir()
+		p := &factoryProposal{VerifyCommand: "npm test", Setup: tc.setup}
+		if err := writeDraftedFactoryYML(repo, dir, "", p); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, projectconfig.FileName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := projectconfig.Parse(data)
+		if err != nil {
+			t.Fatalf("%s: the drafted file does not parse: %v\n%s", name, err, data)
+		}
+		if cfg.VerifyCommand != "npm test" || !slices.Equal(cfg.Setup, tc.want) {
+			t.Errorf("%s: verify %q, setup %v, want setup %v\n%s", name, cfg.VerifyCommand, cfg.Setup, tc.want, data)
+		}
+	}
+}

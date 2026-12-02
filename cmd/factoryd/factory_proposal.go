@@ -73,12 +73,24 @@ func parseFactoryProposal(data []byte) (*factoryProposal, error) {
 // yaml is p as .factory.yml lines, after a comment that says where they came
 // from.
 func (p *factoryProposal) yaml() string {
+	return p.yamlWithSetup(nil)
+}
+
+// yamlWithSetup is yaml with the commands of extraSetup run first in the one
+// setup list; a proposal setup command equal to one of them is not repeated.
+func (p *factoryProposal) yamlWithSetup(extraSetup []string) string {
+	setup := slices.Clone(extraSetup)
+	for _, c := range p.Setup {
+		if !slices.Contains(extraSetup, c) {
+			setup = append(setup, c)
+		}
+	}
 	var b strings.Builder
 	b.WriteString("# verify_command and setup: proposed by the model that drafted AGENTS.md. The baseline check runs them in the sandbox before the pull request opens.\n")
 	fmt.Fprintf(&b, "verify_command: %q\n", p.VerifyCommand)
-	if len(p.Setup) > 0 {
+	if len(setup) > 0 {
 		b.WriteString("setup:\n")
-		for _, c := range p.Setup {
+		for _, c := range setup {
 			fmt.Fprintf(&b, "  - %q\n", c)
 		}
 	}

@@ -57,6 +57,9 @@ type agentsDraftJobInput struct {
 	// ProposalOnly drafts no AGENTS.md (the repository has one): the job is
 	// run for its proposal alone.
 	ProposalOnly bool
+	// ProposalFeedback, when set, is why an earlier run of this job left no
+	// usable proposal: the prompt then carries it, and asks again.
+	ProposalFeedback string
 }
 
 type agentsDraftJobResult struct {
@@ -167,7 +170,7 @@ func runAgentsDraftJob(ctx context.Context, in agentsDraftJobInput) (agentsDraft
 	if in.Propose {
 		proposalPath = agentsDraftContainerProposalPath
 	}
-	args := agentsDraftArgs(script, draftWorkspace, promptPath, outPath, proposalPath, agentsDraftTimeoutMinutes, roleOverride.Thinking, roleOverride.Harness)
+	args := agentsDraftArgs(script, draftWorkspace, promptPath, outPath, proposalPath, agentsDraftTimeoutMinutes, roleOverride.Thinking, roleOverride.Harness, in.ProposalFeedback)
 	sandboxCtx, cancel := context.WithTimeout(ctx, requestJobContainerDeadline(time.Duration(agentsDraftTimeoutMinutes)*time.Minute, false, 0))
 	defer cancel()
 	sandboxUser, workerUID := requestJobSandboxIdentity(cfg)
@@ -280,8 +283,9 @@ func readFactoryProposal(worktree string) (*factoryProposal, string) {
 }
 
 // agentsDraftArgs is the drafting script's command line: --out when it drafts
-// AGENTS.md, --proposal-out when it writes a proposal.
-func agentsDraftArgs(script, workspace, instructionsPath, outputPath, proposalPath string, timeoutMinutes int, thinking, harness string) []string {
+// AGENTS.md, --proposal-out when it writes a proposal, --proposal-feedback
+// when it asks for one again.
+func agentsDraftArgs(script, workspace, instructionsPath, outputPath, proposalPath string, timeoutMinutes int, thinking, harness, proposalFeedback string) []string {
 	args := []string{
 		script,
 		"--workspace", workspace,
@@ -293,6 +297,9 @@ func agentsDraftArgs(script, workspace, instructionsPath, outputPath, proposalPa
 	}
 	if proposalPath != "" {
 		args = append(args, "--proposal-out", proposalPath)
+	}
+	if proposalFeedback != "" {
+		args = append(args, "--proposal-feedback", proposalFeedback)
 	}
 	if thinking != "" {
 		args = append(args, "--thinking", thinking)

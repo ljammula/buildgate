@@ -312,7 +312,8 @@ func (o *onboarding) draft(ctx context.Context, missing []string) error {
 // AGENTS.md: missing at HEAD, with no candidate kept) or propose (the .factory.yml to draft has no verify command), and returns
 // the model's proposal, nil when none was asked for or none is usable. A
 // failed job is an error only when it was to draft AGENTS.md; for a proposal
-// alone it is said, and the candidate is drafted without one.
+// alone it is said, and the candidate is drafted without one. A job that
+// succeeded with no usable proposal is run once more for the proposal alone.
 func (o *onboarding) draftJob(ctx context.Context, agents, propose bool) (*factoryProposal, error) {
 	if !agents && !propose {
 		return nil, nil
@@ -321,6 +322,17 @@ func (o *onboarding) draftJob(ctx context.Context, agents, propose bool) (*facto
 	in.Workspace, in.InstallDir = o.repo, o.candidateDir()
 	in.Propose, in.ProposalOnly = propose, !agents
 	res, err := runAgentsDraftJob(ctx, in)
+	if err == nil && propose && res.Proposal == nil {
+		// The job ran and left no usable proposal: ask once more, for the
+		// proposal alone (AGENTS.md is already installed in the candidate),
+		// with the reason. A failed, timed-out or unrouted job is not asked
+		// again, and the second result is final.
+		fmt.Fprintf(o.w, "Asking again for a verify command for %s: %s\n", projectconfig.FileName, res.ProposalProblem)
+		retry := in
+		retry.ProposalOnly, retry.ProposalFeedback = true, res.ProposalProblem
+		res, err = runAgentsDraftJob(ctx, retry)
+		agents = false // AGENTS.md is drafted: only the proposal can fail now
+	}
 	switch {
 	case err != nil && agents:
 		return nil, fmt.Errorf("draft %s: %s", run.RootInstructionFile, oneLineAgentsDraftError(err))
