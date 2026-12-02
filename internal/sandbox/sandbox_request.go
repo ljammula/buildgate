@@ -131,8 +131,14 @@ func (s LaunchSpec) SandboxRequest(launch SandboxLaunch) (SandboxRequest, error)
 }
 
 // workerFixedEnvironment is what every worker gets whatever the spec says.
-// WorkerPath is the PATH used by every launched worker.
-const WorkerPath = "/usr/local/bin:/usr/bin:/bin"
+// WorkerPath is the PATH used by every launched worker. The image directories
+// come first, so a file a setup command or an agent drops in a user directory
+// never shadows an image tool; the user directories (all per-launch) follow so
+// a tool a setup command installs is found.
+const WorkerPath = "/usr/local/bin:/usr/bin:/bin" +
+	":" + workerHome + "/.local/bin" + // pip --user, pipx, uv tool
+	":" + workerHome + "/go/bin" + // go install (GOPATH defaults to $HOME/go)
+	":" + WorkerScratchMount + "/gems/bin" // gem install under GEM_HOME=/scratch/gems
 
 var workerFixedEnvironment = []string{
 	"PATH=" + WorkerPath,

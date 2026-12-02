@@ -144,10 +144,10 @@ RUN groupadd --gid 65532 worker \
 
 # Node + pi, copied from the pi stage above. The copied node_modules stays
 # root-owned (the COPY --from default) -- the worker must not be able to
-# rewrite its own agent. internal/sandbox/docker.go sets a fixed
-# PATH=/usr/local/bin:/usr/bin:/bin at launch unconditionally, so these are
-# symlinks into that path rather than a PATH/ENV entry, which the launch
-# path would silently discard.
+# rewrite its own agent. internal/sandbox/docker.go sets a fixed PATH at
+# launch unconditionally (/usr/local/bin:/usr/bin:/bin, then the worker's
+# user-install directories), so these are symlinks into that path rather than
+# a PATH/ENV entry, which the launch path would silently discard.
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=pi /usr/local/lib/node_modules /usr/local/lib/node_modules
 COPY --from=codex /usr/local/lib/node_modules /usr/local/lib/node_modules

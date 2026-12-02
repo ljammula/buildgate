@@ -64,7 +64,7 @@ func testRequest() sandbox.SandboxRequest {
 		Name: "bg-0123456789abcdef", DataDir: "/data", RunID: "run1",
 		Image:       "worker@sha256:deadbeef",
 		Command:     []string{"/bin/sh", "-c", "script", "--", "python3", "build.py"},
-		Environment: []string{"PATH=/first", "FACTORY_MODEL_ID=m", "PATH=/usr/local/bin:/usr/bin:/bin"},
+		Environment: []string{"PATH=/first", "FACTORY_MODEL_ID=m", "PATH=" + sandbox.WorkerPath},
 		Memory:      "4g", CPUs: "2",
 		Mounts: []sandbox.SandboxMount{
 			{Tmpfs: true, Target: "/tmp", SizeBytes: 1 << 30, Mode: 0o1777, Options: []string{"noexec", "nosuid"}},
@@ -94,7 +94,7 @@ func TestSandboxSpecWithNoRouteOpensNoNetwork(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := &v1.SandboxSpec{
-		Environment: map[string]string{"PATH": "/usr/local/bin:/usr/bin:/bin", "FACTORY_MODEL_ID": "m"},
+		Environment: map[string]string{"PATH": sandbox.WorkerPath, "FACTORY_MODEL_ID": "m"},
 		Command:     []string{"/bin/sh", "-c", "script", "--", "python3", "build.py"},
 		Template: &v1.SandboxTemplate{
 			Image: "worker@sha256:deadbeef",
@@ -319,7 +319,7 @@ func TestWorkloadTemplateCarriesImageEnvironmentMountsAndLimits(t *testing.T) {
 	if template.Name != req.Name || workload.Image != "worker@sha256:deadbeef" || workload.Resources.CPU != "2" || workload.Resources.Memory != "4294967296" {
 		t.Errorf("template %q, workload %+v, resources %+v; want the image with 2 CPUs and 4294967296 bytes", template.Name, workload, workload.Resources)
 	}
-	if want := map[string]string{"PATH": "/usr/local/bin:/usr/bin:/bin", "FACTORY_MODEL_ID": "m"}; !reflect.DeepEqual(workload.Environment, want) {
+	if want := map[string]string{"PATH": sandbox.WorkerPath, "FACTORY_MODEL_ID": "m"}; !reflect.DeepEqual(workload.Environment, want) {
 		t.Errorf("workload environment = %v, want %v", workload.Environment, want)
 	}
 	mounts, _ := template.Spec.DriverConfig["docker"].(map[string]any)["mounts"].([]any)
