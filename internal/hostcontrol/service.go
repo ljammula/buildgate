@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ServiceManager is what supervises the worker and serve `factoryd
@@ -184,6 +185,137 @@ func RestartService(dp Deps, s Service) error {
 		return fmt.Errorf("%s %s: %v: %s", name, strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// ServiceStatus is what a service manager says about one service.
+type ServiceStatus struct {
+	// Loaded is true when the manager knows the service (launchd has the job
+	// registered; systemd has its unit loaded).
+	Loaded  bool
+	Running bool
+	PID     int
+	// Reason, when the service is loaded and not running, is what the manager
+	// gives for it: launchd's state, last exit reason and last exit code, or
+	// systemd's sub state and result. "" when it says nothing.
+	Reason string
+}
+
+var (
+	launchdStateLine      = regexp.MustCompile(`(?m)^\s*state = (.+?)\s*$`)
+	launchdExitReasonLine = regexp.MustCompile(`(?m)^\s*last exit reason = (.+?)\s*$`)
+	launchdExitCodeLine   = regexp.MustCompile(`(?m)^\s*last exit code = (.+?)\s*$`)
+)
+
+// LaunchdServiceStatus reads `launchctl print`'s output for one job.
+func LaunchdServiceStatus(out []byte) ServiceStatus {
+	st := ServiceStatus{Loaded: true}
+	if m := launchctlServicePIDPattern.FindSubmatch(out); m != nil {
+		if pid, err := strconv.Atoi(string(m[1])); err == nil && pid > 0 {
+			st.PID, st.Running = pid, true
+			return st
+		}
+	}
+	var parts []string
+	if m := launchdStateLine.FindSubmatch(out); m != nil {
+		parts = append(parts, "state = "+string(m[1]))
+	}
+	if m := launchdExitReasonLine.FindSubmatch(out); m != nil {
+		parts = append(parts, "last exit reason = "+string(m[1]))
+	}
+	if m := launchdExitCodeLine.FindSubmatch(out); m != nil && !strings.HasPrefix(string(m[1]), "(") && string(m[1]) != "0" {
+		parts = append(parts, "last exit code = "+string(m[1]))
+	}
+	st.Reason = strings.Join(parts, ", ")
+	return st
+}
+
+// ServiceStatusOf asks s's manager whether s is loaded and running.
+func ServiceStatusOf(dp Deps, s Service) ServiceStatus {
+	switch dp.ServiceManager() {
+	case Launchd:
+		out, err := dp.Launchctl("print", launchdDomain(s))
+		if err != nil {
+			return ServiceStatus{}
+		}
+		return LaunchdServiceStatus(out)
+	case Systemd:
+		out, err := dp.Systemctl("--user", "show", "--property=LoadState,ActiveState,SubState,MainPID,Result", s.Unit)
+		props := SystemdProperties(out)
+		if err != nil || props["LoadState"] != "loaded" {
+			return ServiceStatus{}
+		}
+		st := ServiceStatus{Loaded: true}
+		if pid, convErr := strconv.Atoi(props["MainPID"]); props["ActiveState"] == "active" && convErr == nil && pid > 0 {
+			st.PID, st.Running = pid, true
+			return st
+		}
+		st.Reason = fmt.Sprintf("state = %s/%s, result = %s", props["ActiveState"], props["SubState"], props["Result"])
+		return st
+	}
+	return ServiceStatus{}
+}
+
+const (
+	serviceConfirmChecks   = 20
+	serviceConfirmInterval = 500 * time.Millisecond
+)
+
+// ConfirmServiceRestart waits, a bounded time, for s to run a pid other than
+// oldPID (0: any). A launchd job that is still not running then is registered
+// again once (bootout, bootstrap of its definition): the kernel refuses to
+// respawn a job whose executable was rewritten in place, and only a fresh
+// registration clears that. It returns the new pid, or an error giving the
+// reason the manager states.
+func ConfirmServiceRestart(dp Deps, s Service, oldPID int) (int, error) {
+	st := waitServiceRunning(dp, s, oldPID)
+	if st.Running {
+		return st.PID, nil
+	}
+	if dp.ServiceManager() == Launchd {
+		path, err := Launchd.DefinitionPath(s)
+		if err != nil {
+			return 0, err
+		}
+		_, _ = dp.Launchctl("bootout", launchdDomain(s))
+		if out, err := dp.Launchctl("bootstrap", fmt.Sprintf("gui/%d", os.Getuid()), path); err != nil {
+			return 0, fmt.Errorf("not running after restart (%s); launchctl bootstrap %s: %v: %s", serviceReason(st), path, err, strings.TrimSpace(string(out)))
+		}
+		first := st
+		st = waitServiceRunning(dp, s, oldPID)
+		if st.Running {
+			return st.PID, nil
+		}
+		if st.Reason == "" {
+			st = first
+		}
+	}
+	return 0, fmt.Errorf("not running after restart (%s)", serviceReason(st))
+}
+
+func serviceReason(st ServiceStatus) string {
+	switch {
+	case !st.Loaded:
+		return "the manager no longer has it loaded"
+	case st.Reason == "":
+		return "the manager gives no reason"
+	}
+	return st.Reason
+}
+
+func waitServiceRunning(dp Deps, s Service, oldPID int) ServiceStatus {
+	var st ServiceStatus
+	for i := 0; i < serviceConfirmChecks; i++ {
+		if st = ServiceStatusOf(dp, s); st.Running && (oldPID == 0 || st.PID != oldPID) {
+			return st
+		}
+		dp.Sleep(serviceConfirmInterval)
+	}
+	if st.Running {
+		// Still the old process: running, but not restarted.
+		st.Reason = fmt.Sprintf("still the old process, pid %d", st.PID)
+		st.Running = false
+	}
+	return st
 }
 
 // SystemdServicePID asks the user's systemd for unit's main pid; (0, false)

@@ -134,3 +134,98 @@ func TestStopLeavesASystemdSupervisedWorkerRunning(t *testing.T) {
 		t.Error("ServiceSupervises does not follow the unit's -data-dir")
 	}
 }
+
+const launchdSpawnScheduledCodesign = `gui/501/dev.factoryd.worker = {
+	state = spawn scheduled
+	last exit reason = OS_REASON_CODESIGNING
+	last exit code = 78: EX_CONFIG
+}`
+
+const launchdRunningPrint = `gui/501/dev.factoryd.worker = {
+	state = running
+	pid = 4242
+}`
+
+// A job the kernel refused to respawn (its executable was rewritten in
+// place) is not running after kickstart; one bootout and bootstrap registers
+// it afresh, and the restart is then confirmed with the new pid.
+func TestConfirmServiceRestartRegistersALaunchdJobAgainOnce(t *testing.T) {
+	dp := newFakeDeps(t)
+	dp.serviceManagerFn = func() ServiceManager { return Launchd }
+	dp.sleepFn = func(time.Duration) {}
+	var calls []string
+	bootstrapped := false
+	dp.launchctlFn = func(args ...string) ([]byte, error) {
+		calls = append(calls, args[0])
+		switch args[0] {
+		case "bootstrap":
+			bootstrapped = true
+			return nil, nil
+		case "print":
+			if bootstrapped {
+				return []byte(launchdRunningPrint), nil
+			}
+			return []byte(launchdSpawnScheduledCodesign), nil
+		}
+		return nil, nil
+	}
+	pid, err := ConfirmServiceRestart(dp, WorkerService, 100)
+	if err != nil || pid != 4242 {
+		t.Fatalf("pid %d, err %v; want 4242, nil", pid, err)
+	}
+	if n := strings.Count(strings.Join(calls, " "), "bootstrap"); n != 1 {
+		t.Errorf("bootstrap ran %d times (%v), want once", n, calls)
+	}
+}
+
+// A job that never runs is reported with the reason launchd gives, never as
+// restarted.
+func TestConfirmServiceRestartNamesTheReasonWhenTheJobNeverRuns(t *testing.T) {
+	dp := newFakeDeps(t)
+	dp.serviceManagerFn = func() ServiceManager { return Launchd }
+	dp.sleepFn = func(time.Duration) {}
+	dp.launchctlFn = func(args ...string) ([]byte, error) {
+		if args[0] == "print" {
+			return []byte(launchdSpawnScheduledCodesign), nil
+		}
+		return nil, nil
+	}
+	_, err := ConfirmServiceRestart(dp, WorkerService, 100)
+	if err == nil || !strings.Contains(err.Error(), "OS_REASON_CODESIGNING") || !strings.Contains(err.Error(), "78: EX_CONFIG") {
+		t.Fatalf("want an error naming the exit reason and code, got %v", err)
+	}
+}
+
+// The old process still holding the service is not a restart.
+func TestConfirmServiceRestartRefusesTheOldPID(t *testing.T) {
+	dp := newFakeDeps(t)
+	dp.serviceManagerFn = func() ServiceManager { return Launchd }
+	dp.sleepFn = func(time.Duration) {}
+	dp.launchctlFn = func(args ...string) ([]byte, error) {
+		if args[0] == "print" {
+			return []byte(launchdRunningPrint), nil
+		}
+		return nil, nil
+	}
+	if _, err := ConfirmServiceRestart(dp, WorkerService, 4242); err == nil {
+		t.Fatal("want an error: the pid did not change")
+	}
+}
+
+func TestConfirmServiceRestartSystemd(t *testing.T) {
+	dp := newFakeDeps(t)
+	dp.serviceManagerFn = func() ServiceManager { return Systemd }
+	dp.sleepFn = func(time.Duration) {}
+	dp.systemctlFn = func(args ...string) ([]byte, error) {
+		return []byte("LoadState=loaded\nActiveState=active\nSubState=running\nMainPID=77\nResult=success\n"), nil
+	}
+	if pid, err := ConfirmServiceRestart(dp, ServeService, 5); err != nil || pid != 77 {
+		t.Fatalf("pid %d, err %v", pid, err)
+	}
+	dp.systemctlFn = func(args ...string) ([]byte, error) {
+		return []byte("LoadState=loaded\nActiveState=failed\nSubState=failed\nMainPID=0\nResult=exit-code\n"), nil
+	}
+	if _, err := ConfirmServiceRestart(dp, ServeService, 5); err == nil || !strings.Contains(err.Error(), "exit-code") {
+		t.Fatalf("want the systemd result in the error, got %v", err)
+	}
+}

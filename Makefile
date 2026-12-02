@@ -387,6 +387,10 @@ docker-buildx-check:
 # last step out, for `factoryd upgrade`, which restarts and checks the
 # machine itself.
 #
+# The binary is built to a temp file beside the destination and renamed over
+# it: rewriting the installed file in place keeps its inode, and macOS then
+# kills a launchd job's respawn of it (OS_REASON_CODESIGNING).
+#
 # The version is stamped from THIS checkout's HEAD: Go's own vcs.revision
 # stamping treats only a .git directory as a repository root, so in a git
 # worktree (whose .git is a file) it walks up and stamps the parent
@@ -394,9 +398,12 @@ docker-buildx-check:
 # installed binary reports anything else.
 FACTORYD_VERSION = $(shell git rev-parse --short=12 HEAD)$(shell test -z "$$(git status --porcelain --untracked-files=no)" || echo -dirty)
 install: install-prereqs docker-buildx-check local-images openshell-images console-build-optional
-	scripts/with-spinner.sh "installing factoryd" go install -ldflags "-X buildgate/internal/buildversion.stamped=$(FACTORYD_VERSION)" ./cmd/factoryd
 	@bindir="$$(go env GOBIN)"; [ -n "$$bindir" ] || bindir="$$(go env GOPATH | cut -d: -f1)/bin"; \
 	installed="$$bindir/factoryd"; \
+	mkdir -p "$$bindir"; tmp="$$bindir/.factoryd.new.$$$$"; \
+	trap 'rm -f "$$tmp"' EXIT; \
+	scripts/with-spinner.sh "installing factoryd" go build -ldflags "-X buildgate/internal/buildversion.stamped=$(FACTORYD_VERSION)" -o "$$tmp" ./cmd/factoryd || exit 1; \
+	mv -f "$$tmp" "$$installed"; \
 	got="$$("$$installed" version)"; \
 	if [ "$$got" != "factoryd version $(FACTORYD_VERSION)" ]; then \
 		echo "error: $$installed reports '$$got', want 'factoryd version $(FACTORYD_VERSION)'" >&2; exit 1; \

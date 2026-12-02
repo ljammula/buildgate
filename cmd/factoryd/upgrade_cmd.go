@@ -584,12 +584,22 @@ func upgradeRestart(dp *deps, w io.Writer, binary string, running []upgradeProce
 		switch {
 		case p.Supervisor != "":
 			name, args := p.Supervisor.RestartCommand(p.Service)
+			oldPID, _ := hostcontrol.ServicePID(dp, p.Service)
 			if o, err := dp.host.runUpgradeCommand(upgradeCmd{Name: name, Args: args}); err != nil {
 				fmt.Fprintf(w, "%s (%s): `%s %s` failed: %s\n", p.Kind, p.DataDir, name, strings.Join(args, " "), sanitize.Line(hostcontrol.LastLine(string(o))))
 				failed = append(failed, fmt.Sprintf("%s (%s)", p.Kind, p.DataDir))
 				continue
 			}
-			out = append(out, fmt.Sprintf("%s (%s): restarted by %s", p.Kind, p.DataDir, p.Supervisor))
+			// The manager accepting the command is not the service running:
+			// a respawn the kernel refuses (a rewritten executable) shows
+			// only in the manager's state.
+			pid, err := hostcontrol.ConfirmServiceRestart(dp, p.Service, oldPID)
+			if err != nil {
+				fmt.Fprintf(w, "%s (%s): %s: %s; `%s %s` and `%s` show it\n", p.Kind, p.DataDir, p.Supervisor.Name(p.Service), sanitize.Line(err.Error()), name, strings.Join(args, " "), upgradeServiceStatusCommand(p))
+				failed = append(failed, fmt.Sprintf("%s (%s)", p.Kind, p.DataDir))
+				continue
+			}
+			out = append(out, fmt.Sprintf("%s (%s): restarted by %s, pid %d", p.Kind, p.DataDir, p.Supervisor, pid))
 		case p.Kind == "worker":
 			pidPath := filepath.Join(p.DataDir, "quickstart-queue-run.pid")
 			addr := p.TemporalAddress
@@ -622,6 +632,14 @@ func upgradeRestart(dp *deps, w io.Writer, binary string, running []upgradeProce
 		}
 	}
 	return out, failed
+}
+
+// upgradeServiceStatusCommand is the command that prints p's service state.
+func upgradeServiceStatusCommand(p upgradeProcess) string {
+	if p.Supervisor == hostcontrol.Systemd {
+		return "systemctl --user status " + p.Service.Unit
+	}
+	return "launchctl print gui/<uid>/" + p.Service.Label
 }
 
 func upgradeStarted(dp *deps, p upgradeProcess, pidPath string) string {

@@ -321,6 +321,7 @@ func doctorMain(dp *deps, args []string) error {
 	checks = append(checks, doctorOpenShellChecks(dp, context.Background(), in, *fix, os.Stdout)...)
 	checks = append(checks, needingDocker(doctorSizingChecksAfterFix(dp, *fix, in, checks)...)...)
 	checks = append(checks, doctorWorkerBinaryChecks(dp, in.dataDir, time.Now())...)
+	checks = append(checks, doctorServiceRunningChecks(dp, in.dataDir)...)
 	checks = append(checks, doctorWorkerGitHubLoginChecks(dp, in.dataDir, time.Now())...)
 	checks = append(checks, doctorGateTokenChecks(in.configPath, time.Now())...)
 	checks = append(checks, doctorRemoteConsoleChecks(dp, in.configPath, in.dataDir)...)
