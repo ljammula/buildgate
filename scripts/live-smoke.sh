@@ -39,7 +39,7 @@
 #   - Docker running.
 #
 # Execution path: every build runs on Temporal (factoryd uses localhost:7233,
-# starting it with Docker when down). LIVE_SMOKE_TEMPORAL=<address> names
+# installing and starting its pinned server when down). LIVE_SMOKE_TEMPORAL=<address> names
 # another server.
 #
 # LIVE_SMOKE_CONFIG=<path> passes -config <path> to every fixture's factoryd
