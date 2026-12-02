@@ -104,6 +104,10 @@ type dockerBoundary interface {
 	buildgateImages(ctx context.Context, dockerBinary string) ([]dockerImage, error)
 	removeImage(ctx context.Context, dockerBinary string, refs []string) error
 	imagesBytes(ctx context.Context, dockerBinary string) (int64, error)
+	// registryProxyHooks starts and stops the registry proxy container a
+	// sandboxed model job outside a run (onboarding's proposing job) reaches
+	// packages through; the zero value is Docker's.
+	registryProxyHooks() sandbox.RegistryProxyHooks
 }
 
 // realDocker is the real dockerBoundary; its methods are beside the code that uses them.
@@ -249,6 +253,9 @@ type hostBoundary interface {
 	systemctl(args ...string) ([]byte, error)
 	loginctl(args ...string) ([]byte, error)
 	sleep(d time.Duration)
+	// now is the wall clock: onboarding's setup agent measures its budget
+	// with it.
+	now() time.Time
 	spawnServe(w io.Writer, binaryPath string, configPath string, dataDir string, addr string) error
 	// terminalNotifierOnPath reports whether terminal-notifier, which gives
 	// a desktop notification its click, is on PATH.

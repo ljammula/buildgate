@@ -78,13 +78,13 @@ func TestFinishBaselineCheck(t *testing.T) {
 	}
 	passed := filepath.Join(t.TempDir(), "baseline-checks", "check-a")
 	write(passed, run.StateSliceRunning)
-	finishBaselineCheck(passed, nil)
+	finishBaselineCheck(passed, nil, nil)
 	if _, err := os.Stat(passed); !os.IsNotExist(err) {
 		t.Errorf("a passed check left %s: %v", passed, err)
 	}
 	failed := filepath.Join(t.TempDir(), "baseline-checks", "check-b")
 	logPath := write(failed, run.StateHalted)
-	finishBaselineCheck(failed, nil)
+	finishBaselineCheck(failed, nil, nil)
 	if _, err := os.Stat(logPath); err != nil {
 		t.Errorf("a failed check lost its log: %v", err)
 	}
@@ -139,7 +139,7 @@ func TestBaselineCheckFailurePrintsDetailsAndTimings(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	out := captureStderr(t, func() { finishBaselineCheck(checkDir, nil) })
+	out := captureStderr(t, func() { finishBaselineCheck(checkDir, nil, nil) })
 	for _, want := range []string{
 		"baseline check: verify 2.345s: failed: TestSSL",
 		"baseline check: full suite 1.5s: failed: exit 2; full suite failed its tests",
@@ -167,7 +167,7 @@ func TestBaselineCheckFailurePrintsAFullSuiteLeftover(t *testing.T) {
 	if err := r.Save(dataDir); err != nil {
 		t.Fatal(err)
 	}
-	out := captureStderr(t, func() { finishBaselineCheck(checkDir, nil) })
+	out := captureStderr(t, func() { finishBaselineCheck(checkDir, nil, nil) })
 	if want := "baseline check: full suite 2s: passed, but the command leaves coverage.xml"; !strings.Contains(out, want) {
 		t.Errorf("output=%q, want %q", out, want)
 	}
@@ -298,15 +298,15 @@ func TestFinishBaselineCheckRecordsAPass(t *testing.T) {
 		}
 		return checkDir
 	}
-	finishBaselineCheck(mk("check-halted", run.StateHalted, false), record)
+	finishBaselineCheck(mk("check-halted", run.StateHalted, false), record, nil)
 	if _, err := readBaselineRecord(opData, repo); err == nil {
 		t.Fatal("a halted check left a record")
 	}
-	finishBaselineCheck(mk("check-unmarked", run.StateSliceRunning, false), record)
+	finishBaselineCheck(mk("check-unmarked", run.StateSliceRunning, false), record, nil)
 	if _, err := readBaselineRecord(opData, repo); err == nil {
 		t.Fatal("a check that never reported a pass left a record")
 	}
-	finishBaselineCheck(mk("check-passed", run.StateSliceRunning, true), record)
+	finishBaselineCheck(mk("check-passed", run.StateSliceRunning, true), record, nil)
 	rec, err := readBaselineRecord(opData, repo)
 	if err != nil {
 		t.Fatal(err)
@@ -391,7 +391,7 @@ func TestBaselineRecordKeepsThePeakMemoryOfTheCheck(t *testing.T) {
 	finishBaselineCheck(checkDir, func() error {
 		results := baselineResults{PeakMemoryBytes: baselineCheckPeakMemory(data)}
 		return recordPassedBaseline(dp, opData, repo, "", "x", "y", results, time.Now())
-	})
+	}, nil)
 	rec, err := readBaselineRecord(opData, repo)
 	if err != nil {
 		t.Fatal(err)

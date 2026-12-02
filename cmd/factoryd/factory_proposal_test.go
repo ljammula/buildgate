@@ -1,13 +1,16 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"buildgate/internal/projectconfig"
+	"buildgate/internal/run"
 	"buildgate/internal/sandbox"
 )
 
@@ -114,5 +117,142 @@ func TestDraftedFactoryYMLHasOneSetupListForWorkspacesWithAProposal(t *testing.T
 		if cfg.VerifyCommand != "npm test" || !slices.Equal(cfg.Setup, tc.want) {
 			t.Errorf("%s: verify %q, setup %v, want setup %v\n%s", name, cfg.VerifyCommand, cfg.Setup, tc.want, data)
 		}
+	}
+}
+
+// TestParseFactoryProposalHoldsExcludedToItsLimits: the excluded names are
+// held to their structural limits: at most run.BaselineVerifyMaxNamed, each
+// at most 200 bytes, with no control character, newline or backtick, none
+// blank or repeated.
+func TestParseFactoryProposalHoldsExcludedToItsLimits(t *testing.T) {
+	ok := `{"verify_command": "go test ./... -skip '^(TestPTY|TestNoexec)$'", "excluded": ["TestPTY", "TestNoexec"]}`
+	p, err := parseFactoryProposal([]byte(ok))
+	if err != nil || !slices.Equal(p.Excluded, []string{"TestPTY", "TestNoexec"}) {
+		t.Fatalf("proposal %+v, err %v", p, err)
+	}
+	names := func(n int) string {
+		var list []string
+		for i := range n {
+			list = append(list, fmt.Sprintf(`"Test%d"`, i))
+		}
+		return `{"verify_command": "go test ./...", "excluded": [` + strings.Join(list, ",") + `]}`
+	}
+	if _, err := parseFactoryProposal([]byte(names(run.BaselineVerifyMaxNamed))); err != nil {
+		t.Errorf("%d names refused: %v", run.BaselineVerifyMaxNamed, err)
+	}
+	for name, data := range map[string]string{
+		"too many":       names(run.BaselineVerifyMaxNamed + 1),
+		"too long":       `{"verify_command": "go test ./...", "excluded": ["` + strings.Repeat("x", factoryProposalMaxExcludedBytes+1) + `"]}`,
+		"newline":        `{"verify_command": "go test ./...", "excluded": ["TestA\nverify_command: rm -rf /"]}`,
+		"control":        `{"verify_command": "go test ./...", "excluded": ["TestA\u001b[2K"]}`,
+		"tab":            `{"verify_command": "go test ./...", "excluded": ["Test\tA"]}`,
+		"backtick":       "{\"verify_command\": \"go test ./...\", \"excluded\": [\"Test`A`\"]}",
+		"blank":          `{"verify_command": "go test ./...", "excluded": [" "]}`,
+		"padded":         `{"verify_command": "go test ./...", "excluded": [" TestA"]}`,
+		"repeated":       `{"verify_command": "go test ./...", "excluded": ["TestA", "TestA"]}`,
+		"not a list":     `{"verify_command": "go test ./...", "excluded": "TestA"}`,
+		"not of strings": `{"verify_command": "go test ./...", "excluded": [1]}`,
+	} {
+		if p, err := parseFactoryProposal([]byte(data)); err == nil || p != nil {
+			t.Errorf("%s: proposal %+v, err %v; want a refusal", name, p, err)
+		} else if strings.ContainsAny(err.Error(), "\n\r") {
+			t.Errorf("%s: reason %q is not one line", name, err)
+		}
+	}
+}
+
+// TestProposalYAMLListsExcludedAsComments: each excluded name is a comment
+// line above verify_command, the file parses with the same commands, and the
+// names read back from it in order.
+func TestProposalYAMLListsExcludedAsComments(t *testing.T) {
+	p := &factoryProposal{VerifyCommand: "pytest --deselect tests/test_pty.py::test_spawn -q", Setup: []string{"pip install -e .[tests]"}, Excluded: []string{"tests/test_pty.py::test_spawn", "verify_command: x # not a key"}}
+	text := p.yaml()
+	verifyAt := strings.Index(text, "verify_command: \"")
+	for _, name := range p.Excluded {
+		line := factoryYMLExcludedPrefix + name + "\n"
+		if i := strings.Index(text, line); i < 0 || i > verifyAt {
+			t.Errorf("%q is not a comment line above verify_command:\n%s", line, text)
+		}
+	}
+	cfg, err := projectconfig.Parse([]byte(text))
+	if err != nil || cfg.VerifyCommand != p.VerifyCommand || !slices.Equal(cfg.Setup, p.Setup) {
+		t.Fatalf("parsed %+v, %v\n%s", cfg, err, text)
+	}
+	if got := factoryYMLExcluded([]byte(text)); !slices.Equal(got, p.Excluded) {
+		t.Errorf("excluded read back = %q, want %q", got, p.Excluded)
+	}
+	// The whole drafted file parses too, and a revision says where it came from.
+	p.revised = true
+	dir := t.TempDir()
+	if err := writeDraftedFactoryYML(t.TempDir(), dir, "", p); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(filepath.Join(dir, projectconfig.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := projectconfig.Parse(body); err != nil || !strings.Contains(string(body), "revised by the setup agent") {
+		t.Errorf("drafted file: %v\n%s", err, body)
+	}
+}
+
+// TestAFailedBaselineCheckLeavesItsRecord: a check that failed on its
+// commands leaves baseline-checks/failed/<repo key>.json beside the passed
+// record, with the commit, the verify step's baseline record, the full
+// suite's exit and log, and the kept check directory; a check that did not
+// finish (an unresolved halt) leaves none.
+func TestAFailedBaselineCheckLeavesItsRecord(t *testing.T) {
+	opData := t.TempDir()
+	repo := filepath.Join(t.TempDir(), "widgets")
+	const commit = "0123456789abcdef0123456789abcdef01234567"
+	finish := func(name, reason string) string {
+		checkDir := filepath.Join(opData, baselineChecksDir, name)
+		dataDir := filepath.Join(checkDir, "data")
+		r := &run.Run{ID: "baseline-check-" + name, State: run.StateHalted, HaltReasonCode: reason, Attempts: []run.Attempt{
+			{Kind: run.BaselineVerifyAttemptKind, ExitCode: 1, LogPath: "/logs/verify.log"},
+			{Kind: run.FullSuiteVerifyAttemptKind, ExitCode: 2, LogPath: "/logs/full.log"},
+		}}
+		if err := r.Save(dataDir); err != nil {
+			t.Fatal(err)
+		}
+		if err := run.SaveBaselineVerify(run.Dir(dataDir, r.ID), &run.BaselineVerify{Command: "go test ./...", ExitCode: 1, FailingTests: []string{"TestPTY"}, FailingCount: 1, LogPath: "/logs/verify.log"}); err != nil {
+			t.Fatal(err)
+		}
+		captureStderr(t, func() {
+			finishBaselineCheck(checkDir, nil, func(rec *failedBaselineRecord) error {
+				return recordFailedBaseline(opData, repo, commit, rec, time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC))
+			})
+		})
+		return checkDir
+	}
+	for _, reason := range []string{"dependency_fetch", "sandbox_disk", "sandbox_memory"} {
+		finish("check-"+reason, reason)
+		if _, err := readFailedBaselineRecord(opData, repo); !os.IsNotExist(err) {
+			t.Fatalf("a check that halted with %s left a failed record: %v", reason, err)
+		}
+	}
+	checkDir := finish("check-failed", run.HaltReasonBaselineVerifyFailed)
+	path := filepath.Join(opData, baselineChecksDir, baselineFailedDir, filepath.Base(baselineRecordPath(opData, repo)))
+	if failedBaselineRecordPath(opData, repo) != path {
+		t.Errorf("failed record path = %s, want %s beside the passed one", failedBaselineRecordPath(opData, repo), path)
+	}
+	rec, err := readFailedBaselineRecord(opData, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Commit != commit || rec.CheckDir != checkDir || rec.CheckedAt != "2026-12-01T09:00:00Z" || rec.Repository != repo {
+		t.Errorf("record = %+v", rec)
+	}
+	if rec.Verify == nil || rec.Verify.Command != "go test ./..." || !slices.Equal(rec.Verify.FailingTests, []string{"TestPTY"}) {
+		t.Errorf("verify = %+v", rec.Verify)
+	}
+	if rec.FullSuite == nil || rec.FullSuite.ExitCode != 2 || rec.FullSuite.LogPath != "/logs/full.log" {
+		t.Errorf("full suite = %+v", rec.FullSuite)
+	}
+	if !rec.repairable() {
+		t.Error("a failing verify command is not repairable")
+	}
+	if _, err := os.Stat(checkDir); err != nil {
+		t.Errorf("the failed check's logs were not kept: %v", err)
 	}
 }

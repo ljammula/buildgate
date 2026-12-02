@@ -25,6 +25,10 @@ import (
 	wsisolation "buildgate/internal/workspace"
 )
 
+// onboardingTestProxyImage is the registry proxy image the proposing job's
+// policy names; the test deps start no container for it.
+const onboardingTestProxyImage = "registry-proxy@sha256:" + "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
 const onboardingTestAgents = "# AGENTS.md\n\n- Test: `go test ./...`\n"
 
 // onboardingFixture is a repository with neither AGENTS.md nor .factory.yml at
@@ -94,6 +98,7 @@ func argAfter(args []string, name string) string {
 func (f *onboardingFixture) config() onboardingConfig {
 	settings := routesModeExecutionOnlySettings()
 	settings.SandboxImage = agentsDraftTestImage
+	settings.RegistryProxyImage = onboardingTestProxyImage
 	return onboardingConfig{
 		Repo: f.repo, DataDir: f.dataDir, VerifyCommand: "go test ./...",
 		Agents:      agentsDraftJobInput{DataDir: f.dataDir, SandboxImage: agentsDraftTestImage, MeterLedgerRoot: filepath.Join(f.dataDir, "meter-ledgers"), Settings: settings, Sandboxes: f.runtime},

@@ -41,6 +41,25 @@ type fakeDocker struct {
 	buildgateImagesFn  func(ctx context.Context, dockerBinary string) ([]dockerImage, error)
 	removeImageFn      func(ctx context.Context, dockerBinary string, refs []string) error
 	imagesBytesFn      func(ctx context.Context, dockerBinary string) (int64, error)
+	proxyHooksFn       func() sandbox.RegistryProxyHooks
+}
+
+func (f *fakeDocker) registryProxyHooks() sandbox.RegistryProxyHooks { return f.proxyHooksFn() }
+
+// inProcessRegistryProxyHooks is the test default registry proxy: a handle on
+// a made-up network and address, started and stopped without a container.
+func inProcessRegistryProxyHooks() sandbox.RegistryProxyHooks {
+	const base = "http://registry-proxy:8092"
+	return sandbox.RegistryProxyHooks{
+		StartRegistryProxy: func(context.Context, string, sandbox.RegistryProxySpec) (*sandbox.RegistryProxyHandle, error) {
+			return &sandbox.RegistryProxyHandle{WorkerBaseURL: base, AuditFacts: sandbox.RegistryProxyLaunchFacts{
+				NetworkName: "factoryd-registryproxy-test", ContainerName: "factoryd-registryproxy-test", WorkerBaseURL: base,
+			}}, nil
+		},
+		CleanupRegistryProxy: func(context.Context, *sandbox.RegistryProxyHandle) error { return nil },
+		Address:              func(context.Context, string, string, string) (string, error) { return "10.200.0.9", nil },
+		UpstreamFailures:     func(context.Context, string, string) (int, bool) { return 0, true },
+	}
 }
 
 func (f *fakeDocker) buildgateImages(ctx context.Context, dockerBinary string) ([]dockerImage, error) {
@@ -291,6 +310,7 @@ type fakeHost struct {
 	systemctlFn          func(args ...string) ([]byte, error)
 	loginctlFn           func(args ...string) ([]byte, error)
 	sleepFn              func(d time.Duration)
+	nowFn                func() time.Time
 	spawnServeFn         func(w io.Writer, binaryPath string, configPath string, dataDir string, addr string) error
 	spawnWorkerFn        func(w io.Writer, binaryPath string, configPath string, dataDir string, credentialEnv []string, pidPath string, temporalAddress string) error
 	tlsRootFn            func(ctx context.Context, host string) (*x509.Certificate, error)
@@ -358,6 +378,7 @@ func (f *fakeHost) serveVerifiedOurs(dataDir string, addr string) (int, bool) {
 	return f.serveVerifiedOursFn(dataDir, addr)
 }
 func (f *fakeHost) sleep(d time.Duration) { f.sleepFn(d) }
+func (f *fakeHost) now() time.Time        { return f.nowFn() }
 func (f *fakeHost) tlsRoot(ctx context.Context, host string) (*x509.Certificate, error) {
 	return f.tlsRootFn(ctx, host)
 }
@@ -487,6 +508,8 @@ func newTestDeps(t testing.TB) *deps {
 		imagesBytesFn: func(context.Context, string) (int64, error) {
 			return 0, errors.New("test docker: Docker's disk use is not read")
 		},
+		// No container is started for a registry proxy.
+		proxyHooksFn: inProcessRegistryProxyHooks,
 	}
 	realForge := realForge{dp: dp}
 	dp.forge = &fakeForge{
@@ -633,6 +656,7 @@ func newTestDeps(t testing.TB) *deps {
 			return nil, errors.New("test host: no public TLS probe")
 		},
 		sleepFn:       realHost.sleep,
+		nowFn:         time.Now,
 		spawnServeFn:  realHost.spawnServe,
 		spawnWorkerFn: realHost.spawnWorker,
 	}

@@ -8,12 +8,16 @@ copies the AGENTS.md draft to its candidate directory after the job exits
 successfully.
 
 With --proposal-out the model also writes a proposal for a .factory.yml with
-no verify command: a JSON object of `verify_command` and optional `setup`.
+no verify command: a JSON object of `verify_command` and optional `setup`
+(and `excluded`, the tests its verify command deselects).
 Without --out it writes only that proposal (the repository has its
 AGENTS.md). A job that exits 0 with no proposal file is not an error: the Go
 caller names that, and may run the job again with --proposal-feedback, the
-reason the first run left none usable. This script checks nothing else; the Go
-caller parses the file, and runs nothing from it outside the baseline check's
+reason the first run left none usable. With --repair-file the job is
+onboarding's setup agent: the file is the failed baseline check of the
+current proposal (the commands, the record's structural fields, the end of
+the log), and the model revises the proposal. This script checks nothing
+else; the Go caller parses the file, and runs nothing from it outside a
 sandbox.
 """
 
@@ -21,6 +25,7 @@ from __future__ import annotations
 
 import os
 import argparse
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -39,6 +44,57 @@ DRAFT_INSTRUCTIONS = prompt_templates.load("draft_agents", ("instructions", "dra
 PROPOSAL_INSTRUCTIONS = prompt_templates.load("draft_agents.proposal", ("proposal_path",))
 PROPOSAL_RETRY_INSTRUCTIONS = prompt_templates.load("draft_agents.proposal_retry", ("reason",))
 PROPOSAL_ONLY_INSTRUCTIONS = prompt_templates.load("draft_agents.proposal_only", ("proposal", "context"))
+REPAIR_INSTRUCTIONS = prompt_templates.load(
+	"draft_agents.repair",
+	("verify_command", "setup", "exit_code", "failing", "cause", "setup_failed", "log_tail"),
+)
+
+# REPAIR_FIELDS is every key repair.json must hold, with its type.
+REPAIR_FIELDS: dict[str, type] = {
+	"verify_command": str,
+	"setup": list,
+	"exit_code": int,
+	"failing_tests": list,
+	"failing_count": int,
+	"cause": str,
+	"cause_detail": str,
+	"setup_failed": str,
+	"log_tail": str,
+}
+
+
+def load_repair(path: Path) -> dict:
+	"""The failed baseline check in repair.json. Raises ValueError naming the
+	first required field that is missing or of the wrong type."""
+	data = json.loads(path.read_text(encoding="utf-8"))
+	if not isinstance(data, dict):
+		raise ValueError(f"{path.name}: not a JSON object")
+	for key, kind in REPAIR_FIELDS.items():
+		if key not in data:
+			raise ValueError(f"{path.name}: missing field {key}")
+		value = data[key]
+		if not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
+			raise ValueError(f"{path.name}: field {key} is not a {kind.__name__}")
+	return data
+
+
+def repair_section(repair: dict) -> str:
+	"""The setup agent's part of the prompt for the failed check repair."""
+	failing = ", ".join(str(t) for t in repair["failing_tests"]) or "none named"
+	if repair["failing_count"] > len(repair["failing_tests"]):
+		failing += f" ({repair['failing_count']} in all)"
+	cause = repair["cause"] or "none recognised"
+	if repair["cause_detail"]:
+		cause += f": {repair['cause_detail']}"
+	return REPAIR_INSTRUCTIONS.format(
+		verify_command=repair["verify_command"],
+		setup="; ".join(str(c) for c in repair["setup"]) or "none",
+		exit_code=repair["exit_code"],
+		failing=failing,
+		cause=cause,
+		setup_failed=repair["setup_failed"] or "none",
+		log_tail=repair["log_tail"].replace("BASELINE LOG>>>", "BASELINE LOG>>"),
+	)
 
 
 def read_capped(path: Path) -> str | None:
@@ -86,14 +142,18 @@ def build_prompt(
 	draft_path: Path | None,
 	proposal_path: Path | None = None,
 	proposal_feedback: str | None = None,
+	repair: dict | None = None,
 ) -> str:
 	"""The model's prompt: draft AGENTS.md at draft_path, and the proposal at
 	proposal_path when given; with no draft_path, the proposal alone. With
 	proposal_feedback, the proposal section opens with why an earlier run left
-	none usable."""
+	none usable; with repair, it ends with the failed baseline check to
+	repair."""
 	proposal = PROPOSAL_INSTRUCTIONS.format(proposal_path=str(proposal_path)) if proposal_path else ""
 	if proposal and proposal_feedback:
 		proposal = PROPOSAL_RETRY_INSTRUCTIONS.format(reason=proposal_feedback.strip()) + proposal
+	if proposal and repair is not None:
+		proposal += repair_section(repair)
 	context = repository_context(workspace)
 	if draft_path is None:
 		return PROPOSAL_ONLY_INSTRUCTIONS.format(proposal=proposal, context=context)
@@ -120,6 +180,7 @@ def run_draft(
 	adapter=build_app.DEFAULT_ADAPTER,
 	proposal_out: Path | None = None,
 	proposal_feedback: str | None = None,
+	repair: dict | None = None,
 ) -> int:
 	instructions = instructions_path.read_text(encoding="utf-8")
 	draft_path = workspace / DRAFT_RELATIVE_PATH
@@ -129,6 +190,7 @@ def run_draft(
 		DRAFT_RELATIVE_PATH if out_path is not None else None,
 		PROPOSAL_RELATIVE_PATH if proposal_out is not None else None,
 		proposal_feedback,
+		repair,
 	)
 	session_dir = workspace / ".factory-agents-draft" / "session"
 	session_dir.mkdir(parents=True, exist_ok=True)
@@ -178,18 +240,28 @@ def main() -> int:
 	parser.add_argument("--out", type=Path, default=None, help="where the AGENTS.md draft goes; omitted, none is drafted")
 	parser.add_argument("--proposal-out", type=Path, default=None, help="where the verify command proposal goes; omitted, none is asked for")
 	parser.add_argument("--proposal-feedback", default=None, help="why an earlier run left no usable proposal; the prompt carries it")
+	parser.add_argument("--repair-file", type=Path, default=None, help="the failed baseline check (repair.json) of the proposal to revise")
 	parser.add_argument("--timeout-minutes", type=int, default=10)
 	parser.add_argument("--thinking", choices=build_app.THINKING_LEVELS, default=None)
 	parser.add_argument("--harness", choices=sorted(harness_adapters.ADAPTERS), default="pi")
 	args = parser.parse_args()
 	if args.out is None and args.proposal_out is None:
 		parser.error("one of --out and --proposal-out is required")
+	repair = None
+	if args.repair_file is not None:
+		if args.proposal_out is None:
+			parser.error("--repair-file needs --proposal-out")
+		try:
+			repair = load_repair(args.repair_file)
+		except (OSError, ValueError) as exc:
+			parser.error(f"--repair-file: {exc}")
 	adapter = harness_adapters.get(args.harness)
 	adapter.prepare()
 	return run_draft(
 		args.workspace.resolve(), args.instructions.resolve(), args.out,
 		args.timeout_minutes, thinking=args.thinking, adapter=adapter,
 		proposal_out=args.proposal_out, proposal_feedback=args.proposal_feedback,
+		repair=repair,
 	)
 
 

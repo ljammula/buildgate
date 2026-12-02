@@ -12,6 +12,7 @@ import (
 
 	"buildgate/internal/memory"
 	"buildgate/internal/release"
+	"buildgate/internal/run"
 	"buildgate/internal/sandbox"
 )
 
@@ -23,6 +24,10 @@ const baselineCheckPassedMarker = "baseline-check-passed"
 // baselinePassedDir is where, inside the operator's data dir, the records of
 // passed baseline checks live: baseline-checks/passed/<repo key>.json.
 const baselinePassedDir = "passed"
+
+// baselineFailedDir is where the record of each repository's last failed
+// baseline check lives: baseline-checks/failed/<repo key>.json.
+const baselineFailedDir = "failed"
 
 // baselineRecord is the durable record that a repository's verify and
 // full-suite commands passed in the sandbox at one commit. It is current
@@ -43,6 +48,97 @@ type baselineRecord struct {
 	// PeakMemoryBytes is the largest sandbox memory reading over the check's
 	// runs (page cache included); 0 when none was recorded.
 	PeakMemoryBytes uint64 `json:"peak_memory_bytes,omitempty"`
+	// Excluded is the tests or modules the committed .factory.yml lists as
+	// deselected by its verify_command because they fail on the base commit
+	// in the sandbox (factoryYMLExcluded); set by onboarding.
+	Excluded []string `json:"excluded,omitempty"`
+}
+
+// failedBaselineRecord is the record of a baseline check that failed on the
+// verify or full-suite command (run.HaltReasonBaselineVerifyFailed): what
+// the check saw at the commit it read .factory.yml from, and the directory
+// its logs are kept in. Onboarding's setup agent is given it; a check that
+// did not finish leaves none.
+type failedBaselineRecord struct {
+	Repository string              `json:"repository"`
+	Commit     string              `json:"commit"`
+	Verify     *run.BaselineVerify `json:"verify,omitempty"`
+	FullSuite  *failedFullSuite    `json:"full_suite,omitempty"`
+	CheckDir   string              `json:"check_dir"`
+	CheckedAt  string              `json:"checked_at"`
+}
+
+// failedFullSuite is the full-suite command's run in a failed baseline check.
+type failedFullSuite struct {
+	ExitCode int    `json:"exit_code"`
+	LogPath  string `json:"log_path"`
+}
+
+// newFailedBaselineRecord is the record of halted, a run of the check whose
+// data dir is dataDir: the baseline file the verify step saved
+// (run.LoadBaselineVerify, else the run record's copy) and the full-suite
+// attempt. Repository, commit and time are the caller's.
+func newFailedBaselineRecord(dataDir, checkDir string, halted *run.Run) *failedBaselineRecord {
+	rec := &failedBaselineRecord{CheckDir: checkDir}
+	if halted == nil {
+		return rec
+	}
+	rec.Verify, _ = run.LoadBaselineVerify(run.Dir(dataDir, halted.ID))
+	if rec.Verify == nil {
+		rec.Verify = halted.BaselineVerify
+	}
+	if attempt, ok := baselineCheckAttempt(halted.Attempts, run.FullSuiteVerifyAttemptKind); ok {
+		rec.FullSuite = &failedFullSuite{ExitCode: attempt.ExitCode, LogPath: attempt.LogPath}
+	}
+	return rec
+}
+
+// repairable reports whether the failure is the verify command's own: it ran
+// to a failing exit, or a setup command failed, on the base commit itself.
+// A worker that could not start, a result inherited from another run and a
+// command that passed (a full-suite or leftover-paths halt) are not.
+func (r *failedBaselineRecord) repairable() bool {
+	v := r.Verify
+	return v != nil && !v.Passed && v.WorkerImageStale == "" && v.InheritedFrom == ""
+}
+
+// failedBaselineRecordPath is the failed record's file for the repository
+// rooted at root.
+func failedBaselineRecordPath(dataDir, root string) string {
+	root = release.RepositoryRoot(root)
+	return filepath.Join(dataDir, baselineChecksDir, baselineFailedDir, memory.StoreKey(filepath.Base(root), root)+".json")
+}
+
+// recordFailedBaseline writes rec as root's failed record, for commit (the
+// one the check read .factory.yml from; the baseline's own base commit when
+// empty), atomically, mode 0600.
+func recordFailedBaseline(dataDir, root, commit string, rec *failedBaselineRecord, now time.Time) error {
+	rec.Repository, rec.Commit, rec.CheckedAt = release.RepositoryRoot(root), commit, now.UTC().Format(time.RFC3339)
+	if rec.Commit == "" && rec.Verify != nil {
+		rec.Commit = rec.Verify.BaseSHA
+	}
+	path := failedBaselineRecordPath(dataDir, root)
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return fmt.Errorf("create %s: %w", filepath.Dir(path), err)
+	}
+	body, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, append(body, '\n'), 0o600)
+}
+
+// readFailedBaselineRecord reads root's failed record.
+func readFailedBaselineRecord(dataDir, root string) (*failedBaselineRecord, error) {
+	body, err := os.ReadFile(failedBaselineRecordPath(dataDir, root))
+	if err != nil {
+		return nil, err
+	}
+	var rec failedBaselineRecord
+	if err := json.Unmarshal(body, &rec); err != nil {
+		return nil, fmt.Errorf("read failed baseline record: %w", err)
+	}
+	return &rec, nil
 }
 
 // baselineResults is what a passed baseline check leaves in its marker file

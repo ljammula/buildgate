@@ -89,11 +89,7 @@ func TestRegistryProxyPolicyIsNarrowedByTheCommittedBlock(t *testing.T) {
 	dp := newTestDeps(t)
 	tr := sandboxTicketRun(t, dp, repo, dataDir, true)
 	settings := sessionconfig.DefaultSettings()
-	tr.registryProxyNPMUpstream, tr.registryProxyPyPIUpstream, tr.registryProxyPyPIFilesUpstream = &settings.RegistryProxyNPMUpstream, &settings.RegistryProxyPyPIUpstream, &settings.RegistryProxyPyPIFilesUpstream
-	tr.registryProxyGoUpstream, tr.registryProxyGoSumDBUpstream = &settings.RegistryProxyGoUpstream, &settings.RegistryProxyGoSumDBUpstream
-	tr.registryProxyMavenUpstream, tr.registryProxyRubyGemsUpstream = &settings.RegistryProxyMavenUpstream, &settings.RegistryProxyRubyGemsUpstream
-	tr.registryProxyCacheBytes, tr.registryProxyMaxObjectBytes = &settings.RegistryProxyCacheBytes, &settings.RegistryProxyMaxObjectBytes
-	tr.registryProxyMaxConcurrent, tr.registryProxyUpstreamTimeout = &settings.RegistryProxyMaxConcurrentUpstream, &settings.RegistryProxyUpstreamTimeout
+	tr.settings = settings
 	image := "registry-proxy@sha256:" + strings.Repeat("a", 64)
 	tr.registryProxyImage = &image
 

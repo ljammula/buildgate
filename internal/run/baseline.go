@@ -366,7 +366,8 @@ func (b *BaselineVerify) HaltAdvice() string {
 		where = " (" + base + ")"
 	}
 	return "No model call was made: the verify command fails on the untouched repository" + where + ", so no build could pass it. " +
-		"Fix the verify command or the sandbox image it runs in; if this ticket is meant to make those tests pass, name each of them in the ticket."
+		"Fix the verify command or the sandbox image it runs in; if this ticket is meant to make those tests pass, name each of them in the ticket; " +
+		"to accept a test as red, deselect it in verify_command and name it on a \"# Excluded, failing on the base commit in the sandbox:\" comment line above that line in .factory.yml."
 }
 
 // BaselineVerifyFileName is the baseline record in a run's directory.
