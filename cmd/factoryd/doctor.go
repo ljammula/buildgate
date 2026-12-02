@@ -3056,7 +3056,7 @@ func doctorDistinctHarnesses(roleHarnesses map[string][]harness.Descriptor) []ha
 // probe, hardened like the mount-visibility probe (PR #163) and launched like a
 // real worker: no network, the real worker uid, an explicit /bin/sh entrypoint
 // (so an image ENTRYPOINT never runs instead), the /home/worker tmpfs a real
-// launch mounts, and the harness's own WorkerEnv.
+// launch mounts.
 func doctorHarnessProbeArgs(image string, d harness.Descriptor) []string {
 	args := []string{"run", "--rm",
 		"--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
@@ -3064,9 +3064,6 @@ func doctorHarnessProbeArgs(image string, d harness.Descriptor) []string {
 		"--user", strconv.Itoa(sandbox.DefaultWorkerUID),
 		"--tmpfs", "/home/worker:rw,exec,nosuid,mode=1777,size=64m",
 		"--entrypoint", "/bin/sh",
-	}
-	for _, e := range d.WorkerEnv {
-		args = append(args, "--env", e)
 	}
 	return append(args, image, "-c", d.Binary+" --version")
 }

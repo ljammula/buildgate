@@ -589,7 +589,7 @@ func (a *Activities) launchReproduction(ctx context.Context, input ReproductionR
 		mounted := withWorkspaceMasks(withInputMounts(relaunchUnstartedOnly(launchCtx), sandbox.InputMount{Source: l.helpers, Target: "reproduction"}),
 			l.masks)
 		// nil relay: a reproduction calls no model and carries no credential.
-		return a.runSandboxWithRetries(mounted, onScratch, logPath, a.verifyMaxAttemptsFor(input.RunWorkflowInput), before, after, nil, registrySpec, composeSpec, nil, nil, command[0], command[1:]...)
+		return a.runSandboxWithRetries(mounted, onScratch, logPath, a.verifyMaxAttemptsFor(input.RunWorkflowInput), before, after, nil, registrySpec, composeSpec, nil, command[0], command[1:]...)
 	})
 	if runErr != nil {
 		if ranPastLaunchCap(ctx, launchCtx, runErr) {

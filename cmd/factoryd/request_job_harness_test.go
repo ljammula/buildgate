@@ -50,8 +50,8 @@ func TestDraftingJobsUseTheirOwnRolesHarness(t *testing.T) {
 	// The planning choice picks a harness within allowed_harnesses for spec
 	// and plan drafting.
 	got, err := resolveRequestJobRole(cfg, modelrole.StageSpecDrafting, "spec drafting", "", "pi")
-	if err != nil || got.Harness != "pi" || len(got.WorkerEnv) != 0 {
-		t.Errorf("planning choice pi: got %+v, err %v, want harness pi with no extra environment", got, err)
+	if err != nil || got.Harness != "pi" {
+		t.Errorf("planning choice pi: got %+v, err %v, want harness pi", got, err)
 	}
 	if _, err := resolveRequestJobRole(cfg, modelrole.StageSpecDrafting, "spec drafting", "", "codex"); err == nil || !strings.Contains(err.Error(), "allowed_harnesses") {
 		t.Errorf("planning choice outside allowed_harnesses: err = %v, want a refusal naming allowed_harnesses", err)

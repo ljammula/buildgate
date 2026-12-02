@@ -289,7 +289,7 @@ func (a *Activities) rerunGateOnBase(ctx context.Context, input RepoGateActivity
 		result, runErr = a.runWithRetriesFn()(rerunCtx, scratch, logPath, 1, beforeAttempt, nil, command[0], command[1:]...)
 	} else {
 		// nil relay, as for the gate itself: the rerun calls no model.
-		result, runErr = a.runSandboxWithRetries(rerunCtx, onBase, logPath, 1, beforeAttempt, nil, nil, registrySpec, composeSpec, nil, nil, command[0], command[1:]...)
+		result, runErr = a.runSandboxWithRetries(rerunCtx, onBase, logPath, 1, beforeAttempt, nil, nil, registrySpec, composeSpec, nil, command[0], command[1:]...)
 	}
 	if runErr != nil {
 		return gateBaseNotChecked(base, "the gate could not be run on the base commit: %v", runErr)

@@ -207,7 +207,7 @@ func runPlanTicketsJobIn(ctx context.Context, dataDir string, r *request.Request
 		sandboxImage, cfg.Settings.SandboxDocker, sandboxUser, workerUID, r.ID, sandboxDataDir,
 		cfg.Settings.SandboxMemory, cfg.Settings.SandboxCPUs, cfg.Settings.SandboxTmpfsSize,
 		nil, relaySpec, nil, sandbox.RegistryProxyHooks{}, nil, sandbox.ComposeServicesHooks{},
-		roleOverride.WorkerEnv, roleOverride.Skills, cfg.PlanTicketsInterpreter, args[1:]...,
+		roleOverride.Skills, cfg.PlanTicketsInterpreter, args[1:]...,
 	)
 	retainDraftPrompts(dataDir, r.ID, "plan", r.Workspace, []string{planTicketsScratchDirName + "/session"})
 	if err != nil {

@@ -108,9 +108,6 @@ func TestEmptyHarnessResolvesToPiInCommandAndEnvironment(t *testing.T) {
 	if n := len(args); args[n-2] != "--harness" || args[n-1] != "pi" {
 		t.Errorf("reviewStepArgs = %v, want --harness pi for an empty ReviewHarness", args)
 	}
-	if len(executionHarnessEnv(in)) != 0 || len(reviewHarnessEnv(in)) != 0 {
-		t.Error("an empty harness got a worker environment, but resolves to pi")
-	}
 	if harnessArg(" codex ") != "codex" || harnessArg("bogus") != "bogus" {
 		t.Errorf("harnessArg canonicalisation wrong: %q %q", harnessArg(" codex "), harnessArg("bogus"))
 	}

@@ -35,9 +35,6 @@ type Descriptor struct {
 	// WireAPIs are the model `api` values the harness can speak; a role whose
 	// resolved model uses another api cannot use this harness.
 	WireAPIs []string
-	// WorkerEnv is the environment a sandboxed worker running this harness
-	// needs beyond the common worker environment.
-	WorkerEnv []string
 	// ModelBinaries are the absolute paths, inside the sandbox image, of the
 	// executables that call the model: the only ones the sandbox runtime's
 	// network policy lets reach the role's route. Empty for a harness the
@@ -71,7 +68,7 @@ var registry = map[string]Descriptor{
 	},
 	// Codex CLI speaks only the Responses API. Its state directory, relay
 	// provider and telemetry/plugin switches are set by CodexAdapter in the
-	// worker (agent/pi/scripts/harness_adapters.py), so no WorkerEnv.
+	// worker (agent/pi/scripts/harness_adapters.py).
 	Codex: {
 		Name:     Codex,
 		Binary:   "codex",
@@ -106,7 +103,6 @@ func Lookup(name string) (Descriptor, error) {
 	// Copy the slices so a caller cannot mutate the registry.
 	d.WireAPIs = append([]string(nil), d.WireAPIs...)
 	d.ModelBinaries = append([]string(nil), d.ModelBinaries...)
-	d.WorkerEnv = append([]string(nil), d.WorkerEnv...)
 	return d, nil
 }
 

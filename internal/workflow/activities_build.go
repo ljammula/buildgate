@@ -17,23 +17,9 @@ import (
 	"go.temporal.io/sdk/temporal"
 )
 
-// harnessEnv is the worker environment of a job's harness
-// (harness.Descriptor.WorkerEnv). The name was validated when the submitting
-// process resolved the role, so an unknown name here is a corrupted input:
-// the job then runs with no extra environment and its own --harness argument
-// makes the script refuse the same name.
-func harnessEnv(name string) []string {
-	d, err := harness.Lookup(name)
-	if err != nil {
-		return nil
-	}
-	return d.WorkerEnv
-}
-
 // harnessArg is the harness name a job's --harness argument (and its recorded
 // Attempt.Harness) carries: the registry's canonical spelling, with "" meaning
-// pi exactly as harness.Lookup (and so harnessEnv) resolves it, so the command
-// and the worker environment can never disagree. An unknown name is passed
+// pi exactly as harness.Lookup resolves it. An unknown name is passed
 // through unchanged for the script's own adapter lookup to refuse.
 func harnessArg(name string) string {
 	if d, err := harness.Lookup(name); err == nil {
@@ -41,12 +27,6 @@ func harnessArg(name string) string {
 	}
 	return name
 }
-
-// executionHarnessEnv and reviewHarnessEnv are harnessEnv for the execution
-// (build, corrective rounds) and review jobs of one execution.
-func executionHarnessEnv(input RunWorkflowInput) []string { return harnessEnv(input.Harness) }
-
-func reviewHarnessEnv(input RunWorkflowInput) []string { return harnessEnv(input.ReviewHarness) }
 
 // autofixArgs is the build script's --autofix-command argument per entry.
 func autofixArgs(commands []string) []string {
@@ -368,7 +348,7 @@ func (a *Activities) runBuild(ctx context.Context, input RunWorkflowInput) (prog
 		if err != nil {
 			return runner.Result{}, err
 		}
-		return a.runSandboxWithRetries(forBuildLaunch(launchCtx), input, logPath, a.buildMaxAttemptsFor(input), beforeAttempt, afterAttempt, relaySpec, registrySpec, composeSpec, executionHarnessEnv(input), skills, buildAppInterpreter, args...)
+		return a.runSandboxWithRetries(forBuildLaunch(launchCtx), input, logPath, a.buildMaxAttemptsFor(input), beforeAttempt, afterAttempt, relaySpec, registrySpec, composeSpec, skills, buildAppInterpreter, args...)
 	})
 	runErr = a.dropFinishedBuildSession(ctx, input, runErr)
 	runErr = withModelRouteFailure(runErr, subResult)
