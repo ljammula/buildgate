@@ -155,6 +155,9 @@ type onboardingOutcome struct {
 	PRURL string
 	// Commit is the onboarding commit whose baseline check passed.
 	Commit string
+	// RepairTries is how many revisions the setup agent made before the
+	// baseline check passed; 0 when the approved candidate passed as drafted.
+	RepairTries int
 }
 
 // onboarding is one run of the flow that ends in a pull request adding the
@@ -178,6 +181,19 @@ type onboarding struct {
 	// draftedConfig is whether this run drafted the .factory.yml candidate,
 	// rather than reusing one an earlier run left.
 	draftedConfig bool
+	// repairTries is how many revisions the setup agent made before the
+	// baseline check passed (onboardingOutcome.RepairTries).
+	repairTries int
+	// revisionPending is set when the setup agent's revision passed the
+	// baseline check and the operator has not approved its bytes yet.
+	revisionPending bool
+	// repairLogs is the directory of each failed baseline check of a repair,
+	// and repairCommit the last commit a repair made.
+	repairLogs   []string
+	repairCommit string
+	// approvedYML is the .factory.yml candidate the operator approved, which
+	// a repair revises in place, and lastRevision the last revision written.
+	approvedYML, lastRevision []byte
 }
 
 func newOnboarding(dp *deps, cfg onboardingConfig, p *quickstartPrompter, w io.Writer) *onboarding {
@@ -321,7 +337,7 @@ func (o *onboarding) draftJob(ctx context.Context, agents, propose bool) (*facto
 	in := o.cfg.Agents
 	in.Workspace, in.InstallDir = o.repo, o.candidateDir()
 	in.Propose, in.ProposalOnly = propose, !agents
-	res, err := runAgentsDraftJob(ctx, in)
+	res, err := o.runDraftJob(ctx, in, nil)
 	if err == nil && propose && res.Proposal == nil {
 		// The job ran and left no usable proposal: ask once more, for the
 		// proposal alone (AGENTS.md is already installed in the candidate),
@@ -330,7 +346,7 @@ func (o *onboarding) draftJob(ctx context.Context, agents, propose bool) (*facto
 		fmt.Fprintf(o.w, "Asking again for a verify command for %s: %s\n", projectconfig.FileName, res.ProposalProblem)
 		retry := in
 		retry.ProposalOnly, retry.ProposalFeedback = true, res.ProposalProblem
-		res, err = runAgentsDraftJob(ctx, retry)
+		res, err = o.runDraftJob(ctx, retry, nil)
 		agents = false // AGENTS.md is drafted: only the proposal can fail now
 	}
 	switch {
@@ -487,13 +503,17 @@ func (o *onboarding) run(ctx context.Context) (onboardingOutcome, error) {
 		o.afterApproval(o.candidateDir())
 	}
 	out.PRURL, err = o.commitAndPropose(ctx, missing, hash)
-	out.Commit = o.passedCommit
+	out.Commit, out.RepairTries = o.passedCommit, o.repairTries
+	out.Approved = !o.revisionPending
 	return out, err
 }
 
 // commitAndPropose commits the approved files on the onboarding branch,
 // proves the commit holds them, records the sandbox approval, runs the
 // baseline check on the commit and, only if it passed, opens the pull request.
+// A failed check may be repaired by the setup agent (afterFailedBaseline):
+// the pull request then opens for its revision only once the operator
+// approved the revised bytes.
 func (o *onboarding) commitAndPropose(ctx context.Context, missing []string, hash string) (string, error) {
 	sha, err := o.commit(ctx, missing, hash)
 	if err != nil {
@@ -505,13 +525,16 @@ func (o *onboarding) commitAndPropose(ctx context.Context, missing []string, has
 	}
 	fmt.Fprintf(o.w, "\nChecking that the repository's verify and full-suite commands pass in the sandbox on %s (no model call)...\n", sha[:12])
 	if err := o.baseline(sha, missing); err != nil {
-		fmt.Fprintf(o.w, "\nThe baseline check failed on the onboarding commit, so nothing was pushed and no pull request was opened. Its logs are in the directory it names above, under %s. %s\n", filepath.Join(o.cfg.DataDir, baselineChecksDir), o.removeFailedBranch(ctx, sha))
-		return "", fmt.Errorf("%s", baselineCheckSentence(err))
+		var proceed bool
+		if sha, hash, proceed, err = o.afterFailedBaseline(ctx, missing, sha, block, err); !proceed {
+			return "", err
+		}
 	}
 	rec, err := readBaselineRecord(o.cfg.DataDir, o.repo)
 	if err != nil || rec.Commit != sha {
 		return "", fmt.Errorf("the baseline check passed but left no record for %s: %v", sha, err)
 	}
+	o.recordExcluded(ctx, sha, rec)
 	o.passedCommit = sha
 	url, err := o.dp.forge.pullRequestOpener().OpenPullRequest(ctx, o.repo, onboardingBranch, o.base, sha, onboardingPRTitle, o.prBody(missing, hash, block, rec))
 	if err != nil {
@@ -748,6 +771,15 @@ func (o *onboarding) prBody(missing []string, hash string, block *projectconfig.
 	fmt.Fprintf(&b, "- verify: %s\n", firstNonEmptyString(rec.VerifyResult, "passed"))
 	if rec.FullSuiteResult != "" {
 		fmt.Fprintf(&b, "- full suite: %s\n", rec.FullSuiteResult)
+	}
+	if o.repairTries > 0 {
+		fmt.Fprintf(&b, "\nverify_command and setup were revised %d time(s) by the setup agent after the baseline failed; the operator approved the revised bytes above.\n", o.repairTries)
+	}
+	if len(rec.Excluded) > 0 {
+		b.WriteString("\nExcluded by verify_command, failing on the base commit in the sandbox (listed in `.factory.yml`):\n\n")
+		for _, name := range rec.Excluded {
+			fmt.Fprintf(&b, "- `%s`\n", name)
+		}
 	}
 	b.WriteString("\nBuildgate never merges: merging this pull request is the operator's.\n")
 	return b.String()

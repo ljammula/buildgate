@@ -89,6 +89,8 @@ func (tr *ticketRun) prepareBaselineCheck() error {
 			results := readBaselineResults(filepath.Join(checkDir, "data", baselineCheckPassedMarker))
 			results.PeakMemoryBytes = baselineCheckPeakMemory(filepath.Join(checkDir, "data"))
 			return recordPassedBaseline(tr.dp, dataDir, tr.repositoryRoot, tr.projectConfigCommitSHA, tr.verifyCmd, *tr.fullSuiteCommand, results, time.Now())
+		}, func(rec *failedBaselineRecord) error {
+			return recordFailedBaseline(dataDir, tr.repositoryRoot, tr.projectConfigCommitSHA, rec, time.Now())
 		})
 	})
 	return nil
@@ -125,9 +127,11 @@ func (tr *ticketRun) requireBaselineCommitAtBranchTip() error {
 // a halt keeps the logs and names them. A check that reported a pass
 // (baselineCheckPassedMarker) calls recordPass first, which writes the
 // durable record quickstart reads. Only a halt on the baseline itself
-// is reported as a failed check; any other halt (a timeout, an interrupt, an
-// unreachable server) is reported as a check that did not finish.
-func finishBaselineCheck(checkDir string, recordPass func() error) {
+// is reported as a failed check, and recorded with recordFail (the record
+// onboarding's setup agent is given); any other halt (a timeout, an
+// interrupt, an unreachable server) is reported as a check that did not
+// finish, and recorded nowhere.
+func finishBaselineCheck(checkDir string, recordPass func() error, recordFail func(*failedBaselineRecord) error) {
 	dataDir := filepath.Join(checkDir, "data")
 	records, _ := filepath.Glob(filepath.Join(dataDir, "runs", "*", "run.json"))
 	halted, reason := false, ""
@@ -153,6 +157,11 @@ func finishBaselineCheck(checkDir string, recordPass func() error) {
 		return
 	}
 	if reason == run.HaltReasonBaselineVerifyFailed {
+		if recordFail != nil {
+			if err := recordFail(newFailedBaselineRecord(dataDir, checkDir, haltedRun)); err != nil {
+				fmt.Fprintf(os.Stderr, "baseline check: could not record the failure: %v\n", err)
+			}
+		}
 		printBaselineCheckFailure(haltedRun)
 		fmt.Fprintf(os.Stderr, "baseline check failed; its logs are in %s\n", checkDir)
 		return

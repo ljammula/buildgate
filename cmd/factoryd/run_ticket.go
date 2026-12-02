@@ -486,17 +486,6 @@ type ticketRun struct {
 	meterCostBudget                       *int64
 	meterTokenCeiling                     *int
 	meterCostCeilingMicroUSD              *int64
-	registryProxyNPMUpstream              *string
-	registryProxyPyPIUpstream             *string
-	registryProxyPyPIFilesUpstream        *string
-	registryProxyGoUpstream               *string
-	registryProxyGoSumDBUpstream          *string
-	registryProxyMavenUpstream            *string
-	registryProxyRubyGemsUpstream         *string
-	registryProxyCacheBytes               *int64
-	registryProxyMaxObjectBytes           *int64
-	registryProxyMaxConcurrent            *int
-	registryProxyUpstreamTimeout          *time.Duration
 	releaseProtectedPaths                 *string
 	releaseMaxFilesChanged                *int
 	releaseMaxChangedLines                *int
@@ -767,17 +756,6 @@ func (tr *ticketRun) parseFlags() error {
 	tr.meterCostBudget = &tr.settings.MeterCostBudgetMicroUSD
 	tr.meterTokenCeiling = &tr.settings.MeterTokenCeiling
 	tr.meterCostCeilingMicroUSD = &tr.settings.MeterCostCeilingMicroUSD
-	tr.registryProxyNPMUpstream = &tr.settings.RegistryProxyNPMUpstream
-	tr.registryProxyPyPIUpstream = &tr.settings.RegistryProxyPyPIUpstream
-	tr.registryProxyPyPIFilesUpstream = &tr.settings.RegistryProxyPyPIFilesUpstream
-	tr.registryProxyGoUpstream = &tr.settings.RegistryProxyGoUpstream
-	tr.registryProxyGoSumDBUpstream = &tr.settings.RegistryProxyGoSumDBUpstream
-	tr.registryProxyMavenUpstream = &tr.settings.RegistryProxyMavenUpstream
-	tr.registryProxyRubyGemsUpstream = &tr.settings.RegistryProxyRubyGemsUpstream
-	tr.registryProxyCacheBytes = &tr.settings.RegistryProxyCacheBytes
-	tr.registryProxyMaxObjectBytes = &tr.settings.RegistryProxyMaxObjectBytes
-	tr.registryProxyMaxConcurrent = &tr.settings.RegistryProxyMaxConcurrentUpstream
-	tr.registryProxyUpstreamTimeout = &tr.settings.RegistryProxyUpstreamTimeout
 	tr.releaseProtectedPaths = &tr.settings.ReleaseProtectedPaths
 	tr.releaseMaxFilesChanged = &tr.settings.ReleaseMaxFilesChanged
 	tr.releaseMaxChangedLines = &tr.settings.ReleaseMaxChangedLines
@@ -1583,48 +1561,45 @@ func (tr *ticketRun) buildRegistryProxyPolicy() (*sandbox.RegistryProxyPolicy, e
 	if *tr.sandboxImage == "" {
 		return nil, fmt.Errorf("-registry-proxy requires -sandbox-image")
 	}
-	routes, err := tr.registryProxyRoutes()
+	return registryProxyPolicyFor(tr.settings, *tr.registryProxyImage, tr.sandbox)
+}
+
+// registryProxyPolicyFor is the registry proxy policy of the session settings
+// with image: the operator's routes, narrowed to the registries block lists
+// when there is one (nil narrows nothing). Narrowing only removes routes: a
+// repository cannot reach an upstream the operator did not configure. A run
+// and onboarding's proposing job both take their policy from here, so there
+// is one route table.
+func registryProxyPolicyFor(settings sessionconfig.Settings, image string, block *projectconfig.Sandbox) (*sandbox.RegistryProxyPolicy, error) {
+	routes, err := sandbox.RegistryProxyRoutesWithUpstreams(sandbox.RegistryProxyUpstreams{
+		NPM:       settings.RegistryProxyNPMUpstream,
+		PyPI:      settings.RegistryProxyPyPIUpstream,
+		PyPIFiles: settings.RegistryProxyPyPIFilesUpstream,
+		GoProxy:   settings.RegistryProxyGoUpstream,
+		GoSumDB:   settings.RegistryProxyGoSumDBUpstream,
+		Maven:     settings.RegistryProxyMavenUpstream,
+		RubyGems:  settings.RegistryProxyRubyGemsUpstream,
+	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("registry_proxy_pypi_files_upstream: %w", err)
+	}
+	if block != nil {
+		if routes, err = sandbox.NarrowRegistryRoutes(routes, block.Registries); err != nil {
+			return nil, fmt.Errorf("sandbox.registries in %s: %w", projectconfig.FileName, err)
+		}
 	}
 	policy := sandbox.RegistryProxyPolicy{
-		Image:                 *tr.registryProxyImage,
+		Image:                 image,
 		Routes:                routes,
-		CacheBytes:            *tr.registryProxyCacheBytes,
-		MaxObjectBytes:        *tr.registryProxyMaxObjectBytes,
-		MaxConcurrentUpstream: *tr.registryProxyMaxConcurrent,
-		UpstreamTimeout:       *tr.registryProxyUpstreamTimeout,
+		CacheBytes:            settings.RegistryProxyCacheBytes,
+		MaxObjectBytes:        settings.RegistryProxyMaxObjectBytes,
+		MaxConcurrentUpstream: settings.RegistryProxyMaxConcurrentUpstream,
+		UpstreamTimeout:       settings.RegistryProxyUpstreamTimeout,
 	}
 	if err := policy.Validate(); err != nil {
 		return nil, fmt.Errorf("-registry-proxy configuration: %w", err)
 	}
 	return &policy, nil
-}
-
-// registryProxyRoutes is the operator's registry proxy routes, narrowed to
-// the registries the committed sandbox block lists. Narrowing only removes
-// routes: a repository cannot reach an upstream the operator did not
-// configure.
-func (tr *ticketRun) registryProxyRoutes() ([]sandbox.RegistryProxyRoute, error) {
-	routes, err := sandbox.RegistryProxyRoutesWithUpstreams(sandbox.RegistryProxyUpstreams{
-		NPM:       *tr.registryProxyNPMUpstream,
-		PyPI:      *tr.registryProxyPyPIUpstream,
-		PyPIFiles: *tr.registryProxyPyPIFilesUpstream,
-		GoProxy:   *tr.registryProxyGoUpstream,
-		GoSumDB:   *tr.registryProxyGoSumDBUpstream,
-		Maven:     *tr.registryProxyMavenUpstream,
-		RubyGems:  *tr.registryProxyRubyGemsUpstream,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("registry_proxy_pypi_files_upstream: %w", err)
-	}
-	if tr.sandbox == nil {
-		return routes, nil
-	}
-	if routes, err = sandbox.NarrowRegistryRoutes(routes, tr.sandbox.Registries); err != nil {
-		return nil, fmt.Errorf("sandbox.registries in %s: %w", projectconfig.FileName, err)
-	}
-	return routes, nil
 }
 
 // requireSandboxApproved refuses a run whose committed .factory.yml carries a

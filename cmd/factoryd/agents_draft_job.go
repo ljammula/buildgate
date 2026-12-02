@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -34,6 +36,12 @@ const (
 	agentsDraftTimeoutMinutes        = 10
 	agentsDraftMaxBytes              = 1 << 20
 	agentsDraftInterpreter           = "python3"
+	// agentsDraftRepairFileName is the staged input that gives the setup
+	// agent the failed baseline check's record, at /inputs/run.
+	agentsDraftRepairFileName = "repair.json"
+	// proposalRepairLogTailMaxBytes bounds the log tail the setup agent is
+	// given.
+	proposalRepairLogTailMaxBytes = 64 << 10
 )
 
 // agentsDraftJobInput is the doctor-specific subset of WorkerConfig. The
@@ -60,6 +68,33 @@ type agentsDraftJobInput struct {
 	// ProposalFeedback, when set, is why an earlier run of this job left no
 	// usable proposal: the prompt then carries it, and asks again.
 	ProposalFeedback string
+	// RegistryProxy, when set, is the policy of the registry proxy the job's
+	// sandbox reaches packages through, started with RegistryProxyHooks.
+	RegistryProxy      *sandbox.RegistryProxyPolicy
+	RegistryProxyHooks sandbox.RegistryProxyHooks
+	// Repair, when set, makes the job onboarding's setup agent: it is given
+	// this failed baseline check, staged as repair.json, and proposes a
+	// revision.
+	Repair *proposalRepair
+	// TimeoutMinutes, when positive, shortens the job's model budget below
+	// agentsDraftTimeoutMinutes.
+	TimeoutMinutes int
+}
+
+// proposalRepair is what the setup agent is given of a failed baseline
+// check (repair.json): the commands that ran and the structural fields of
+// its record, and the end of the verify command's log, which is repository
+// output and quoted to the model as data.
+type proposalRepair struct {
+	VerifyCommand string   `json:"verify_command"`
+	Setup         []string `json:"setup"`
+	ExitCode      int      `json:"exit_code"`
+	FailingTests  []string `json:"failing_tests"`
+	FailingCount  int      `json:"failing_count"`
+	Cause         string   `json:"cause"`
+	CauseDetail   string   `json:"cause_detail"`
+	SetupFailed   string   `json:"setup_failed"`
+	LogTail       string   `json:"log_tail"`
 }
 
 type agentsDraftJobResult struct {
@@ -163,22 +198,21 @@ func runAgentsDraftJob(ctx context.Context, in agentsDraftJobInput) (agentsDraft
 		}
 		return filepath.Join(in.DataDir, "logs", runID+"-"+name)
 	}
-	outPath, proposalPath := "", ""
-	if draftAgents {
-		outPath = agentsDraftContainerOutputPath
+	outPath, proposalPath := agentsDraftOutputs(draftAgents, in.Propose)
+	registrySpec, repairPath, err := agentsDraftJobExtras(in, runID, sandboxDataDir, jobDir)
+	if err != nil {
+		return agentsDraftJobResult{}, err
 	}
-	if in.Propose {
-		proposalPath = agentsDraftContainerProposalPath
-	}
-	args := agentsDraftArgs(script, draftWorkspace, promptPath, outPath, proposalPath, agentsDraftTimeoutMinutes, roleOverride.Thinking, roleOverride.Harness, in.ProposalFeedback)
-	sandboxCtx, cancel := context.WithTimeout(ctx, requestJobContainerDeadline(time.Duration(agentsDraftTimeoutMinutes)*time.Minute, false, 0))
+	timeout := agentsDraftTimeout(in)
+	args := agentsDraftArgs(script, draftWorkspace, promptPath, outPath, proposalPath, timeout, roleOverride.Thinking, roleOverride.Harness, in.ProposalFeedback, repairPath)
+	sandboxCtx, cancel := context.WithTimeout(ctx, requestJobContainerDeadline(time.Duration(timeout)*time.Minute, registrySpec != nil, 0))
 	defer cancel()
 	sandboxUser, workerUID := requestJobSandboxIdentity(cfg)
 	res, err := runSandboxWithRetriesVia(
-		in.Sandboxes, in.Settings.ModelHostConcurrency, in.MeterLedgerRoot, sandboxCtx, draftWorkspace, promptPath, "", script, logPath, 1,
+		in.Sandboxes, in.Settings.ModelHostConcurrency, in.MeterLedgerRoot, sandboxCtx, draftWorkspace, promptPath, repairPath, script, logPath, 1,
 		in.SandboxImage, in.Settings.SandboxDocker, sandboxUser, workerUID, runID, sandboxDataDir,
 		in.Settings.SandboxMemory, in.Settings.SandboxCPUs, in.Settings.SandboxTmpfsSize,
-		nil, relaySpec, nil, sandbox.RegistryProxyHooks{}, nil, sandbox.ComposeServicesHooks{},
+		nil, relaySpec, registrySpec, in.RegistryProxyHooks, nil, sandbox.ComposeServicesHooks{},
 		roleOverride.WorkerEnv, roleOverride.Skills, agentsDraftInterpreter, args[1:]...,
 	)
 	if err != nil {
@@ -194,9 +228,111 @@ func runAgentsDraftJob(ctx context.Context, in agentsDraftJobInput) (agentsDraft
 		}
 	}
 	if in.Propose {
-		result.Proposal, result.ProposalProblem = readFactoryProposal(draftWorkspace)
+		result.Proposal, result.ProposalProblem = readFactoryProposal(draftWorkspace, in.Repair != nil)
 	}
 	return result, nil
+}
+
+// agentsDraftOutputs is the script's --out path when it drafts AGENTS.md and
+// its --proposal-out path when it proposes, "" for either it does not write.
+func agentsDraftOutputs(draftAgents, propose bool) (outPath, proposalPath string) {
+	if draftAgents {
+		outPath = agentsDraftContainerOutputPath
+	}
+	if propose {
+		proposalPath = agentsDraftContainerProposalPath
+	}
+	return outPath, proposalPath
+}
+
+// agentsDraftTimeout is the job's model budget in minutes:
+// agentsDraftTimeoutMinutes, or in.TimeoutMinutes when that is shorter.
+func agentsDraftTimeout(in agentsDraftJobInput) int {
+	if in.TimeoutMinutes > 0 {
+		return min(agentsDraftTimeoutMinutes, in.TimeoutMinutes)
+	}
+	return agentsDraftTimeoutMinutes
+}
+
+// agentsDraftJobExtras is the job's registry proxy spec (nil without a
+// policy) and the host path of its staged repair.json ("" without a repair).
+func agentsDraftJobExtras(in agentsDraftJobInput, runID, sandboxDataDir, jobDir string) (*sandbox.RegistryProxySpec, string, error) {
+	var registrySpec *sandbox.RegistryProxySpec
+	if in.RegistryProxy != nil {
+		spec := in.RegistryProxy.Spec(runID, sandboxDataDir)
+		spec.CABundlePath = in.EgressCABundle
+		if err := spec.Validate(); err != nil {
+			return nil, "", fmt.Errorf("registry proxy of the drafting job: %w", err)
+		}
+		registrySpec = &spec
+	}
+	if in.Repair == nil {
+		return registrySpec, "", nil
+	}
+	body, err := json.MarshalIndent(in.Repair, "", "  ")
+	if err != nil {
+		return nil, "", err
+	}
+	path := filepath.Join(jobDir, agentsDraftRepairFileName)
+	if err := os.WriteFile(path, body, 0o600); err != nil {
+		return nil, "", fmt.Errorf("stage the failed baseline for the setup agent: %w", err)
+	}
+	return registrySpec, path, nil
+}
+
+// registryProxyHooks is the real dockerBoundary.registryProxyHooks: the zero
+// value, which starts and stops the proxy container through Docker.
+func (realDocker) registryProxyHooks() sandbox.RegistryProxyHooks {
+	return sandbox.RegistryProxyHooks{}
+}
+
+// newProposalRepair is the setup agent's input for a failed baseline check
+// of verify (with setup): b's structural fields and the last
+// proposalRepairLogTailMaxBytes of its log, through sanitize.Text, with no
+// carriage return.
+func newProposalRepair(verify string, setup []string, b *run.BaselineVerify) *proposalRepair {
+	r := &proposalRepair{VerifyCommand: verify, Setup: slices.Clone(setup)}
+	if b == nil {
+		return r
+	}
+	r.ExitCode, r.FailingTests, r.FailingCount = b.ExitCode, slices.Clone(b.FailingTests), b.FailingCount
+	r.Cause, r.CauseDetail, r.SetupFailed = b.Cause, b.CauseDetail, b.SetupFailed
+	r.LogTail = proposalRepairLogTail(b.LogPath)
+	return r
+}
+
+// proposalRepairLogTail is the sanitized end of the log at path, at most
+// proposalRepairLogTailMaxBytes, cut at a line start when it was cut at all;
+// "" when there is none to read.
+func proposalRepairLogTail(path string) string {
+	if path == "" {
+		return ""
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	start := max(info.Size()-proposalRepairLogTailMaxBytes, 0)
+	data, err := io.ReadAll(io.NewSectionReader(f, start, info.Size()-start))
+	if err != nil {
+		return ""
+	}
+	text := strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(sanitize.Text(string(data)))
+	cut := start > 0
+	for len(text) > proposalRepairLogTailMaxBytes {
+		text, cut = text[len(text)-proposalRepairLogTailMaxBytes:], true
+	}
+	if cut {
+		if i := strings.IndexByte(text, '\n'); i >= 0 {
+			text = text[i+1:]
+		}
+	}
+	return strings.ToValidUTF8(text, "")
 }
 
 // addAgentsDraftWorktree adds the job's detached worktree of workspace at HEAD
@@ -267,7 +403,9 @@ func installAgentsDraftFrom(worktree, root string, res runner.Result) (bool, err
 // readFactoryProposal reads and parses the proposal the job left in its
 // worktree, through readAgentsDraft (no link out, a regular file, no
 // blocking). A missing or unusable one is nil with the reason in one line.
-func readFactoryProposal(worktree string) (*factoryProposal, string) {
+// An excluded list is taken only from the setup agent (repair): the first
+// proposal has no failed check to exclude tests from.
+func readFactoryProposal(worktree string, repair bool) (*factoryProposal, string) {
 	data, err := readAgentsDraft(worktree, filepath.Join(agentsDraftScratchDirName, agentsDraftProposalName))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, "the drafting model proposed no verify command"
@@ -276,6 +414,9 @@ func readFactoryProposal(worktree string) (*factoryProposal, string) {
 		return nil, "the drafting model's proposal could not be read: " + oneLineAgentsDraftError(err)
 	}
 	p, err := parseFactoryProposal(data)
+	if err == nil && !repair && len(p.Excluded) > 0 {
+		err = errors.New("it excludes tests, which only a revision after a failed baseline check may")
+	}
 	if err != nil {
 		return nil, "the drafting model's proposal is not used: " + oneLineAgentsDraftError(err)
 	}
@@ -284,8 +425,9 @@ func readFactoryProposal(worktree string) (*factoryProposal, string) {
 
 // agentsDraftArgs is the drafting script's command line: --out when it drafts
 // AGENTS.md, --proposal-out when it writes a proposal, --proposal-feedback
-// when it asks for one again.
-func agentsDraftArgs(script, workspace, instructionsPath, outputPath, proposalPath string, timeoutMinutes int, thinking, harness, proposalFeedback string) []string {
+// when it asks for one again, --repair-file when it revises a proposal whose
+// baseline check failed.
+func agentsDraftArgs(script, workspace, instructionsPath, outputPath, proposalPath string, timeoutMinutes int, thinking, harness, proposalFeedback, repairPath string) []string {
 	args := []string{
 		script,
 		"--workspace", workspace,
@@ -300,6 +442,9 @@ func agentsDraftArgs(script, workspace, instructionsPath, outputPath, proposalPa
 	}
 	if proposalFeedback != "" {
 		args = append(args, "--proposal-feedback", proposalFeedback)
+	}
+	if repairPath != "" {
+		args = append(args, "--repair-file", repairPath)
 	}
 	if thinking != "" {
 		args = append(args, "--thinking", thinking)
