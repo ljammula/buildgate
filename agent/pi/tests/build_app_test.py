@@ -3412,7 +3412,17 @@ class ExitedZeroHintTests(unittest.TestCase):
 		hint = build_app.exited_zero_hint(harness_adapters.get("pi").parse(stdout).route_errors)
 		self.assertTrue(hint.startswith(first), hint)
 		self.assertNotIn("\x1b", hint)
-		self.assertLessEqual(len(hint), 200)
+		self.assertLessEqual(len(hint), build_app.EXIT_HINT_CHARS)
+
+	def test_keeps_a_whole_denial_message(self):
+		denial = (
+			'unexpected status 403 Forbidden: {"binary":"/usr/local/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-arm64/vendor/aarch64-unknown-linux-musl/bin/codex",'
+			'"detail":"Request rejected by configured middleware","error":"middleware_denied","host":"chatgpt.com","layer":"l7","method":"POST",'
+			'"middleware":"meter","path":"/backend-api/codex/responses","policy":"model","port":443,"reason_code":"budget_exceeded"}'
+		)
+		self.assertGreater(len(denial), 200)
+		self.assertTrue(build_app.exited_zero_hint([denial]).endswith('"reason_code":"budget_exceeded"}'))
+		self.assertTrue(build_app.stderr_hint(denial + "\n").endswith('"reason_code":"budget_exceeded"}'))
 
 	def test_ignores_non_dict_events_and_messages(self):
 		self.assertEqual(build_app.exited_zero_hint(harness_adapters.model_route_errors('[1,2]\n{"type":"message_end","message":"str"}\nnot json')), "")

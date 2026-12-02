@@ -282,6 +282,12 @@ def redact(output: str, limit: int = 3000) -> str:
 	return redacted.strip()[-limit:]
 
 
+# Room for one JSON denial from the egress policy or the meter (about 400
+# characters: binary, host, path, reason_code), which names the cause only at
+# its end.
+EXIT_HINT_CHARS = 1000
+
+
 def exited_zero_hint(errors: list[str]) -> str:
 	"""A bounded, redacted, single-line summary of the agent's model-route errors
 	(AgentOutput.route_errors)
@@ -294,7 +300,7 @@ def exited_zero_hint(errors: list[str]) -> str:
 	# redact(text, limit) keeps the tail. Redact the whole text first so no
 	# secret is cut in half before its pattern can match.
 	joined = single_line(redact("; ".join(errors), 100_000))
-	return re.sub(r"[\x00-\x1f\x7f-\x9f]", "", joined)[:200]
+	return re.sub(r"[\x00-\x1f\x7f-\x9f]", "", joined)[:EXIT_HINT_CHARS]
 
 
 def last_nonblank_line(text: str) -> str:
@@ -347,7 +353,7 @@ def stderr_hint(stderr: str | bytes | None, noise: tuple[str, ...] = ()) -> str:
 	if isinstance(stderr, bytes):
 		stderr = stderr.decode(errors="replace")
 	lines = [line for line in (stderr or "").splitlines() if not (noise and line.strip().startswith(noise))]
-	return single_line(redact(last_nonblank_line("\n".join(lines)), 200))
+	return single_line(redact(last_nonblank_line("\n".join(lines)), EXIT_HINT_CHARS))
 
 
 def single_line(text: str) -> str:
