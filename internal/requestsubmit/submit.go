@@ -6,6 +6,8 @@
 package requestsubmit
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -644,6 +646,10 @@ func Submit(p Params) (Result, error) {
 	req.Bug = p.Bug
 	req.PlanReview = p.PlanReview || p.Settings.PlanReview
 	req.PlanImported = len(p.ImportedTickets) > 0
+	if p.ImportedSpec != "" {
+		sum := sha256.Sum256([]byte(p.ImportedSpec))
+		req.SubmittedSpecSHA256 = hex.EncodeToString(sum[:])
+	}
 	if err := recordHandedOverPlanCriteria(req, p.ImportedSpec); err != nil {
 		return Result{}, err
 	}

@@ -714,6 +714,10 @@ type Request struct {
 	// like a drafted one. After a spec_review rejection the drafting job
 	// revises the current spec.md with the operator's feedback.
 	SpecImported bool `json:"spec_imported,omitempty"`
+	// SubmittedSpecSHA256 is the SHA-256 of the spec Submit wrote for a
+	// SpecImported request, recorded beside that write. ApproveSpecByFactory
+	// approves only spec.md bytes that hash to it.
+	SubmittedSpecSHA256 string `json:"submitted_spec_sha256,omitempty"`
 	// BuildInput selects the ticket-build prompt shape. Empty is deliberate
 	// legacy compatibility: old request records load and re-marshal without a
 	// new field, and their in-flight builds keep the old input.
@@ -1214,6 +1218,14 @@ func (r *Request) CompleteSpecDrafting(now time.Time) error {
 // drafting job revise the document.
 func (r *Request) SpecAsHandedOver() bool {
 	return r.SpecImported && SpecFeedback(r) == ""
+}
+
+// SpecApprovedBySubmission reports whether the operator's submission of a
+// handed-over spec is its approval (ApproveSpecByFactory): the spec is as
+// handed over, no plan was handed over, and neither the request nor the
+// repository's .factory.yml (repoOptIn) asked to review before building.
+func (r *Request) SpecApprovedBySubmission(repoOptIn bool) bool {
+	return r.SpecAsHandedOver() && !r.PlanImported && !r.PlanReview && !repoOptIn
 }
 
 // PlanAsHandedOver is SpecAsHandedOver for the tickets: PlanImported, no

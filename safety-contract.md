@@ -49,7 +49,7 @@ The trust boundaries are:
 | Gate token | The operator's `<config name>.gate-token` file (written by `factoryd remote token`, mode 0600, beside the session config, one per profile, with an expiry) | A console that is not on the machine, and everything on the network path to it | The token opens the reads and the request writes and nothing else; while its file exists, a request that is not local needs it to read. See [Gate token](#gate-token) below. |
 | Console-originated request creation | The operator's `workspaces:` session-config list and the factory's data directory | `POST /requests` | Takes the request-write gate, never `authorizeStart`; `workspace` is never accepted as an arbitrary host path. See [Console-originated request creation](#console-originated-request-creation) below. |
 | Issue-label start | The operator's `issue_label` and `workspaces:` keys and the `pr_trusted_authors` list | A GitHub issue's title, body, author, labels and edit history | The worker starts a request from an open issue only in a `workspaces:` repository whose origin is that GitHub repository, only when the label's most recent `labeled` event, the issue's author, and every edit of its title and body are by logins on `pr_trusted_authors`, and at most once per issue per data directory. It creates the request through `requestsubmit.Submit` in `submitted`, as `factoryd submit -issue` does, so it is drafted and waits at `spec_review`; the issue's text is read once and is request text, never an instruction to the factory. A read that fails, or a fact it cannot read, starts nothing. It writes nothing to GitHub and moves no request past any gate; removing the label or editing the issue later changes no request. |
-| MCP endpoint | The operator's `<config name>.mcp-token` file (created by `factoryd remote mcp`, mode 0600, beside the session config, one per profile) | `POST /mcp` and the model driving the MCP client | Off until the token file exists; every call needs the token, with no loopback relaxation. Its tools are reads and `POST /requests` only: no tool approves, rejects, retries, resumes, cancels, edits or overrides. See [MCP endpoint](#mcp-endpoint) below. |
+| MCP endpoint | The operator's `<config name>.mcp-token` file (created by `factoryd remote mcp`, mode 0600, beside the session config, one per profile) | `POST /mcp` and the model driving the MCP client | Off until the token file exists; every call needs the token, with no loopback relaxation. Its tools are reads and `POST /requests` only: no tool approves, rejects, retries, resumes, cancels, edits or overrides, and `POST /requests` through MCP carries no spec, so a request it starts is drafted by the model and stops at `spec_review`. See [MCP endpoint](#mcp-endpoint) below. |
 | Untrusted worker output | `internal/sanitize` | Agent-authored log/report text reaching triage, halt reasons, notifications, `status`, or the console | Text is stripped (ANSI/OSC, control and Unicode format characters, invalid UTF-8) and secret-redacted (`sanitize.Text`/`sanitize.Line`; Python mirror `build_app.redact`/`single_line`) before display, and shown as a quoted log excerpt, never as a factory verdict or claimed provenance — the log-writing process shares the worker's container and uid, so the factory cannot attest who wrote a given line. |
 | Model-listing credentials | Factory route-validation code, reused | `doctor -list-models`, `doctorCheckCopilotModelListed`, the Copilot token-exchange client | These host-side calls send only what a launch's route would admit: validated via `sandbox.RoutePolicy.ValidateUpstreamScheme` + `sandbox.CredentialSafeForUpstream` (the same check `RouteSpec.Validate` applies), redirects refused (`meter.NoRedirectCheckRedirect`), no credential over plaintext and none when `routes.<name>.allow_no_credential` is set. |
 | Model routes | Session-config `routes:` and the host-side resolver in the process launching that route's worker | Request model choice; Temporal Workflow input | A route's credential is resolved host-side only for that route's own launch, and a static route reads its key only from the file its `credential_file` names, at each launch: a regular file owned by the operator with mode 0600 or stricter (a symlink, another owner or a group or other permission bit is refused), never an environment variable, and there is no default, so a key for one provider never reaches another route's upstream; the session config names the file, never the key, and the key leaves the launching process only in the route credential pushed to the OpenShell gateway (`internal/openshell`), never in argv, a log, the sandbox request or a file the sandbox mounts; Workflow input names a route, never a credential source, and the Worker refuses any policy that differs from its own route and role model in any field except a tightened ceiling, then resolves that route's credential itself. The meter policy a sandbox is created with is derived from that same checked policy (`RoutePolicy.MeterConfig`). The route's network policy admits the harnesses' model executables (`harness.ModelBinaries`, the union across harnesses), not one harness's. |
@@ -1400,10 +1400,12 @@ and `POST /runs/{id}/start` with `open_pull_request` (start-class routes:
 they always need the start token), build one ticket the operator wrote, with
 no request record. No
 `spec_review` or `plan_review` precedes it: the person who would approve the
-ticket wrote it. It is the one path to a pull request that no review gate
-holds, so the gate guarantees of the request lifecycle below (a spec approved
+ticket wrote it. With a request whose handed-over spec is approved by its submission (below,
+no `spec_review`), it is one of two paths to a pull request with no spec
+review gate, and it is the only one with no plan approval at all, so the gate guarantees of the request lifecycle below (a spec approved
 before planning; a plan approved, or a one-ticket plan approved by the
-factory, before building) hold for requests only, and so do the request's
+factory, before building; a handed-over single-ticket request's spec approval is
+its submission, below) hold for requests only, and so do the request's
 plan-time checks and the challenger (SC-022). The build itself is held as a
 request's ticket build is: the run state graph above, the sandbox, the
 build's gates, the code review `code_review_policy` sets, the release
@@ -1484,7 +1486,9 @@ at, with a fresh `EnteredAt` and reminder state and nothing redrafted; a
 
 ### Request lifecycle: a one-ticket plan goes to building
 
-The spec approval stays the human approval of what is built. A request
+The spec approval stays the human approval of what is built, a person's
+for every spec but one the operator handed over with no plan (the next
+subsection). A request
 submitted without a plan runs no planning model job: its planning step writes
 one ticket that is the approved spec byte for byte, so the build is given the
 spec verbatim and builds it in one session. That plan waits at `plan_review`
@@ -1516,6 +1520,44 @@ read, with a message naming the state, so such a request is finished or
 cancelled before an upgrade.
 
 - `planning -> building`
+
+### Request lifecycle: a handed-over spec goes to planning
+
+A spec the operator hands over with `factoryd submit -spec-file` and no
+`-plan-dir` is approved by its submission: the request moves from
+`spec_drafting` to `planning` with no read-back job and no `spec_review`, and
+the one-ticket plan, the factory's plan approval, the build and every gate
+after it are as above. The move is `internal/request.ApproveSpecByFactory`,
+the twin of `ApprovePlanByFactory`, and every condition below must hold; any
+that does not leaves the request on today's path, the read-back and
+`spec_review`, so the factory fails toward the human:
+
+- the spec is as handed over: `SpecImported` and no spec-stage feedback
+  (`SpecAsHandedOver`);
+- no plan was handed over (`PlanImported` is false);
+- no review opt-in: neither the request's `plan_review` (`factoryd submit
+  -plan-review` or the session key) nor the repository's `.factory.yml`
+  `plan_review`;
+- the spec has no open `[NEEDS DECISION]` item, by the check `approve` makes;
+- the bytes of `spec.md` on disk hash to `SubmittedSpecSHA256`, the SHA-256
+  `requestsubmit.Submit` recorded beside the write of the handed-over spec.
+
+The approval runs `VerifyApprovedHashes`, pins the SHA-256 of `spec.md` into
+`ApprovedSHA256` (every later step re-verifies it as after a person's
+approval), records the factory in the History entry, and leaves `ApprovedBy`
+and `ApprovedAt` to a person. The guarantee "a spec approved before planning"
+is met for this request by the operator's submission of bytes whose hash is
+pinned. The operator vouches for the file by running `submit`; the factory
+checks only that the bytes it builds are the bytes submitted (the hash), not who
+wrote them, and an operator's coding agent acting through the operator skill is
+held by the skill's rule (it passes `-plan-review` whenever it wrote or edited
+any part of the file). SC-006 holds because no model-drafted spec takes this
+path. A spec the model drafted (a text or issue request, `POST /requests`,
+the MCP `submit_request` tool) always waits at `spec_review`. Adding a spec
+field to `POST /requests` or to an MCP tool is a change to this gate and needs
+a contract review (`TestMCPSubmitCarriesNoSpec`).
+
+- `spec_drafting -> planning`
 
 ### Request lifecycle: an oversized or mixed change goes back to planning
 
@@ -1671,7 +1713,7 @@ factory never retires it, whatever the evidence.
 
 | Gate to retire | Required evidence before removal |
 |---|---|
-| Human approval of product/spec/architecture/design | Deterministic policy checks, durable inputs/outputs, fail-closed behavior, and an asynchronous notification path. |
+| Human approval of product/spec/architecture/design | Deterministic policy checks, durable inputs/outputs, fail-closed behavior, and an asynchronous notification path. For a handed-over single-ticket request, the operator's submission is the human spec approval. |
 | Human approval of a slice | Canonical oracle outside the worker, scope/protected-path checks, rollback pointer, and crash/retry recovery evidence. |
 | Credential/network exception | Containment escape matrix and a policy and meter-ledger audit proving only explicitly allowed requests and no credential exposure. |
 

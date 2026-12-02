@@ -276,6 +276,46 @@ func ApprovePlanByFactory(dataDir string, r *Request, why string, now time.Time)
 	return nil
 }
 
+// ApproveSpecByFactory is the factory's own spec approval for a spec the
+// operator handed over (`factoryd submit -spec-file`) with no plan and no
+// review opt-in: submitting it is the approval. It re-verifies every recorded
+// hash, refuses a spec that has feedback, a handed-over plan, a request
+// opt-in (PlanReview), an open [NEEDS DECISION] item (approve's own check),
+// or spec.md bytes that do not hash to SubmittedSpecSHA256, then moves
+// spec_drafting to planning with why on the History entry and pins spec.md.
+// The repository's own plan_review opt-in is the caller's check
+// (SpecApprovedBySubmission). ApprovedBy and ApprovedAt stay a person's. A
+// refusal returns its error with r unchanged, and the caller sends the spec
+// to spec_review instead.
+func ApproveSpecByFactory(dataDir string, r *Request, why string, now time.Time) error {
+	if !r.SpecApprovedBySubmission(false) {
+		return fmt.Errorf("request %s: the spec is not one the operator's submission approves (a drafted or revised spec, a handed-over plan, or a plan review opt-in) %w", r.ID, ErrIllegalTransition)
+	}
+	if r.SubmittedSpecSHA256 == "" {
+		return fmt.Errorf("request %s: no submitted spec hash is recorded %w", r.ID, ErrIllegalTransition)
+	}
+	if err := VerifyApprovedHashes(dataDir, r); err != nil {
+		return err
+	}
+	hash, err := HashFile(dataDir, r.ID, specFileName)
+	if err != nil {
+		return fmt.Errorf("request %s: hash %s: %w", r.ID, specFileName, err)
+	}
+	if hash != r.SubmittedSpecSHA256 {
+		return fmt.Errorf("request %s: %s is not the spec submitted %w", r.ID, specFileName, ErrApprovalStale)
+	}
+	if err := refuseOpenDecisions(dataDir, r.ID); err != nil {
+		return err
+	}
+	if err := advance(r, []State{StateSpecDrafting}, StatePlanning, factoryActor, why, now); err != nil {
+		return err
+	}
+	r.ApprovedReadBackSHA256 = ReadBackAnswersSHA256(r.ReadBack)
+	r.ClearReminderState()
+	r.pinApproved(map[string]string{specFileName: hash})
+	return nil
+}
+
 // approvalRelPaths returns the files an approval from r's state covers,
 // other than a plan approval's (planApprovalHashes). It refuses a state
 // nothing is approved from and a spec with open decisions.
@@ -498,6 +538,9 @@ func VerifyApprovedHashes(dataDir string, r *Request) error {
 			return fmt.Errorf("request %s: verify approved %s: %w", r.ID, relPath, err)
 		}
 		if got != want {
+			if r.ApprovedBy == "" {
+				return fmt.Errorf("request %s: %s has changed since it was submitted at %s, when the submission approved it -- cancel the request and submit it again", r.ID, relPath, r.SubmittedAt)
+			}
 			return fmt.Errorf("request %s: %s has changed since %s approved it at %s -- re-approve before continuing", r.ID, relPath, r.ApprovedBy, r.ApprovedAt)
 		}
 	}

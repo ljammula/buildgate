@@ -2,6 +2,8 @@ package requestdrivertest
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -482,6 +484,20 @@ func HandedOverRequest(t *testing.T, dataDir, spec string) *request.Request {
 		if err := os.WriteFile(request.ImportedSpecPath(dataDir, r.ID), []byte(spec), 0o600); err != nil {
 			t.Fatal(err)
 		}
+	}
+	return r
+}
+
+// SubmittedHandedOverRequest is HandedOverRequest with the SHA-256 of spec
+// recorded as Submit records it, which a spec approved by its submission
+// needs.
+func SubmittedHandedOverRequest(t *testing.T, dataDir, spec string) *request.Request {
+	t.Helper()
+	r := HandedOverRequest(t, dataDir, spec)
+	sum := sha256.Sum256([]byte(spec))
+	r.SubmittedSpecSHA256 = hex.EncodeToString(sum[:])
+	if err := r.Save(dataDir); err != nil {
+		t.Fatal(err)
 	}
 	return r
 }

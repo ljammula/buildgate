@@ -49,6 +49,47 @@ class SubjectAndRounds(unittest.TestCase):
 		self.assertEqual(len(live_challenge.round_problems(request, runs.get)), 1)
 
 
+class FastPath(unittest.TestCase):
+	def test_a_request_with_no_spec_review_at_pr_review_passes(self):
+		request = {"state": "pr_review", "history": [{"to": "spec_drafting"}, {"to": "planning"}, {"to": "building"}, {"to": "pr_review"}]}
+		self.assertEqual(live_challenge.fast_path_problems(request), [])
+
+	def test_a_spec_review_entry_fails(self):
+		request = {"state": "pr_review", "history": [{"to": "spec_review"}, {"to": "planning"}]}
+		self.assertEqual(len(live_challenge.fast_path_problems(request)), 1)
+
+	def test_a_request_that_reached_pr_review_then_halted_passes(self):
+		request = {"state": "halted", "history": [{"to": "spec_drafting"}, {"to": "planning"}, {"to": "building"}, {"to": "pr_review"}, {"to": "halted"}]}
+		self.assertEqual(live_challenge.fast_path_problems(request), [])
+
+	def test_a_request_short_of_pr_review_fails(self):
+		self.assertEqual(len(live_challenge.fast_path_problems({"state": "building", "history": []})), 1)
+
+	def test_fast_mode_submits_no_plan_dir_and_approves_nothing(self):
+		with tempfile.TemporaryDirectory() as tmp:
+			tmp = pathlib.Path(tmp)
+			data = tmp / "data"
+			rid = "stub-20260101-000002"
+			(data / "requests" / rid).mkdir(parents=True)
+			(data / "requests" / rid / "request.json").write_text(json.dumps({"state": "pr_review", "history": [{"to": "planning"}], "tickets": [{"run_id": "run1"}]}))
+			(data / "runs" / "run1").mkdir(parents=True)
+			(data / "runs" / "run1" / "run.json").write_text(json.dumps({"id": "run1", "state": "accepted", "challenge": {"verdict": "green"}}))
+			calls = tmp / "calls"
+			stub = tmp / "factoryd"
+			stub.write_text(f"#!/bin/sh\necho \"$@\" >> {calls}\ncase \"$1\" in version) echo 'factoryd version stub';; submit) echo {rid};; esac\n")
+			stub.chmod(0o755)
+			env = dict(os.environ, FACTORYD_BIN=str(stub), LIVE_CHALLENGE_CONFIG="stub", LIVE_CHALLENGE_DATA_DIR=str(data), LIVE_CHALLENGE_FAST="1",
+				LIVE_CHALLENGE_ROOT=str(tmp / "repos"), LIVE_CHALLENGE_RESULTS_FILE=str(tmp / "r.jsonl"))
+			(tmp / "repos").mkdir()
+			p = subprocess.run([sys.executable, str(SCRIPTS / "live_challenge.py")], env=env, capture_output=True, text=True)
+			self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+			lines = calls.read_text().splitlines()
+			submit = [line for line in lines if line.startswith("submit")]
+			self.assertEqual(len(submit), 1)
+			self.assertNotIn("-plan-dir", submit[0])
+			self.assertFalse([line for line in lines if line.startswith("approve")])
+
+
 class FailsWhenNoChallengerRan(unittest.TestCase):
 	"""The whole script against a stub factoryd whose accepted run has no
 	challenge record: exit status 1 and a recorded fail."""

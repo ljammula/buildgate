@@ -275,6 +275,9 @@ func verifyApprovedReadBack(r *Request) error {
 		return nil
 	}
 	if ReadBackAnswersSHA256(r.ReadBack) != r.ApprovedReadBackSHA256 {
+		if r.ApprovedBy == "" {
+			return fmt.Errorf("request %s: the answers to the read-back's questions have changed since the request was submitted at %s, when the submission approved the spec -- cancel the request and submit it again", r.ID, r.SubmittedAt)
+		}
 		return fmt.Errorf("request %s: the answers to the read-back's questions have changed since %s approved the spec at %s -- re-approve before continuing", r.ID, r.ApprovedBy, r.ApprovedAt)
 	}
 	return nil

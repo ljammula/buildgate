@@ -714,3 +714,119 @@ func TestRejectClearsReminderState(t *testing.T) {
 		t.Errorf("reminder state after Reject = (%q, %q, %d), want all cleared", got.WaitingSince, got.LastNotifiedAt, got.NotifyCount)
 	}
 }
+
+// newSubmittedSpecRequest is a request in spec_drafting whose handed-over spec
+// is on disk as spec.md with its SHA-256 recorded as Submit records it.
+func newSubmittedSpecRequest(t *testing.T, dataDir, spec string) *Request {
+	t.Helper()
+	r := newApprovableRequest(t, dataDir, "req-1", StateSpecDrafting, false)
+	if err := os.WriteFile(filepath.Join(Dir(dataDir, r.ID), specFileName), []byte(spec), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.SpecImported = true
+	r.SubmittedSpecSHA256 = sha256Hex([]byte(spec))
+	return r
+}
+
+func TestAHandedOverSpecWithoutAPlanGoesToPlanningWithItsHashPinned(t *testing.T) {
+	dataDir := t.TempDir()
+	r := newSubmittedSpecRequest(t, dataDir, validSpec)
+	if err := ApproveSpecByFactory(dataDir, r, "submitted", fixedNow); err != nil {
+		t.Fatal(err)
+	}
+	if r.State != StatePlanning {
+		t.Fatalf("State = %q, want planning", r.State)
+	}
+	last := r.History[len(r.History)-1]
+	if last.From != StateSpecDrafting || last.To != StatePlanning || last.By != factoryActor || last.Reason != "submitted" {
+		t.Errorf("last History entry = %+v, want the factory's spec_drafting -> planning", last)
+	}
+	if r.ApprovedSHA256[specFileName] != sha256Hex([]byte(validSpec)) {
+		t.Errorf("ApprovedSHA256 = %v, want spec.md pinned", r.ApprovedSHA256)
+	}
+	if r.ApprovedBy != "" || r.ApprovedAt != "" {
+		t.Errorf("ApprovedBy/At = %q/%q, want both left to a person", r.ApprovedBy, r.ApprovedAt)
+	}
+	if err := VerifyApprovedHashes(dataDir, r); err != nil {
+		t.Errorf("the pinned hash does not verify: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(Dir(dataDir, r.ID), specFileName), []byte(validSpec+"\nedited\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyApprovedHashes(dataDir, r); err == nil {
+		t.Error("an edit after the approval verifies; want a refusal")
+	}
+}
+
+func TestFactorySpecApprovalRefusesEditedBytesOpenDecisionsFeedbackAPlanOrAnOptIn(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, dataDir string, r *Request)
+	}{
+		{"edited bytes", func(t *testing.T, dataDir string, r *Request) {
+			if err := os.WriteFile(filepath.Join(Dir(dataDir, r.ID), specFileName), []byte(validSpec+"\nextra\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"no hash recorded", func(_ *testing.T, _ string, r *Request) { r.SubmittedSpecSHA256 = "" }},
+		{"open decision", func(t *testing.T, dataDir string, r *Request) {
+			if err := os.WriteFile(filepath.Join(Dir(dataDir, r.ID), specFileName), []byte(specWithDecision), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			r.SubmittedSpecSHA256 = sha256Hex([]byte(specWithDecision))
+		}},
+		{"spec feedback", func(_ *testing.T, _ string, r *Request) {
+			r.Rejections = append(r.Rejections, Rejection{By: "alice", Reason: "change it", FromState: StateSpecReview, ForStage: StateSpecReview})
+		}},
+		{"handed-over plan", func(_ *testing.T, _ string, r *Request) { r.PlanImported = true }},
+		{"plan review opt-in", func(_ *testing.T, _ string, r *Request) { r.PlanReview = true }},
+		{"drafted spec", func(_ *testing.T, _ string, r *Request) { r.SpecImported = false }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			r := newSubmittedSpecRequest(t, dataDir, validSpec)
+			tc.setup(t, dataDir, r)
+			before := *r
+			if err := ApproveSpecByFactory(dataDir, r, "submitted", fixedNow); err == nil {
+				t.Fatal("approved; want a refusal")
+			}
+			if r.State != StateSpecDrafting || len(r.History) != len(before.History) || len(r.ApprovedSHA256) != 0 {
+				t.Errorf("a refusal changed the request: state %q, History %d, pins %v", r.State, len(r.History), r.ApprovedSHA256)
+			}
+			// The caller's fallback: the spec goes to spec_review as it does today.
+			if err := r.CompleteSpecDrafting(fixedNow); err != nil || r.State != StateSpecReview {
+				t.Errorf("CompleteSpecDrafting: state %q, err %v", r.State, err)
+			}
+		})
+	}
+}
+
+// A spec the submission approved, edited afterwards, names the submission and
+// the real recovery, not an approver who never existed.
+func TestAnEditedSubmissionApprovedSpecNamesTheSubmissionAndTheRecovery(t *testing.T) {
+	dataDir := t.TempDir()
+	r := newSubmittedSpecRequest(t, dataDir, validSpec)
+	if err := ApproveSpecByFactory(dataDir, r, "submitted", fixedNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(Dir(dataDir, r.ID), specFileName), []byte(validSpec+"\nedited\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := VerifyApprovedHashes(dataDir, r)
+	if err == nil || !strings.Contains(err.Error(), "since it was submitted at "+r.SubmittedAt) || !strings.Contains(err.Error(), "cancel the request and submit it again") || strings.Contains(err.Error(), "re-approve") {
+		t.Errorf("VerifyApprovedHashes error = %v, want the submission and the cancel-and-resubmit recovery", err)
+	}
+	r.ApprovedBy = "alice"
+	if err := VerifyApprovedHashes(dataDir, r); err == nil || !strings.Contains(err.Error(), "alice approved") || !strings.Contains(err.Error(), "re-approve") {
+		t.Errorf("with a person's approval: error = %v, want the re-approve message", err)
+	}
+}
+
+func TestChangedReadBackAnswersOfASubmissionApprovedSpecNameTheSubmission(t *testing.T) {
+	r := &Request{ID: "req-1", SubmittedAt: "2026-09-11T12:00:00Z", ApprovedSHA256: map[string]string{specFileName: "x"}, ApprovedReadBackSHA256: "other"}
+	err := verifyApprovedReadBack(r)
+	if err == nil || !strings.Contains(err.Error(), "since the request was submitted at 2026-09-11T12:00:00Z") || !strings.Contains(err.Error(), "submit it again") {
+		t.Errorf("verifyApprovedReadBack error = %v", err)
+	}
+}

@@ -212,6 +212,7 @@
   "plan_review": true,
   "bug": true,
   "spec_imported": true,
+  "submitted_spec_sha256": "every-field submitted_spec_sha256",
   "build_input": "every-field build_input",
   "read_back": {
     "summary": "every-field summary",

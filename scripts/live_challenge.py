@@ -5,7 +5,8 @@
 exists (SC-022 applies to a request's ticket builds), so it proves nothing
 about the challenger. This does: it copies a fixture repository to a fresh
 git repository, hands the fixture's finished spec and plan to `factoryd
-submit`, approves the two review gates, and waits for the ticket's run to end.
+submit`, approves the two review gates, and waits for the ticket's run to end
+(LIVE_CHALLENGE_FAST=1: the spec only, no approval; see below).
 The run PASSES only when it was accepted and its record shows the challenger
 job ran: a green or red verdict, or a no-verdict whose cause is not "no
 challenger role configured" and whose record holds the job's instruction-file
@@ -23,6 +24,10 @@ account is used. Each run appends one line to the results file.
     LIVE_CHALLENGE_FIXTURE   fixture directory name (default math-ops)
     LIVE_CHALLENGE_ROOT      where the fresh repository is made (default
                              ~/buildgate/live-challenge: the Docker VM must see it)
+    LIVE_CHALLENGE_FAST      1 runs the fast path instead: `submit -spec-file` only (no
+                             -plan-dir), no `approve` call. It PASSES only when the
+                             request's History has no spec_review entry, the challenger
+                             ran and the request reached pr_review
     LIVE_CHALLENGE_TIMEOUT   minutes to wait for each phase (default 60)
     LIVE_CHALLENGE_RESULTS_FILE  default ~/buildgate/live-challenge/results.jsonl
     FACTORYD_BIN             default factoryd
@@ -95,6 +100,20 @@ def _verdict_problems(run):
 	return []
 
 
+def fast_path_problems(request):
+	"""Why a request does not show the fast path (a handed-over spec approved
+	by its submission): a spec_review entry in its History, or a History that
+	never reached pr_review. Reaching it is enough: the fixture repository has
+	no origin, so the pull request cannot open and the request halts after."""
+	problems = []
+	history = request.get("history") or []
+	if any(t.get("to") == "spec_review" for t in history):
+		problems.append("the request's History has a spec_review entry: the spec was not approved by its submission")
+	if request.get("state") != "pr_review" and not any(t.get("to") == "pr_review" for t in history):
+		problems.append(f"the request's History never reached pr_review (state {request.get('state')!r})")
+	return problems
+
+
 def sh(args, check=True):
 	p = subprocess.run(args, capture_output=True, text=True)
 	if check and p.returncode != 0:
@@ -123,6 +142,7 @@ class Challenge:
 		self.root = os.environ.get("LIVE_CHALLENGE_ROOT", "~/buildgate/live-challenge")
 		self.timeout = 60 * int(os.environ.get("LIVE_CHALLENGE_TIMEOUT", "60"))
 		self.name = os.environ.get("LIVE_CHALLENGE_FIXTURE", "math-ops")
+		self.fast = os.environ.get("LIVE_CHALLENGE_FAST") == "1"
 		self.dir = FIXTURES / self.name
 		self.fixture = json.loads((self.dir / "fixture.json").read_text())
 		self.request = ""
@@ -147,10 +167,10 @@ class Challenge:
 		raise RuntimeError(f"timed out after {self.timeout // 60}m waiting for {what} ({last})")
 
 	def submit(self, repo):
-		out = self.factoryd(
-			"submit", "-spec-file", str(self.dir / "spec.md"), "-plan-dir", str(self.dir / "plan"),
-			"-verify-command", self.fixture["verify_command"], str(repo),
-		)
+		args = ["submit", "-spec-file", str(self.dir / "spec.md")]
+		if not self.fast:
+			args += ["-plan-dir", str(self.dir / "plan")]
+		out = self.factoryd(*args, "-verify-command", self.fixture["verify_command"], str(repo))
 		ids = [line.strip() for line in out.splitlines() if re.fullmatch(r"[a-z0-9][a-z0-9-]+-\d{8}-\d{6}", line.strip())]
 		if not ids:
 			raise RuntimeError(f"submit printed no request id:\n{out[-400:]}")
@@ -166,7 +186,7 @@ class Challenge:
 		def step():
 			r = self.request_record()
 			state = r.get("state", "")
-			if state in ("spec_review", "plan_review"):
+			if state in ("spec_review", "plan_review") and not self.fast:
 				self.factoryd("approve", self.request, check=False)
 				return None, state
 			tickets = r.get("tickets") or []
@@ -181,6 +201,16 @@ class Challenge:
 				raise RuntimeError(f"request stopped before its ticket's run ended: {state}: {r.get('error', '')}")
 			return None, f"{state}, run {run_id or 'not started'}"
 		return self.wait("the ticket's run", step)
+
+	def wait_for_pr_review(self):
+		"""The request once it reaches pr_review (fast mode's last condition)."""
+		def step():
+			r = self.request_record()
+			reached = any(t.get("to") == "pr_review" for t in r.get("history") or [])
+			if reached or r.get("state") == "pr_review" or r.get("state") in STOPPED:
+				return r, r.get("state", "")
+			return None, r.get("state", "")
+		return self.wait("the request to reach pr_review", step)
 
 	def run(self):
 		for name, value in (("LIVE_CHALLENGE_CONFIG", self.config), ("LIVE_CHALLENGE_DATA_DIR", str(self.data_dir) if os.environ.get("LIVE_CHALLENGE_DATA_DIR") else "")):
@@ -198,6 +228,8 @@ class Challenge:
 			record["challenge_verdict"], record["challenge_cause"] = c.get("verdict", ""), c.get("cause", "")
 			problems = challenge_problems(run)
 			problems += round_problems(self.request_record(), lambda rid: self.load_run(rid))
+			if self.fast:
+				problems += fast_path_problems(self.wait_for_pr_review())
 			if run.get("state") != "accepted":
 				problems.append(f"run state {run.get('state')!r}, want accepted")
 			record["problems"] = problems

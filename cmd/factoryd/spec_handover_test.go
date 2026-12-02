@@ -133,3 +133,24 @@ func TestResolveSubmitSpecFileUsesStructuralFallbacks(t *testing.T) {
 		t.Fatalf("specSection = %q, want comments and fences ignored", got)
 	}
 }
+
+func TestPrintSpecWithoutReviewNoteAgreesWithTheDriver(t *testing.T) {
+	withDecision := strings.TrimSuffix(requestdrivertest.CanonicalValidSpec, "None.\n") + "1. [NEEDS DECISION] Keep the key for how long?\n"
+	for _, tc := range []struct {
+		name, spec string
+		wantNote   bool
+	}{
+		{"a spec the submission approves", requestdrivertest.CanonicalValidSpec, true},
+		{"a spec with an open decision", withDecision, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			r := requestdrivertest.SubmittedHandedOverRequest(t, dataDir, tc.spec)
+			var out strings.Builder
+			printSpecWithoutReviewNote(&out, dataDir, r.ID)
+			if got := strings.Contains(out.String(), "builds without a spec review"); got != tc.wantNote {
+				t.Errorf("note printed = %v (%q), want %v", got, out.String(), tc.wantNote)
+			}
+		})
+	}
+}
