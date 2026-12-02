@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 	"text/tabwriter"
 
@@ -27,8 +28,78 @@ func statsRequest(w io.Writer, dataDir, id string, asJSON bool) error {
 // minutes prints seconds as minutes with one decimal.
 func minutes(seconds float64) string { return fmt.Sprintf("%.1f", seconds/60) }
 
+// statsRequests implements `-request a,b,c`: one request prints in full; several
+// print one summary row each and the medians. ids are already resolved.
+func statsRequests(w io.Writer, dataDir string, ids []string, asJSON bool) error {
+	if len(ids) == 1 {
+		return statsRequest(w, dataDir, ids[0], asJSON)
+	}
+	reps := make([]*timereport.Report, 0, len(ids))
+	for _, id := range ids {
+		rep, err := timereport.Compute(dataDir, id)
+		if err != nil {
+			return fmt.Errorf("time report for request %q: %w", id, err)
+		}
+		reps = append(reps, rep)
+	}
+	if asJSON {
+		return encodeJSON(w, reps)
+	}
+	printRequestSummaries(w, reps)
+	return nil
+}
+
+// printRequestSummaries prints one row per request (its span from first phase to
+// last ended one, factory and person minutes, minutes per state) and the median
+// of every column over the requests.
+func printRequestSummaries(w io.Writer, reps []*timereport.Report) {
+	sums := make([]timereport.PhaseSummary, len(reps))
+	var states []string
+	seen := map[string]bool{}
+	for i, rep := range reps {
+		sums[i] = timereport.Summarise(rep)
+		for _, p := range rep.Phases {
+			if !seen[p.State] {
+				seen[p.State] = true
+				states = append(states, p.State)
+			}
+		}
+	}
+	sort.Strings(states)
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	head := "REQUEST\tSTATE\tSPAN MIN\tFACTORY MIN\tPERSON MIN"
+	for _, st := range states {
+		head += "\t" + strings.ToUpper(st) + " MIN"
+	}
+	fmt.Fprintln(tw, head)
+	for _, s := range sums {
+		row := fmt.Sprintf("%s\t%s\t%s\t%s\t%s", sanitize.Line(s.RequestID), sanitize.Line(s.State), minutes(s.Span), minutes(s.Factory), minutes(s.Person))
+		for _, st := range states {
+			row += "\t" + minutes(s.ByState[st])
+		}
+		fmt.Fprintln(tw, row)
+	}
+	col := func(f func(timereport.PhaseSummary) float64) string {
+		vs := make([]float64, len(sums))
+		for i, s := range sums {
+			vs[i] = f(s)
+		}
+		return minutes(timereport.Median(vs))
+	}
+	row := fmt.Sprintf("median\t\t%s\t%s\t%s",
+		col(func(s timereport.PhaseSummary) float64 { return s.Span }),
+		col(func(s timereport.PhaseSummary) float64 { return s.Factory }),
+		col(func(s timereport.PhaseSummary) float64 { return s.Person }))
+	for _, st := range states {
+		row += "\t" + col(func(s timereport.PhaseSummary) float64 { return s.ByState[st] })
+	}
+	fmt.Fprintln(tw, row)
+	tw.Flush()
+}
+
 func printRequestTime(w io.Writer, rep *timereport.Report) {
 	fmt.Fprintf(w, "request %s (%s)\n", sanitize.Line(rep.RequestID), sanitize.Line(rep.State))
+	printPhases(w, rep)
 	for _, t := range rep.Tickets {
 		fmt.Fprintf(w, "\nticket %d\n", t.Index)
 		tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
@@ -61,7 +132,7 @@ func printRequestTime(w io.Writer, rep *timereport.Report) {
 	fmt.Fprintf(tw, "  run time\t%s min\tsum over every run\n", minutes(c.RunSeconds))
 	fmt.Fprintf(tw, "  lock waits inside runs\t%s min\tpart of the run time\n", minutes(c.LockSeconds))
 	fmt.Fprintf(tw, "  repository-busy waits\t%s min\n", minutes(c.BusySeconds))
-	fmt.Fprintf(tw, "  idle\t%s min\tspan no run or busy wait covers (includes time waiting on a person)\n", minutes(c.IdleSeconds))
+	fmt.Fprintf(tw, "  idle\t%s min\tspan no run or busy wait covers (includes time waiting on a person; see phases)\n", minutes(c.IdleSeconds))
 	tw.Flush()
 	if c.OngoingWaits > 0 {
 		fmt.Fprintf(w, "  %d run(s) in progress are waiting for the lock; not counted.\n", c.OngoingWaits)
@@ -69,6 +140,27 @@ func printRequestTime(w io.Writer, rep *timereport.Report) {
 	if c.OpenWaits > 0 {
 		fmt.Fprintf(w, "  %d wait(s) have no end recorded and count in no total.\n", c.OpenWaits)
 	}
+}
+
+// printPhases prints the request's own phases and who each waited on; the
+// phase the request is in now has no end and counts in no total.
+func printPhases(w io.Writer, rep *timereport.Report) {
+	if len(rep.Phases) == 0 {
+		return
+	}
+	fmt.Fprintln(w, "\nphases:")
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "STATE\tWAITING ON\tMIN\tSTART")
+	for _, p := range rep.Phases {
+		cell := minutes(p.Seconds)
+		if p.End == "" {
+			cell = "(now)"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", sanitize.Line(p.State), p.WaitingOn, cell, p.Start)
+	}
+	tw.Flush()
+	c := rep.Critical
+	fmt.Fprintf(w, "  waiting on a person %s min, on the factory %s min\n", minutes(c.PersonSeconds), minutes(c.FactorySeconds))
 }
 
 func runLabel(r timereport.RunTime) string {

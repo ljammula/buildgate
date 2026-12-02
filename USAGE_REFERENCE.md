@@ -2285,7 +2285,7 @@ oldest first, empty ones kept, at most 26 (the newest).
 | `-since 30d` or `-since 2026-09-01` | Tickets whose first run began on or after that moment |
 | `-bucket <days>` | Days per bucket (1 to 365; default 7) |
 | `-all` | Count `live-smoke-` tickets too |
-| `-request <id>` | One request's time instead: per ticket and round, minutes per stage and waiting for the repository lock, the repository-busy waits, the critical path. Refused with `-project`, `-since`, `-bucket` or `-all` |
+| `-request <id>[,<id>...]` | One request's time instead: its phases (minutes per state, each waiting on a person or the factory), then per ticket and round, minutes per stage and waiting for the repository lock, the repository-busy waits, the critical path. A comma-separated list prints one summary row per request (span, factory, person and minutes per state) and the medians. Refused with `-project`, `-since`, `-bucket` or `-all` |
 | `-json` | The report as JSON: with `-project` the route's body; without it `{"overall": ..., "projects": [...]}` |
 | `-config` | As for `factoryd cost` |
 
@@ -2316,8 +2316,23 @@ A wait with no end counts in no total. A repository-busy wait with no `end` line
 gives the request's span (from entering `building` to the last run or wait end),
 the sum of run time, the in-run lock waits (part of the run time), the
 repository-busy waits, and the idle time: the span less the union of the runs
-and the busy waits. Idle includes time the request waited on a person (a pull
-request review), which the records do not separate. A request that waited
+and the busy waits. Idle includes time the request waited on a person; the
+phases table separates it.
+
+The phases table above the tickets is read from the request's history: one row
+per state it entered, in order, with the minutes until the next move. A state
+is waiting on a `person` when it needs an operator's decision (`spec_review`,
+`plan_review`, `pr_review`, `resume_review`, `quarantined`, `halted`) and on the
+`factory` otherwise. The state the request is in now shows `(now)` and counts
+in no total; `done`, `closed` and `cancelled` are not phases, and the time
+before the first recorded move is not shown. The two totals under the table
+(`person_seconds`, `factory_seconds` in the JSON critical path) sum the ended
+phases over the whole history, not only the span.
+
+`-request a,b,c` prints one row per request instead (state, span from its first
+phase to the last ended one, factory and person minutes, and minutes in each
+state any of them entered) and a `median` row over the requests; with `-json`
+it prints the list of reports. A request that waited
 before this wait log existed shows no repository-busy waits. Nothing is
 written and no gate reads any of it.
 

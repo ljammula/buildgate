@@ -341,3 +341,60 @@ func TestOverlappingLaunchesAreSummedAndTheirWallTimeIsShorter(t *testing.T) {
 		t.Errorf("build = %+v, want 10 s and no launches", s)
 	}
 }
+
+func gap(t *testing.T, from, to string) float64 {
+	t.Helper()
+	a, errA := time.Parse(time.RFC3339Nano, from)
+	b, errB := time.Parse(time.RFC3339Nano, to)
+	if errA != nil || errB != nil {
+		t.Fatalf("bad times %q %q", from, to)
+	}
+	return b.Sub(a).Seconds()
+}
+
+func TestPhasesSplitPersonAndFactoryTime(t *testing.T) {
+	rep, err := Compute("testdata/board-app", backendID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var states, waits []string
+	for _, p := range rep.Phases {
+		states = append(states, p.State)
+		waits = append(waits, p.WaitingOn)
+	}
+	wantStates := []string{"spec_drafting", "spec_review", "planning", "plan_review", "building", "pr_review", "halted", "pr_review"}
+	wantWaits := []string{"factory", "person", "factory", "person", "factory", "person", "person", "person"}
+	if !slices.Equal(states, wantStates) || !slices.Equal(waits, wantWaits) {
+		t.Fatalf("phases = %v / %v, want %v / %v", states, waits, wantStates, wantWaits)
+	}
+	building := rep.Phases[4]
+	near(t, "building", building.Seconds, gap(t, "2026-10-31T17:09:56.462269Z", "2026-11-01T01:46:37.279418Z"))
+	last := rep.Phases[7]
+	if last.End != "" || last.Seconds != 0 {
+		t.Errorf("the open phase = %+v, want no end and no seconds", last)
+	}
+	factory := gap(t, "2026-10-31T17:08:45.565648Z", "2026-10-31T17:09:36.718479Z") +
+		gap(t, "2026-10-31T17:09:47.188281Z", "2026-10-31T17:09:47.281542Z") + building.Seconds
+	person := gap(t, "2026-10-31T17:09:36.718479Z", "2026-10-31T17:09:47.188281Z") +
+		gap(t, "2026-10-31T17:09:47.281542Z", "2026-10-31T17:09:56.462269Z") +
+		gap(t, "2026-11-01T01:46:37.279418Z", "2026-11-01T01:46:37.328976Z") +
+		gap(t, "2026-11-01T01:46:37.328976Z", "2026-11-01T03:40:18.567665Z")
+	near(t, "factory", rep.Critical.FactorySeconds, factory)
+	near(t, "person", rep.Critical.PersonSeconds, person)
+}
+
+func TestSummariseAndMedian(t *testing.T) {
+	var rows []PhaseSummary
+	for _, id := range []string{backendID, browserID} {
+		rep, err := Compute("testdata/board-app", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := Summarise(rep)
+		near(t, "span is person plus factory", s.Span, s.Person+s.Factory)
+		rows = append(rows, s)
+	}
+	near(t, "median of two", Median([]float64{rows[0].Span, rows[1].Span}), (rows[0].Span+rows[1].Span)/2)
+	near(t, "median of three", Median([]float64{5, 1, 3}), 3)
+	near(t, "median of none", Median(nil), 0)
+}
