@@ -148,6 +148,43 @@ func TestUnresolvableChallengerRoleDoesNotStopTheBuild(t *testing.T) {
 	}
 }
 
+// A build given -challenge runs a new challenger job unless its code review is
+// off and no roles.challenger is configured; a configured role whose route
+// does not resolve still challenges, so its record states the cause.
+func TestFreshChallengeWithTheReviewOffNeedsAChallengerRole(t *testing.T) {
+	role := &sessionconfig.Roles{Challenger: &sessionconfig.RoleConfig{Model: "no-such-model"}}
+	for _, tc := range []struct {
+		name      string
+		challenge bool
+		policy    string
+		roles     *sessionconfig.Roles
+		want      bool
+	}{
+		{"review on, no role", true, "required", nil, true},
+		{"review advisory, no role", true, "advisory", nil, true},
+		{"review off, no role", true, "off", nil, false},
+		{"review unset, no role", true, "", nil, false},
+		{"review off, empty roles", true, "off", &sessionconfig.Roles{}, false},
+		{"review off, role", true, "off", role, true},
+		{"review on, role", true, "required", role, true},
+		{"no -challenge", false, "required", role, false},
+	} {
+		challenge, policy := tc.challenge, tc.policy
+		tr := &ticketRun{rf: runFlags{challenge: &challenge}, codeReviewPolicy: &policy}
+		tr.settings.Roles = tc.roles
+		if got := tr.freshChallenge(); got != tc.want {
+			t.Errorf("%s: freshChallenge = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	unresolved := true
+	off := "off"
+	tr := &ticketRun{rf: runFlags{challenge: &unresolved}, codeReviewPolicy: &off}
+	tr.settings.Roles = role
+	if err := tr.resolveChallenger(); err != nil || tr.challengerSelection != nil || !tr.freshChallenge() {
+		t.Errorf("an unresolvable role with the review off: err %v, selection %+v, fresh %v; want no route and a challenge that records the cause", err, tr.challengerSelection, tr.freshChallenge())
+	}
+}
+
 // The first carved ticket's pull request body lists the mixed run's red and
 // broken challenge files with the note that no round ran; no other run's does.
 func TestRenderCarvedChallengeMarkdown(t *testing.T) {
