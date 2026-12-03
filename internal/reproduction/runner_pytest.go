@@ -117,27 +117,32 @@ func methodIndent(line string) bool {
 		(strings.HasPrefix(line, "\t") && !strings.HasPrefix(line, "\t\t"))
 }
 
-// pytestInterpreter picks the repository's own Python, which is where its
-// setup commands installed pytest: an active $VIRTUAL_ENV, then a `.venv` or
-// `venv` directory in the project directory the command runs in (For) or in
-// a directory above it up to the repository root, nearest first, else python3
-// on PATH. It tests paths only; it reads no file.
+// pytestInterpreter picks the Python the repository's setup commands
+// installed pytest into. The candidates, in order: an active $VIRTUAL_ENV, a
+// `.venv` or `venv` directory in the project directory the command runs in
+// (For) or in a directory above it up to the repository root, nearest first,
+// then python3 and python on PATH. The first that exists and imports pytest
+// wins: a repository whose setup installs into the system Python's user site
+// can still hold a `.venv` its sandbox install block made. When none imports
+// pytest, the first that exists runs, so the report says pytest is missing.
+// It reads no file.
 func pytestInterpreter(dir string) string {
-	var b strings.Builder
-	b.WriteString(`BG_PY=python3; if [ -n "${VIRTUAL_ENV:-}" ] && [ -x "$VIRTUAL_ENV/bin/python" ]; then BG_PY="$VIRTUAL_ENV/bin/python"`)
+	candidates := []string{`"${VIRTUAL_ENV:+$VIRTUAL_ENV/bin/python}"`}
 	up := ""
 	for d := path.Clean(dir); ; d = path.Dir(d) {
 		for _, venv := range []string{".venv", "venv"} {
-			py := up + venv + "/bin/python"
-			fmt.Fprintf(&b, "; elif [ -x %s ]; then BG_PY=%s", py, py)
+			candidates = append(candidates, up+venv+"/bin/python")
 		}
 		if d == "." || d == "/" {
 			break
 		}
 		up += "../"
 	}
-	b.WriteString("; fi; ")
-	return b.String()
+	candidates = append(candidates, "python3", "python")
+	return `BG_PY=; BG_PY_FIRST=; for bg_c in ` + strings.Join(candidates, " ") +
+		`; do [ -n "$bg_c" ] || continue; case "$bg_c" in */*) [ -x "$bg_c" ] || continue;; *) command -v "$bg_c" >/dev/null 2>&1 || continue;; esac; ` +
+		`[ -n "$BG_PY_FIRST" ] || BG_PY_FIRST=$bg_c; if "$bg_c" -c 'import pytest' >/dev/null 2>&1; then BG_PY=$bg_c; break; fi; done; ` +
+		`BG_PY=${BG_PY:-${BG_PY_FIRST:-python3}}; `
 }
 
 func (pytestJUnit) Command(inv Invocation) Command {
