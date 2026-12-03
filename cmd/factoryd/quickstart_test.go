@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"buildgate/internal/codereview"
 	"buildgate/internal/hostcontrol"
 	"buildgate/internal/meter"
 	"buildgate/internal/request"
@@ -460,13 +459,12 @@ func TestQuickstartBuildConfigCopilotSetsContextWindow(t *testing.T) {
 	}
 }
 
-// TestQuickstartBuildConfigDefaultsCodeReviewPolicyToRequired covers M2-D's
-// quickstart change: a freshly built session config turns the standalone
-// AI code-review pass on (the same policy as the
-// -code-review-policy flags' default, codereview.DefaultPolicy), so a new factory gets the
-// review-corrective round's code_review half working out of the box
-// rather than needing a manual opt-in.
-func TestQuickstartBuildConfigDefaultsCodeReviewPolicyToRequired(t *testing.T) {
+// TestQuickstartBuildConfigLeavesCodeReviewPolicyUnset: a freshly built
+// session config writes no code_review_policy, so the worker's per-request
+// default applies (the review off for a handed-over spec its submission
+// approved, codereview.DefaultPolicy otherwise). A written key would be the
+// operator's explicit choice and turn the review on for every build.
+func TestQuickstartBuildConfigLeavesCodeReviewPolicyUnset(t *testing.T) {
 	dp := newTestDeps(t)
 	opts := &quickstartOptions{
 		NonInteractive:        true,
@@ -480,8 +478,8 @@ func TestQuickstartBuildConfigDefaultsCodeReviewPolicyToRequired(t *testing.T) {
 	if err != nil {
 		t.Fatalf("quickstartBuildConfig: %v", err)
 	}
-	if cfg.CodeReviewPolicy == nil || *cfg.CodeReviewPolicy != codereview.PolicyRequired {
-		t.Errorf("CodeReviewPolicy = %v, want %q", cfg.CodeReviewPolicy, codereview.PolicyRequired)
+	if cfg.CodeReviewPolicy != nil {
+		t.Errorf("CodeReviewPolicy = %q, want unset", *cfg.CodeReviewPolicy)
 	}
 }
 

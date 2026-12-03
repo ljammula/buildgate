@@ -271,7 +271,8 @@
           "draft": true,
           "notes": [
             "every-field notes"
-          ]
+          ],
+          "no_review_by_default": true
         },
         "ci_triaged": [
           "every-field ci_triaged"

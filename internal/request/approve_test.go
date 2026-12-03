@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"buildgate/internal/run"
 )
 
 // wellFormedApprovableTicket is a plan ticket that passes both
@@ -821,4 +823,68 @@ func TestAnEditedSubmissionApprovedSpecNamesTheSubmissionAndTheRecovery(t *testi
 	if err := VerifyApprovedHashes(dataDir, r); err == nil || !strings.Contains(err.Error(), "alice approved") || !strings.Contains(err.Error(), "re-approve") {
 		t.Errorf("with a person's approval: error = %v, want the re-approve message", err)
 	}
+}
+
+// Only a request whose handed-over spec the factory approved at submission,
+// with no review gate asked for since, builds with the code review off by
+// default; a spec a person approved at spec_review (a drafted one, or one the
+// repository's plan_review sent there) does not.
+func TestOnlyASpecTheSubmissionApprovedBuildsWithNoReviewGate(t *testing.T) {
+	approved := func(t *testing.T) *Request {
+		t.Helper()
+		dataDir := t.TempDir()
+		r := newSubmittedSpecRequest(t, dataDir, validSpec)
+		if err := ApproveSpecByFactory(dataDir, r, "submitted", fixedNow); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if r := approved(t); !r.BuildsFromSpecApprovedBySubmission() {
+		t.Error("a spec the submission approved: false, want true")
+	}
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, r *Request)
+	}{
+		{"spec sent back since", func(_ *testing.T, r *Request) {
+			r.Rejections = append(r.Rejections, Rejection{By: "alice", Reason: "change it", FromState: StatePlanReview, ForStage: StateSpecReview})
+		}},
+		{"plan review opt-in", func(_ *testing.T, r *Request) { r.PlanReview = true }},
+		{"handed-over plan", func(_ *testing.T, r *Request) { r.PlanImported = true }},
+		{"size re-plan", func(_ *testing.T, r *Request) { r.SizeReplan = &SizeReplan{RunID: "run-1"} }},
+		{"order re-plan", func(t *testing.T, r *Request) {
+			r.State = StateBuilding
+			if err := r.ReturnToPlanningForOrder("run-1", &run.ChangeSize{SourceLines: 900}, [][]string{{"api/**"}, {"web/**"}}, "a carved commit's run was refused", fixedNow); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"drafted spec", func(_ *testing.T, r *Request) { r.SpecImported = false }},
+		{"plan waited at plan_review", func(_ *testing.T, r *Request) {
+			// A plan of several tickets waits there for a person.
+			r.History = append(r.History, Transition{From: StatePlanning, To: StatePlanReview, By: factoryActor, Reason: "plan drafted: 2 tickets"})
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := approved(t)
+			tc.setup(t, r)
+			if r.BuildsFromSpecApprovedBySubmission() {
+				t.Error("true, want false")
+			}
+		})
+	}
+	t.Run("a person approved it at spec_review", func(t *testing.T) {
+		// The repository's plan_review opt-in sends a handed-over spec to
+		// spec_review instead of ApproveSpecByFactory.
+		r := newSubmittedSpecRequest(t, t.TempDir(), validSpec)
+		if err := r.CompleteSpecDrafting(fixedNow); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.ApproveSpec("alice", fixedNow); err != nil {
+			t.Fatal(err)
+		}
+		if r.BuildsFromSpecApprovedBySubmission() {
+			t.Error("true, want false")
+		}
+	})
 }

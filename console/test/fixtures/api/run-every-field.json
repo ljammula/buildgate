@@ -385,6 +385,7 @@
   "allowed_paths": [
     "every-field allowed_paths"
   ],
+  "code_review_off_by_default": true,
   "tests_red_on_base": {
     "verdict": "every-field verdict",
     "reason": "every-field reason",

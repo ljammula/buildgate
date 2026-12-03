@@ -36,7 +36,6 @@ import (
 	"golang.org/x/term"
 	"gopkg.in/yaml.v3"
 
-	"buildgate/internal/codereview"
 	"buildgate/internal/consolelink"
 	"buildgate/internal/harness"
 	"buildgate/internal/hostcontrol"
@@ -1958,13 +1957,11 @@ func quickstartBuildConfig(dp *deps, opts *quickstartOptions, p *quickstartPromp
 	b.cfg.ReleaseMaxChangedLines = &maxChangedLines
 	b.cfg.ReleaseRollbackPlan = &rollbackPlan
 
-	// A freshly written config states the default review policy
-	// (codereview.DefaultPolicy) so the operator can see and change it. A
-	// config quickstart is REUSING (quickstartEnsureConfig's early return
-	// above) is never rewritten with this, so an operator who chose "off"
-	// keeps it.
-	codeReviewPolicy := codereview.DefaultPolicy
-	b.cfg.CodeReviewPolicy = &codeReviewPolicy
+	// code_review_policy is deliberately left unwritten: a set policy is the
+	// operator's explicit choice and applies to every build, while an unset
+	// one leaves the review on (codereview.DefaultPolicy) except for a
+	// request built from a handed-over spec its submission approved
+	// (requestdriver.BuildTicketRunArgs).
 
 	if err := b.applyHarness(route); err != nil {
 		return nil, nil, err

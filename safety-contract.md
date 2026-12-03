@@ -1067,9 +1067,10 @@ A repository can require that parts of a change ship as separate pull requests, 
     challenger job runs once, started with the code review on the same result
     commit where Docker's memory holds both at the limits (`max_parallel_jobs`
     × 2 × `sandbox_memory`), else after it, the order recorded on the
-    challenge record, and never given the review's findings, nor the review
-    given its files: the first such run of the ticket is challenged, and no
-    later build of the ticket starts another challenger job. The job is a
+    challenge record, and alone when the run's code review is off, and never
+    given the review's findings, nor the review given its files: the first
+    such run of the ticket is challenged, and no later build of the ticket
+    starts another challenger job. The job is a
     sandbox launch of the `challenger` role (SC-015, SC-016) on that role's
     model through its own route, with the run's image, registry proxy, setup
     commands and `.factory/` mount, on a scratch worktree of the run's result
@@ -1173,9 +1174,9 @@ A repository can require that parts of a change ship as separate pull requests, 
     ran are recorded on the run (SC-008).
 
   - **SC-022.4 — what a verdict does:** Green, with the code review's verdict
-    given (a review with no verdict commits nothing, keeps the challenge
-    record on the run, and the ticket is challenged afresh by the build that
-    follows the resume): the factory's one host step that commits pinned files
+    given or the run's code review off (a review that ran and gave no verdict
+    commits nothing, keeps the challenge record on the run, and the ticket is
+    challenged afresh by the build that follows the resume): the factory's one host step that commits pinned files
     onto a run's branch commits the held files as a child of the result
     commit, re-reads each committed file from that commit and compares it with
     its pinned hash, and that commit is the run's `ResultSHA` for the release

@@ -176,13 +176,16 @@ function decodeRoundTag(o: JsonObject, at: string): RoundTag {
 /**
  * One check of a ticket's pull request against the ready-to-merge bar (Go's
  * request.MergeReadiness): out of draft, checks passing, no open review
- * thread, and a clean code review of the whole diff at its head.
+ * thread, and a clean code review of the whole diff at its head, or none
+ * because the review was off by default for a request with no review gate.
  */
 export interface MergeReadiness {
   readonly ready: boolean;
   readonly checkedAt: string;
   /** What the bar still lacks, one sentence each; empty when ready. */
   readonly blockers: readonly string[];
+  /** The head build ran no code review: it was off by default. */
+  readonly noReviewByDefault: boolean;
 }
 
 /**
@@ -252,6 +255,7 @@ export function decodeRequestTicket(o: JsonObject, at: string): RequestTicket {
       ready: optBoolean(m, "ready", mAt),
       checkedAt: optString(m, "checked_at", mAt),
       blockers: stringList(m, "blockers", mAt),
+      noReviewByDefault: optBoolean(m, "no_review_by_default", mAt),
     })),
     index: reqNumber(o, "index", at),
     specPath: optString(o, "spec_path", at),

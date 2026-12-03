@@ -515,19 +515,21 @@ func commentDeclined(dp Deps, ctx context.Context, dataDir string, r *request.Re
 
 // adviceComment is the comment an advice round's confirmed push leaves on the
 // pull request: the high-severity findings the round was given, its run and
-// commit, that every gate and a fresh review passed again, and its own
-// review's findings. Each finding is its severity and summary, one line,
+// commit, that every gate and a fresh review passed again (or, when the round
+// ran no code review, read from its own run record, that it ran none), and
+// its own review's findings. Each finding is its severity and summary, one line,
 // cut and cleaned as the pull request body's advice is (handoff.CleanWord,
 // handoff.CleanSentence); never its file, failure scenario or reproduction.
 func adviceComment(current, roundRun *run.Run) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "**Advice round** (buildgate). The code review of run `%s` raised these high-severity concerns, which one more build of this ticket on this branch was given to check:\n\n", current.ID)
 	writeFindingLines(&b, highFindings(current))
-	fmt.Fprintf(&b, "\nThat build, run `%s`, passed every gate and a fresh review again; its commit `%s` is this pull request's head.\n\n", roundRun.ID, roundRun.ResultSHA)
-	var own []run.CodeReviewFinding
-	if roundRun.CodeReview != nil {
-		own = roundRun.CodeReview.Findings
+	if roundRun.CodeReview == nil {
+		fmt.Fprintf(&b, "\nThat build, run `%s`, passed every gate again and ran no AI code review; its commit `%s` is this pull request's head.\n", roundRun.ID, roundRun.ResultSHA)
+		return b.String()
 	}
+	fmt.Fprintf(&b, "\nThat build, run `%s`, passed every gate and a fresh review again; its commit `%s` is this pull request's head.\n\n", roundRun.ID, roundRun.ResultSHA)
+	own := roundRun.CodeReview.Findings
 	if len(own) == 0 {
 		b.WriteString("Its own review recorded no findings.\n")
 		return b.String()

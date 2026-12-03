@@ -564,7 +564,7 @@ resume` reads the checks again. Around that:
 Every poll that finds no new thread also checks the pull request against
 the ready-to-merge bar ([STATUS.md § Ready to merge](STATUS.md#ready-to-merge))
 and records the result as the ticket's `merge_readiness` (`ready`,
-`checked_at`, `head_sha`, `blockers`). Nothing the factory does depends on
+`checked_at`, `head_sha`, `blockers`, `notes`, `no_review_by_default`). Nothing the factory does depends on
 it. It is cleared while a corrective round runs and once the pull request
 has merged.
 
@@ -575,7 +575,9 @@ check passed or its only blocker is the draft state (the PR stays a
 draft when the factory has not marked it ready: its release decision did not
 allow it, or `gh pr ready` failed; the operator then marks it ready and
 merges), its base is not another ticket's branch, and no ticket of the request
-has a restack or advice round in flight. The check is cleared and saved
+has a restack or advice round in flight. `,no-ai-review` follows either
+mark when the head build ran no AI code review because it was off by default:
+no model read that diff. The check is cleared and saved
 before a review or CI round's build starts. Anything since the last poll (a
 new thread, a push, a check result) is not visible to `status`. While a later
 ticket builds, `status` shows an earlier ticket's merge or close within one PR
@@ -1294,8 +1296,9 @@ the deterministic gates and the human gates.
 Formatting drift never reaches the reviewer: `build_app.py` runs `gofmt -w`
 on changed `.go` files once a round's verify passes.
 
-`-code-review-policy` (`off`/`advisory`/`required`, default `required`; session
-config: `code_review_policy`, which `quickstart` writes into a new config) is the AI code
+`-code-review-policy` (`off`/`advisory`/`required`, default `required`, `off` for
+a request whose handed-over spec its submission approved; session config:
+`code_review_policy`; see "Code review default" below) is the AI code
 review: one launch of `agent/pi/scripts/combined_review.py` (progress stage
 `review`, attempt kind `review`), a free-form review of the diff for
 concrete correctness/security/data-loss/concurrency defects. It runs right
@@ -1374,7 +1377,8 @@ A request's ticket is challenged once (SC-022): once every gate before the
 code review passed, with the change within the size caps, the first such run
 of the ticket launches the `challenger` role, together with the code review on
 the same commit (neither sees the other's output) where Docker's memory holds
-both at the limits (`max_parallel_jobs` × 2 × `sandbox_memory`), else after it;
+both at the limits (`max_parallel_jobs` × 2 × `sandbox_memory`), else after it,
+and alone when the run's code review is off;
 the run's challenge record shows which as `with_review`,
 (progress stage and attempt kind `challenge`, script `agent/pi/scripts/challenge.py`)
 on a scratch worktree of the result commit, discarded afterwards. The job is
@@ -1382,16 +1386,17 @@ given the approved spec (re-hashed against the hash `spec_review` approved)
 with its numbered criteria appended and the list of changed paths, and none of
 the build's session, handoff, notes or review findings; it reads the base
 commit's instruction files. With no `roles.challenger` no job runs and the
-pull request says so. A bare `factoryd -ticket` run, a restack's replay run
+pull request says so; with the code review off as well, the run has no
+challenge phase and the pull request no challenge section. A bare `factoryd -ticket` run, a restack's replay run
 and a carved ticket's replay run never challenge.
 
 | Step | What the factory does |
 |---|---|
 | Hold | The job writes at most 5 new test files in the repository's own framework, each with a header line `buildgate-challenge: AC-<n>` in its first 5 lines. The host takes the new files from git, keeps those that are a new clean relative path matching `test_patterns`, not tracked (case-folded), not an instruction, `.factory/` or protected path, of at most 64 KiB, copies each once to `<run dir>/challenge/` (mode 0444) and pins its SHA-256. A refused file is a note naming the rule; a file with no valid header is held, not run, and a note. A header may add `subject: <path>[, <path>]` (up to 3): the source files the test exercises; when the ticket's Allowed-Files are approved, a file whose subject is missing, not tracked in the result or outside them is held, not run, and a note, and the request remembers it so a later ticket whose Allowed-Files cover the files is told. A header may cite only a criterion that the ticket or an earlier ticket of the request covers (its `### Acceptance criteria covered` list); a file citing any other criterion is held, not run, and a note, and the challenger is told which criteria it may test |
 | Run | Each held file runs in a gate sandbox on a scratch worktree of the result commit (the run's image, setup commands, `.factory/`, registry proxy, no model route), mounted read-only after its hash is checked. A file a reproduction runner covers (Go, Vitest, pytest, Maven Surefire, Minitest; in the file's nearest project directory, as for `tests_red_on_base`) runs under that runner's command: every ID passed is green, a failed ID red, a compile or collection error or a missing report a broken challenge (a note, no round). Other files run together under the repository's `verify_command`, whose exit status is the group's verdict, with a note that collection is not proven; a red group is listed as one run that failed, never as files that each failed. A red result is run once more as a separate launch and is red only if both are; red then green is advice |
-| Green | With the review's verdict given, the factory commits the green files as a child of the result commit, re-reading each from the commit against its pinned hash; that commit is the run's result. `diff_scope` sets the files aside by their pinned hash, never by path |
+| Green | With the review's verdict given, or with the run's code review off, the factory commits the green files as a child of the result commit, re-reading each from the commit against its pinned hash; that commit is the run's result. `diff_scope` sets the files aside by their pinned hash, never by path |
 | Red | The run is judged and released as usual; the record carries each red file (path, criterion, failing tests, at most 20 lines each). Once the pull request is open, the red files are open items of the advice rounds ("Advice rounds" above), listed before the review's findings in the same record; a file still red after the last round is advice in the pull request (path, criterion and the build's one-line reason). With no pull request open, or for a mixed run `pr_order` carves, no round runs: the red and broken files are in the run record, and a carved run's are listed on the first carved ticket's pull request with a note that no round ran |
-| Review gave no verdict | Nothing is committed; the run waits in `resume_review` with the challenge on its record, and the build after the resume challenges the ticket afresh |
+| Review ran and gave no verdict | Nothing is committed; the run waits in `resume_review` with the challenge on its record, and the build after the resume challenges the ticket afresh |
 | No verdict | A launch that never started, a copy, hash or mount failure, a spec that no longer matches its hash, and a job that handed over nothing are a stated cause on the record (`challenge.cause`) and a note in the pull request; nothing halts |
 
 Every later build of the ticket (a corrective, PR-review, CI or advice round, a
@@ -2440,7 +2445,7 @@ What a typical operator sets; `quickstart` and `make install` write most of them
 | `release_rollback_plan` | empty (deny-all; see below) |
 | `release_max_files_changed` | `0` (deny-all; see below) |
 | `release_max_changed_lines` | `0` (deny-all; see below) |
-| `code_review_policy` | `required`; `off`, `advisory` or `required`. Mirrors `-code-review-policy` (the AI code review of each round); `quickstart` writes it into a new config |
+| `code_review_policy` | Unset: `required`, or `off` for a request whose handed-over spec its submission approved. `off`, `advisory` or `required`, then applied to every build. Mirrors `-code-review-policy` (the AI code review of each round); `quickstart` writes none |
 | `pr_trusted_authors` | Empty: no review comment starts a corrective round. A list of GitHub logins whose review comments do. Mirrors `-pr-trusted-authors`; the factory's own GitHub account never counts |
 | `pr_poll_interval` | `5m`, at least `1m`. How often each open pull request's review state is read again. Mirrors `-pr-poll-interval` |
 | `max_parallel_jobs` | `2`, at least `1`; `1` in a new config on a Mac whose buildgate VM is under 10 GiB (see `sandbox_memory`). How many model jobs and builds `factoryd worker` runs at once across all requests. Each build's sandbox takes up to `sandbox_memory`. |
@@ -2583,12 +2588,35 @@ over a cap after that re-plan, or a ticket of a handed-over plan over a cap,
 halts the request with its measurement. A single-ticket run has no planning
 step and is denied release.
 
-**Code review default.** `quickstart` writing a new config (not reusing an
-existing one) also writes `code_review_policy: required`, which is also the default of
-`worker`'s and a single-ticket run's `-code-review-policy` flag with no config.
-A single-ticket run
-(`factoryd -ticket ...`, and a run `serve` starts for `POST /runs`) with no
-`-code-review-policy` takes the config's value too; its flag overrides it.
+**Code review default.** With no `code_review_policy` in the session config
+and no `-code-review-policy` flag, a build runs the review as `required`, with
+one exception: every build of a request whose handed-over spec its submission
+approved runs with the review `off`. That is a `factoryd submit -spec-file`
+request with no `-plan-dir`, no `plan_review` (the request's flag, the session
+key, or `plan_review: true` in the repository's `.factory.yml`), no spec sent
+back since, no size or order re-plan, and no wait at `plan_review` (a plan
+the factory could not approve itself waits there); its first build,
+corrective, advice and pull-request review rounds all run the same way. A
+drafted spec, a handed-over plan and any request a person reviewed before
+building keep the review on. Such a build meets the ready-to-merge bar
+without a review, and what says it is ready to merge says no review ran; a
+review the operator turned off still keeps a build from meeting it. Each build
+records on its run whether its review was off by default, and the readiness
+check reads only that record. Like every other worker setting, adding or
+deleting `code_review_policy` takes effect when the worker restarts
+(`factoryd restart`). A config an earlier `quickstart` wrote carries
+`code_review_policy: required`, which counts as set: delete the line and
+restart the worker to get this default.
+
+| Set | Every build runs the review as |
+|---|---|
+| Nothing | `required`; `off` for a request whose handed-over spec its submission approved and that waited at no review gate |
+| `code_review_policy` or `-code-review-policy` | The value set |
+
+`quickstart` writes no `code_review_policy`. A single-ticket run
+(`factoryd -ticket ...`, and a run `serve` starts for `POST /runs`) has no
+request: with no `-code-review-policy` it takes the config's value, or
+`required`; its flag overrides it.
 
 ## Temporal: repository owners, observing
 

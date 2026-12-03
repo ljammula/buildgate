@@ -163,6 +163,28 @@ func TestAPullRequestNotifiesOncePerAskAndNeverReviewAfterMerge(t *testing.T) {
 	}
 }
 
+// The ready-to-merge notification of a pull request whose build ran no code
+// review, off by default, says so instead of claiming a clean review.
+func TestAReadyToMergeNotificationSaysWhenNoReviewRan(t *testing.T) {
+	for _, noReview := range []bool{false, true} {
+		dataDir := t.TempDir()
+		r := notifiedRequest(t, dataDir, request.StatePRReview)
+		ticket := &request.Ticket{Index: 1, PRURL: "https://github.com/acme/widgets/pull/7", PRState: "ready",
+			MergeReadiness: &request.MergeReadiness{Ready: true, HeadSHA: "aaa", NoReviewByDefault: noReview}}
+		notifyPullRequestWaiting(consoleDeps{}, dataDir, r, ticket, time.Now())
+		logged := loggedNotifications(t, dataDir)
+		if len(logged) != 1 || logged[0].Ask != "Pull request ready to merge" {
+			t.Fatalf("no review %v: logged %+v", noReview, logged)
+		}
+		if got := strings.Contains(logged[0].Reason, "code review of the whole diff is clean"); got == noReview {
+			t.Errorf("no review %v: reason %q claims a clean review %v", noReview, logged[0].Reason, got)
+		}
+		if got := strings.Contains(logged[0].Reason, "no AI code review ran"); got != noReview {
+			t.Errorf("no review %v: reason %q says no review ran %v", noReview, logged[0].Reason, got)
+		}
+	}
+}
+
 func TestNoNotificationLinkCarriesACredential(t *testing.T) {
 	dataDir := t.TempDir()
 	r := notifiedRequest(t, dataDir, request.StateSpecReview)

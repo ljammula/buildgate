@@ -901,7 +901,11 @@ func advancePRReadyOrApproved(dp Deps, ctx context.Context, dataDir string, r *r
 // ticket's base (a replay run's, from the new base it was replayed onto). A head the
 // factory did not build (someone pushed to the branch) has no such review,
 // and neither has a run built with code review off: both are blockers, not
-// passes. A repository with no checks configured has none failing.
+// passes, except that a run whose review was off only by the default of a
+// request with no human gate, as that build recorded at its start
+// (run.Run.CodeReviewOffByDefault), meets the bar without one, recorded as
+// MergeReadiness.NoReviewByDefault.
+// A repository with no checks configured has none failing.
 func checkMergeReadiness(dataDir string, ticket *request.Ticket, state forge.ReviewState, now time.Time) *request.MergeReadiness {
 	var blockers []string
 	draft := false
@@ -921,35 +925,39 @@ func checkMergeReadiness(dataDir string, ticket *request.Ticket, state forge.Rev
 	if state.ReviewDecision == forge.ReviewDecisionChangesRequested {
 		blockers = append(blockers, "a reviewer requested changes")
 	}
-	blockers = append(blockers, headReviewBlockers(dataDir, ticket.PRHeadRunID(), state.HeadSHA)...)
+	headBlockers, noReview := headReviewBlockers(dataDir, ticket.PRHeadRunID(), state.HeadSHA)
+	blockers = append(blockers, headBlockers...)
 	ciBlockers, notes := ciReadiness(state)
 	blockers = append(blockers, ciBlockers...)
 	return &request.MergeReadiness{
-		Notes:     notes,
-		Ready:     len(blockers) == 0,
-		Draft:     draft,
-		CheckedAt: now.UTC().Format(time.RFC3339Nano),
-		HeadSHA:   state.HeadSHA,
-		Blockers:  blockers,
+		Notes:             notes,
+		Ready:             len(blockers) == 0,
+		Draft:             draft,
+		CheckedAt:         now.UTC().Format(time.RFC3339Nano),
+		HeadSHA:           state.HeadSHA,
+		Blockers:          blockers,
+		NoReviewByDefault: noReview,
 	}
 }
 
 // headReviewBlockers is checkMergeReadiness's half about the build behind
 // the pull request's head: headRunID must be an accepted run whose result
 // is headSHA, whose release decision still allows it, and whose code_review
-// gate ran and passed.
-func headReviewBlockers(dataDir, headRunID, headSHA string) []string {
+// gate ran and passed. A run with no code_review gate that recorded its
+// review as off by default (run.Run.CodeReviewOffByDefault) is not a blocker
+// (noReview reports it); one the operator turned off is. A review that ran
+// must still have passed.
+func headReviewBlockers(dataDir, headRunID, headSHA string) (blockers []string, noReview bool) {
 	loaded, err := run.Load(dataDir, headRunID)
 	if err != nil {
-		return []string{fmt.Sprintf("the run behind its head (%s) could not be read", headRunID)}
+		return []string{fmt.Sprintf("the run behind its head (%s) could not be read", headRunID)}, false
 	}
 	if loaded.State != run.StateAccepted {
-		return []string{fmt.Sprintf("the run behind its head (%s) is %s, not accepted", headRunID, loaded.State)}
+		return []string{fmt.Sprintf("the run behind its head (%s) is %s, not accepted", headRunID, loaded.State)}, false
 	}
 	if !prHeadIsRun(dataDir, headRunID, headSHA) {
-		return []string{fmt.Sprintf("its head %s is not the commit the factory last built and reviewed (%s)", shortSHA(headSHA), shortSHA(loaded.ResultSHA))}
+		return []string{fmt.Sprintf("its head %s is not the commit the factory last built and reviewed (%s)", shortSHA(headSHA), shortSHA(loaded.ResultSHA))}, false
 	}
-	var blockers []string
 	if allowed, err := decisionStillAllows(dataDir, headRunID); err != nil || !allowed {
 		blockers = append(blockers, fmt.Sprintf("the release decision for run %s does not allow it", headRunID))
 	}
@@ -963,10 +971,13 @@ func headReviewBlockers(dataDir, headRunID, headSHA string) []string {
 			blockers = append(blockers, "the last code review of the whole diff did not pass")
 		}
 	}
-	if !reviewed {
+	switch {
+	case !reviewed && loaded.CodeReviewOffByDefault:
+		noReview = true
+	case !reviewed:
 		blockers = append(blockers, fmt.Sprintf("run %s has no code review of the whole diff on record (code review was off)", headRunID))
 	}
-	return blockers
+	return blockers, noReview
 }
 
 // shortSHA is sha's first 12 characters, or "unknown" when it is empty.

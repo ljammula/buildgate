@@ -58,9 +58,16 @@ build -> verify -> repository gates -> evidence -> tests_red_on_base -> size
   keeps its own launch deadline, so one stuck job never holds the other's
   result past its limit.
 - The green tests are committed only when the review gave a verdict, as
-  before. A review with no verdict leaves the run in `resume_review`; the
-  challenge record is kept on the run, the ticket is not marked challenged,
-  and the resumed build challenges afresh.
+  before. A review that ran and gave no verdict leaves the run in
+  `resume_review`; the challenge record is kept on the run, the ticket is not
+  marked challenged, and the resumed build challenges afresh.
+- With the run's code review off (`code_review_policy: off`, or unset) the
+  challenger runs alone, after the gates, and its green tests are committed
+  on its own verdict; `challenge.with_review` is false. A red one starts the
+  same one round as with the review on, and the held files run again on each
+  later build. This sits behind its own `GetVersion` marker; a history
+  recorded before it replays as it ran (no challenge in the serial order, the
+  job with nothing committed in the parallel one).
 - A challenger with no verdict (a stated `challenge.cause`) does not change
   the review's outcome.
 - The change sits behind its own `GetVersion` marker in `RunWorkflow`; a

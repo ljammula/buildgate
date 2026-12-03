@@ -128,6 +128,40 @@ func TestRedChallengeStartsOneRoundWhichWhenGreenIsPushed(t *testing.T) {
 	}
 }
 
+// With the code review off (no review on the first build or on its round,
+// the challenger ran alone), a red challenge still starts its one round, and
+// the round's green held files are pushed as the ticket's run.
+func TestRedChallengeWithNoCodeReviewStillStartsOneRound(t *testing.T) {
+	f := challengeFixture(t, run.ChallengeRed)
+	challenged := f.buildRunner
+	f.buildRunner = func(ctx context.Context, args []string, onReady func(*run.Run)) error {
+		if err := challenged(ctx, args, onReady); err != nil {
+			return err
+		}
+		rec, err := run.Load(f.dataDir, requestdrivertest.ArgValue(args, "-ticket"))
+		if err != nil {
+			return err
+		}
+		rec.CodeReview = nil
+		return rec.Save(f.dataDir)
+	}
+	calls, lastArgs := requestdrivertest.StubReviewCorrectiveRunner(&f.dp.runTicketFn, t, f.dataDir, func(dataDir, id string) *run.Run {
+		rr := f.roundChallengeRun(t, id, run.ChallengeGreen)
+		rr.CodeReview = nil
+		return rr
+	})
+	if err := f.drive(t, context.Background(), f.buildRunner); err != nil {
+		t.Fatalf("drive: %v", err)
+	}
+	if *calls != 1 {
+		t.Fatalf("round builds = %d, want exactly 1 for a red challenge with no code review", *calls)
+	}
+	if args := *lastArgs; !requestdrivertest.HasFlag(args, "-challenge-round") || requestdrivertest.ArgValue(args, "-challenge-held") == "" {
+		t.Errorf("round args = %v, want -challenge-round with the held manifest", args)
+	}
+	f.assertRoundsPushed(t, 1)
+}
+
 // assertRoundsPushed checks the request reached pr_review with n pushed
 // rounds of the one loop (advice kind), the last the ticket's run, on the
 // first build's pull request and branch.
