@@ -147,14 +147,13 @@ func outOfTime(margin time.Duration, lastErr error) error {
 	return err
 }
 
-// withBuildTimeBudget returns env, plus BuildTimeBudgetEnv set to timeout in
-// whole seconds when ctx is a build's.
-func withBuildTimeBudget(ctx context.Context, env []string, timeout time.Duration) []string {
+// withBuildTimeBudget returns BuildTimeBudgetEnv set to timeout in whole
+// seconds when ctx is a build's, and nil otherwise.
+func withBuildTimeBudget(ctx context.Context, timeout time.Duration) []string {
 	if ctx.Value(buildLaunchKey{}) == nil {
-		return env
+		return nil
 	}
-	out := append([]string(nil), env...)
-	return append(out, BuildTimeBudgetEnv+"="+strconv.FormatInt(int64(timeout/time.Second), 10))
+	return []string{BuildTimeBudgetEnv + "=" + strconv.FormatInt(int64(timeout/time.Second), 10)}
 }
 
 func activityLogPath(base string) func(int) string {
@@ -187,7 +186,7 @@ const sandboxAttemptTeardownMargin = 10 * time.Second
 // the Activity's own hooks (beforeAttempt/afterAttempt returning errors
 // that abort the loop), per-attempt daemon-heartbeat divergence checks,
 // and checkpoint-relative staging specific to this loop; its lifecycle ordering is kept in step with cmd/factoryd by sandbox.RegistryProxyLifecycle.
-func (a *Activities) runSandboxWithRetries(ctx context.Context, input RunWorkflowInput, logPath func(int) string, maxAttempts int, beforeAttempt func(int) error, afterAttempt func(int, runner.Result, error) error, relaySpec *sandbox.RouteSpec, registrySpec *sandbox.RegistryProxySpec, composeSpec *sandbox.ComposeServicesSpec, workerEnv []string, skills []sandbox.SkillSource, interpreter string, args ...string) (result runner.Result, err error) {
+func (a *Activities) runSandboxWithRetries(ctx context.Context, input RunWorkflowInput, logPath func(int) string, maxAttempts int, beforeAttempt func(int) error, afterAttempt func(int, runner.Result, error) error, relaySpec *sandbox.RouteSpec, registrySpec *sandbox.RegistryProxySpec, composeSpec *sandbox.ComposeServicesSpec, skills []sandbox.SkillSource, interpreter string, args ...string) (result runner.Result, err error) {
 	if maxAttempts < 1 {
 		maxAttempts = 1
 	}
@@ -512,7 +511,7 @@ func (a *Activities) runSandboxWithRetries(ctx context.Context, input RunWorkflo
 		if factoryDirErr != nil {
 			return refusedFactoryDirAttempt(afterAttempt, attempt, command, factoryDirErr)
 		}
-		s := sandbox.LaunchSpec{Image: image, WorkDir: workspace, LogPath: logPath(attempt), Name: fmt.Sprintf("factoryd-temporal-worker-%d", time.Now().UnixNano()), User: user, Command: command, Environment: withBuildTimeBudget(ctx, workerEnv, timeout), Memory: a.sandboxMemory(), CPUs: a.sandboxCPUs(), TmpfsSize: a.sandboxTmpfsSize(), Timeout: timeout, Network: "none", Inputs: mounts, RunID: a.runIDFor(input), DataDir: a.dataDirFor(input), WorkerUmask: workerUmask, ProgressPath: progress.PathInDir(a.logDirFor(input)), WorkspaceMasks: append(workspaceMasksFrom(ctx), factoryDir.Masks()...),
+		s := sandbox.LaunchSpec{Image: image, WorkDir: workspace, LogPath: logPath(attempt), Name: fmt.Sprintf("factoryd-temporal-worker-%d", time.Now().UnixNano()), User: user, Command: command, Environment: withBuildTimeBudget(ctx, timeout), Memory: a.sandboxMemory(), CPUs: a.sandboxCPUs(), TmpfsSize: a.sandboxTmpfsSize(), Timeout: timeout, Network: "none", Inputs: mounts, RunID: a.runIDFor(input), DataDir: a.dataDirFor(input), WorkerUmask: workerUmask, ProgressPath: progress.PathInDir(a.logDirFor(input)), WorkspaceMasks: append(workspaceMasksFrom(ctx), factoryDir.Masks()...),
 			RestoreInstall: restoresInstall(ctx, input, image), UserGitIgnore: userGitIgnoreFrom(ctx)}
 		if registryProxy != nil {
 			// Adds the package-manager environment and the proxy's address.

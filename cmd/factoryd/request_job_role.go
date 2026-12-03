@@ -23,9 +23,6 @@ type requestJobRoleOverride struct {
 	// Harness is the coding-agent CLI the job runs under (the resolved role's
 	// harness, never empty for a resolved override).
 	Harness string
-	// WorkerEnv is that harness's worker environment (harness.Descriptor.WorkerEnv),
-	// passed explicitly to the sandbox launch.
-	WorkerEnv []string
 	// RouteSelection is modelrole.SelectRoute's own result for this
 	// stage's role, resolved here rather than in
 	// resolveRequestJobRelaySpec so a job with no usable route fails at
@@ -73,8 +70,7 @@ func resolveRequestJobRole(cfg requestdriver.WorkerConfig, stage modelrole.Stage
 	if err != nil {
 		return requestJobRoleOverride{}, fmt.Errorf("%s: %w", jobName, err)
 	}
-	harnessDescriptor, err := harness.Lookup(sel.Harness)
-	if err != nil {
+	if _, err := harness.Lookup(sel.Harness); err != nil {
 		return requestJobRoleOverride{}, fmt.Errorf("%s: %w", jobName, err)
 	}
 	skills, err := roleSkills(cfg.Settings, effectiveRole)
@@ -82,7 +78,7 @@ func resolveRequestJobRole(cfg requestdriver.WorkerConfig, stage modelrole.Stage
 		return requestJobRoleOverride{}, fmt.Errorf("%s: %w", jobName, err)
 	}
 	logRouteSkips(string(effectiveRole), &sel)
-	return requestJobRoleOverride{Thinking: sel.Thinking, Harness: sel.Harness, WorkerEnv: harnessDescriptor.WorkerEnv, RouteSelection: &sel, Role: effectiveRole, Skills: skills}, nil
+	return requestJobRoleOverride{Thinking: sel.Thinking, Harness: sel.Harness, RouteSelection: &sel, Role: effectiveRole, Skills: skills}, nil
 }
 
 // requestJobEffectiveRole is the role a drafting job of stage runs as: the

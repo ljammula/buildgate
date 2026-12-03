@@ -21,9 +21,6 @@ func TestDoctorHarnessProbeArgsAreHardened(t *testing.T) {
 			t.Errorf("probe argv = %q, missing %q", got, want)
 		}
 	}
-	if strings.Contains(strings.Join(doctorHarnessProbeArgs("img", mustHarness(t, "pi")), " "), "--env") {
-		t.Error("pi probe carries an --env it has no WorkerEnv for")
-	}
 }
 
 func mustHarness(t *testing.T, name string) harness.Descriptor {

@@ -125,12 +125,7 @@ func sandboxAttemptMargin(hasRegistryProxy bool, composeReadyTimeout time.Durati
 // itself, exactly the gap draft_spec.py's ModuleNotFoundError fix
 // (stageSiblingModules) had already closed for /inputs/script but never
 // extended to /inputs/run's second file).
-//
-// workerEnv is the environment the job's harness needs beyond the common
-// worker environment (harness.Descriptor.WorkerEnv, resolved by the caller from
-// the job's own role); nil for a job with no model-backed harness (verify,
-// gates).
-func runSandboxWithRetriesVia(rt sandbox.Runtime, modelHostConcurrency int, meterLedgerRoot string, ctx context.Context, workspace, specPath, extraRunInput, script string, logPath func(int) string, maxAttempts int, image, dockerBinary, user string, workerUID int, runID, dataDir string, memory, cpus, tmpfsSize string, onAttempt func(int, runner.Result, error), relaySpec *sandbox.RouteSpec, registrySpec *sandbox.RegistryProxySpec, registryHooks sandbox.RegistryProxyHooks, composeSpec *sandbox.ComposeServicesSpec, composeHooks sandbox.ComposeServicesHooks, workerEnv []string, skills []sandbox.SkillSource, interpreter string, args ...string) (result runner.Result, err error) {
+func runSandboxWithRetriesVia(rt sandbox.Runtime, modelHostConcurrency int, meterLedgerRoot string, ctx context.Context, workspace, specPath, extraRunInput, script string, logPath func(int) string, maxAttempts int, image, dockerBinary, user string, workerUID int, runID, dataDir string, memory, cpus, tmpfsSize string, onAttempt func(int, runner.Result, error), relaySpec *sandbox.RouteSpec, registrySpec *sandbox.RegistryProxySpec, registryHooks sandbox.RegistryProxyHooks, composeSpec *sandbox.ComposeServicesSpec, composeHooks sandbox.ComposeServicesHooks, skills []sandbox.SkillSource, interpreter string, args ...string) (result runner.Result, err error) {
 	// A launch that failed because the provider's limit refused its model
 	// requests says so in its error (withProviderQuota), read from the
 	// meter's record of the attempt it returns.
@@ -305,7 +300,7 @@ func runSandboxWithRetriesVia(rt sandbox.Runtime, modelHostConcurrency int, mete
 			}
 			return last, fmt.Errorf("insufficient time remaining for a sandboxed attempt (less than the %s margin left before the run's own deadline)", margin)
 		}
-		s := sandbox.LaunchSpec{Image: image, WorkDir: workspace, LogPath: absoluteLogPath, Name: fmt.Sprintf("factoryd-worker-%d", time.Now().UnixNano()), User: user, Command: cmd, Environment: workerEnv, Memory: memory, CPUs: cpus, TmpfsSize: tmpfsSize, Timeout: timeout, Network: "none", Inputs: mounts, RunID: runID, DataDir: dataDir, WorkerUmask: workerUmask, ProgressPath: progress.Path(dataDir, runID)}
+		s := sandbox.LaunchSpec{Image: image, WorkDir: workspace, LogPath: absoluteLogPath, Name: fmt.Sprintf("factoryd-worker-%d", time.Now().UnixNano()), User: user, Command: cmd, Memory: memory, CPUs: cpus, TmpfsSize: tmpfsSize, Timeout: timeout, Network: "none", Inputs: mounts, RunID: runID, DataDir: dataDir, WorkerUmask: workerUmask, ProgressPath: progress.Path(dataDir, runID)}
 		var res sandbox.Result
 		if registryProxy != nil {
 			// Adds the package-manager environment and the proxy's address.

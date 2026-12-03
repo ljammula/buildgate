@@ -336,7 +336,7 @@ func (a *Activities) runChallengerJob(ctx context.Context, in ChallengerJobInput
 	result, runErr := heartbeatWhileRunning(activityHeartbeatInterval, func() {
 		recordStepHeartbeat(ctx, HeartbeatDetails{Stage: challengeAttemptKind, Elapsed: time.Since(started)})
 	}, func() (runner.Result, error) {
-		return a.runSandboxWithRetries(launchCtx, onScratch, logPath, 1, func(int) error { return nil }, after, &relay, registrySpec, composeSpec, harnessEnv(in.ChallengerHarness), nil, a.buildAppInterpreterFor(in.RunWorkflowInput), args...)
+		return a.runSandboxWithRetries(launchCtx, onScratch, logPath, 1, func(int) error { return nil }, after, &relay, registrySpec, composeSpec, nil, a.buildAppInterpreterFor(in.RunWorkflowInput), args...)
 	})
 	if finishErr := prep.finish(ctx); finishErr != nil {
 		return fail("the instruction stubs could not be removed: %v", finishErr)

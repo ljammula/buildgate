@@ -169,7 +169,7 @@ func (a *Activities) runVerifyCommand(ctx context.Context, input RunWorkflowInpu
 				// never gets the relay's network -- it launches with
 				// Network "none" even on a relay-contained run (unless a
 				// registry proxy gives it that proxy's network instead).
-				nil, registrySpec, composeSpec, nil, nil, command[0], command[1:]...)
+				nil, registrySpec, composeSpec, nil, command[0], command[1:]...)
 		})
 	})
 	verifyResult := VerifyActivityResult{Result: result, Attempts: withInherited(inherited, attempts)}
@@ -382,7 +382,7 @@ func (a *Activities) runFullSuiteVerifyActivity(ctx context.Context, input RunWo
 			return a.runSandboxWithRetries(ctx, input, logPath, a.verifyMaxAttemptsFor(input), before, after,
 				// nil, for the same reason canonical verification passes
 				// nil: the full-suite gate never calls a model.
-				nil, registrySpec, composeSpec, nil, nil, command[0], command[1:]...)
+				nil, registrySpec, composeSpec, nil, command[0], command[1:]...)
 		})
 	})
 	fullSuiteResult := VerifyActivityResult{Result: result, Attempts: withInherited(inherited, attempts)}
@@ -552,7 +552,7 @@ func (a *Activities) RunNamedGateActivity(ctx context.Context, input RepoGateAct
 			return a.runSandboxWithRetries(ctx, input.RunWorkflowInput, logPath, a.verifyMaxAttemptsFor(input.RunWorkflowInput), before, after,
 				// nil, for the same reason canonical verification passes
 				// nil: a repository gate never calls a model.
-				nil, registrySpec, composeSpec, nil, nil, command[0], command[1:]...)
+				nil, registrySpec, composeSpec, nil, command[0], command[1:]...)
 		})
 	})
 

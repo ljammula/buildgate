@@ -461,8 +461,7 @@ type RunWorkflowInput struct {
 	Thinking string `json:"thinking,omitempty"`
 	// Harness is roles.execution's resolved coding-agent harness (a
 	// internal/harness registry name), passed to build_app.py's own --harness
-	// by RunBuildActivity (buildActivityArgs) and selecting the build worker's
-	// environment (harness.Descriptor.WorkerEnv). Resolved once by the
+	// by RunBuildActivity (buildActivityArgs). Resolved once by the
 	// submitting process, carried per execution and never a Worker default,
 	// exactly like Thinking above.
 	Harness string `json:"harness,omitempty"`

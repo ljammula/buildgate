@@ -11,7 +11,7 @@ func TestLookupDefaultsToPi(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Lookup(%q): %v", name, err)
 		}
-		if d.Name != Pi || d.Binary != "pi" || d.RequiresWorkerModel || len(d.WorkerEnv) != 0 {
+		if d.Name != Pi || d.Binary != "pi" || d.RequiresWorkerModel {
 			t.Fatalf("Lookup(%q) = %#v, want the plain Pi descriptor", name, d)
 		}
 	}
@@ -29,7 +29,7 @@ func TestLookupCodexDescriptor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Lookup: %v", err)
 	}
-	if d.Name != Codex || d.Binary != "codex" || !d.RequiresWorkerModel || len(d.WorkerEnv) != 0 {
+	if d.Name != Codex || d.Binary != "codex" || !d.RequiresWorkerModel {
 		t.Fatalf("Codex descriptor = %#v", d)
 	}
 	// Codex speaks only the Responses API.
@@ -48,7 +48,7 @@ func TestLookupCopilotDescriptor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Lookup: %v", err)
 	}
-	if d.Name != Copilot || d.Binary != "copilot" || !d.RequiresWorkerModel || len(d.WorkerEnv) != 0 {
+	if d.Name != Copilot || d.Binary != "copilot" || !d.RequiresWorkerModel {
 		t.Fatalf("Copilot descriptor = %#v", d)
 	}
 	for _, api := range []string{"openai-completions", "openai-responses", "anthropic-messages"} {
