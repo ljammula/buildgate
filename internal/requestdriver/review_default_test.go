@@ -41,18 +41,63 @@ func TestBuildTicketRunArgsTurnsTheReviewOffForASpecItsSubmissionApproved(t *tes
 }
 
 // markSpecApprovedBySubmission makes the request id one whose handed-over
-// spec its submission approved, as ApproveSpecByFactory records it, with no
-// plan_review opt-in (which a building fixture sets to drive that gate).
+// spec its submission approved, as ApproveSpecByFactory records it, and that
+// waited at no human gate: the building fixtures reach building through
+// spec_review and plan_review, so those History entries are replaced by the
+// factory's own approvals, and their plan_review opt-in is cleared.
 func markSpecApprovedBySubmission(t *testing.T, dataDir, id string) {
 	t.Helper()
 	r := requestdrivertest.LoadRequest(t, dataDir, id)
 	r.SpecImported, r.PlanReview = true, false
-	r.History = append(r.History, request.Transition{From: request.StateSpecDrafting, To: request.StatePlanning, At: time.Now().UTC().Format(time.RFC3339Nano), By: "factory"})
+	at := time.Now().UTC().Format(time.RFC3339Nano)
+	history := []request.Transition{
+		{From: request.StateSpecDrafting, To: request.StatePlanning, At: at, By: "factory"},
+		{From: request.StatePlanning, To: request.StateBuilding, At: at, By: "factory"},
+	}
+	for _, h := range r.History {
+		if h.To != request.StateSpecReview && h.To != request.StatePlanReview && h.From != request.StateSpecReview && h.From != request.StatePlanReview && h.To != request.StatePlanning {
+			history = append(history, h)
+		}
+	}
+	r.History = history
 	if err := r.Save(dataDir); err != nil {
 		t.Fatal(err)
 	}
 	if !requestdrivertest.LoadRequest(t, dataDir, id).BuildsFromSpecApprovedBySubmission() {
 		t.Fatal("the fixture is not a request whose spec its submission approved")
+	}
+}
+
+// A request whose handed-over spec its submission approved but whose plan of
+// two tickets waited at plan_review for a person has had a human gate: its
+// builds forward no policy, so the review's default, on, applies.
+func TestABuildAfterPlanReviewKeepsTheReviewDefault(t *testing.T) {
+	dp := newFakeDeps(t)
+	dataDir, id := requestdrivertest.BuildingFixture(dp, t, 2)
+	r := requestdrivertest.LoadRequest(t, dataDir, id)
+	r.SpecImported, r.PlanReview = true, false
+	r.History = append([]request.Transition{{From: request.StateSpecDrafting, To: request.StatePlanning, At: time.Now().UTC().Format(time.RFC3339Nano), By: "factory"}}, r.History...)
+	if err := r.Save(dataDir); err != nil {
+		t.Fatal(err)
+	}
+	if requestdrivertest.LoadRequest(t, dataDir, id).BuildsFromSpecApprovedBySubmission() {
+		t.Fatal("a request whose plan waited at plan_review counts as having no human gate")
+	}
+	var builds [][]string
+	runner := func(_ context.Context, args []string, onReady func(*run.Run)) error {
+		builds = append(builds, args)
+		ticket := requestdrivertest.ArgValue(args, "-ticket")
+		onReady(&run.Run{ID: ticket, State: run.StateReady})
+		return (&run.Run{ID: ticket, Ticket: ticket, Project: "app", State: run.StateHalted}).Save(dataDir)
+	}
+	if err := requestdrivertest.DriveRequests(dp, context.Background(), dataDir, requestdriver.WorkerConfig{}, requestdrivertest.FailingSpecDraftRunner(t), requestdrivertest.FailingPlanTicketsRunner(t), runner); err != nil {
+		t.Fatal(err)
+	}
+	if len(builds) == 0 {
+		t.Fatal("no ticket build ran")
+	}
+	if got, ok := reviewPolicyArg(builds[0]); ok {
+		t.Errorf("-code-review-policy %q forwarded, want none", got)
 	}
 }
 

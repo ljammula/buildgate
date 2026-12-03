@@ -249,7 +249,8 @@ const (
 // means by "ready to merge": it is out of draft, its checks pass, no review
 // thread is open, no reviewer has requested changes, its head is the commit
 // the factory last built, the release decision for that build still allows
-// it, and that build's code review of the whole pull request diff passed.
+// it, and that build's code review of the whole pull request diff passed, or
+// was off by default for a request with no review gate (noted in Notes).
 // It is a statement for the person who merges, read from GitHub and the
 // run record at CheckedAt; nothing the factory does is conditioned on it,
 // and the factory never merges.
@@ -267,7 +268,8 @@ type MergeReadiness struct {
 	// (OnlyDraftBlocks) is merge-safe once a person marks it ready.
 	Draft bool `json:"draft,omitempty"`
 	// Notes are facts that do not block: a check that is not required and
-	// failed.
+	// failed, or a head build that ran no code review because it was off by
+	// default.
 	Notes []string `json:"notes,omitempty"`
 }
 
@@ -1201,24 +1203,29 @@ func (r *Request) SpecApprovedBySubmission(repoOptIn bool) bool {
 	return r.SpecAsHandedOver() && !r.PlanImported && !r.PlanReview && !repoOptIn
 }
 
-// BuildsFromSpecApprovedBySubmission reports whether r's tickets build from a
-// handed-over spec its submission approved, with no review gate a person asked
-// for: History records the factory's own spec approval (ApproveSpecByFactory,
-// which the driver calls only when the repository's .factory.yml did not opt
-// in to plan_review), the spec is still as handed over, no plan was handed
-// over, the request did not opt in (PlanReview), and no size or order refusal
-// sent it back to planning (SizeReplan). Such a request's builds run with the
-// code review off unless the operator set the policy.
+// BuildsFromSpecApprovedBySubmission reports whether r's tickets build with no
+// human gate at all: History records the factory's own spec approval
+// (ApproveSpecByFactory, which the driver calls only when the repository's
+// .factory.yml did not opt in to plan_review) and no wait at spec_review or
+// plan_review (a plan of several tickets, or one sent back, waits there), the
+// spec is still as handed over, no plan was handed over, the request did not
+// opt in (PlanReview), and no size or order refusal sent it back to planning
+// (SizeReplan). Such a request's builds run with the code review off unless
+// the operator set the policy.
 func (r *Request) BuildsFromSpecApprovedBySubmission() bool {
 	if !r.SpecAsHandedOver() || r.PlanImported || r.PlanReview || r.SizeReplan != nil {
 		return false
 	}
+	approvedBySubmission := false
 	for _, t := range r.History {
-		if t.From == StateSpecDrafting && t.To == StatePlanning && t.By == factoryActor {
-			return true
+		switch {
+		case t.To == StateSpecReview || t.To == StatePlanReview:
+			return false
+		case t.From == StateSpecDrafting && t.To == StatePlanning && t.By == factoryActor:
+			approvedBySubmission = true
 		}
 	}
-	return false
+	return approvedBySubmission
 }
 
 // PlanAsHandedOver is SpecAsHandedOver for the tickets: PlanImported, no

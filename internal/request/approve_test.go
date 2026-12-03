@@ -851,6 +851,10 @@ func TestOnlyASpecTheSubmissionApprovedBuildsWithNoReviewGate(t *testing.T) {
 		{"handed-over plan", func(r *Request) { r.PlanImported = true }},
 		{"size re-plan", func(r *Request) { r.SizeReplan = &SizeReplan{RunID: "run-1"} }},
 		{"drafted spec", func(r *Request) { r.SpecImported = false }},
+		{"plan waited at plan_review", func(r *Request) {
+			// A plan of several tickets waits there for a person.
+			r.History = append(r.History, Transition{From: StatePlanning, To: StatePlanReview, By: factoryActor, Reason: "plan drafted: 2 tickets"})
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

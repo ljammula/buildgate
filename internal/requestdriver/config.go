@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"buildgate/internal/codereview"
+	"buildgate/internal/request"
 	"buildgate/internal/requestsubmit"
 	"buildgate/internal/run"
 	"buildgate/internal/sandbox"
@@ -194,6 +195,15 @@ func joinInts(ns []int) string {
 		parts[i] = strconv.Itoa(n)
 	}
 	return strings.Join(parts, ",")
+}
+
+// reviewOffByDefault reports whether r's builds run with the code review off
+// by default: the operator set no policy (cfg.CodeReviewPolicyExplicit) and r
+// builds from a handed-over spec its submission approved, with no human gate
+// (request.BuildsFromSpecApprovedBySubmission). The merge-readiness check
+// reads it to tell that default from a review the operator turned off.
+func reviewOffByDefault(r *request.Request, cfg WorkerConfig) bool {
+	return !cfg.CodeReviewPolicyExplicit && r.BuildsFromSpecApprovedBySubmission()
 }
 
 func BuildTicketRunArgs(dataDir string, entry *QueueEntry, cfg WorkerConfig) []string {

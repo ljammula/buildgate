@@ -564,7 +564,7 @@ resume` reads the checks again. Around that:
 Every poll that finds no new thread also checks the pull request against
 the ready-to-merge bar ([STATUS.md § Ready to merge](STATUS.md#ready-to-merge))
 and records the result as the ticket's `merge_readiness` (`ready`,
-`checked_at`, `head_sha`, `blockers`). Nothing the factory does depends on
+`checked_at`, `head_sha`, `blockers`, `notes`). Nothing the factory does depends on
 it. It is cleared while a corrective round runs and once the pull request
 has merged.
 
@@ -2590,14 +2590,17 @@ one exception: every build of a request whose handed-over spec its submission
 approved runs with the review `off`. That is a `factoryd submit -spec-file`
 request with no `-plan-dir`, no `plan_review` (the request's flag, the session
 key, or `plan_review: true` in the repository's `.factory.yml`), no spec sent
-back since, and no size or order re-plan; its first build, corrective, advice
-and pull-request review rounds all run the same way. A drafted spec, a
-handed-over plan and any request a person reviewed before building keep the
-review on.
+back since, no size or order re-plan, and no wait at `plan_review` (a plan
+the factory could not approve itself waits there); its first build,
+corrective, advice and pull-request review rounds all run the same way. A
+drafted spec, a handed-over plan and any request a person reviewed before
+building keep the review on. Such a build meets the ready-to-merge bar
+without a review, and its readiness check notes that none ran; a review the
+operator turned off still keeps a build from meeting it.
 
 | Set | Every build runs the review as |
 |---|---|
-| Nothing | `required`; `off` for a request whose handed-over spec its submission approved |
+| Nothing | `required`; `off` for a request whose handed-over spec its submission approved and that waited at no review gate |
 | `code_review_policy` or `-code-review-policy` | The value set |
 
 `quickstart` writes no `code_review_policy`. A single-ticket run
