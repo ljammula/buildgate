@@ -195,8 +195,10 @@ func factorydCommand(t testing.TB, args ...string) *exec.Cmd {
 	if isTicketRun(args) {
 		args = append(append([]string{}, args...), "-temporal-address", sharedTemporalAddress(t))
 	}
-	if len(args) > 0 && strings.HasPrefix(args[0], "-") && slices.Contains(args, "-ticket") && !slices.Contains(args, "-code-review-policy") {
-		// The default policy is required, which needs a model relay these runs lack.
+	if len(args) > 0 && strings.HasPrefix(args[0], "-") && slices.Contains(args, "-ticket") && !slices.Contains(args, "-code-review-policy") && !slices.Contains(args, "-code-review-default") {
+		// The default policy is required, which needs a model relay these
+		// runs lack. A run given the worker's -code-review-default is left
+		// to resolve its policy as the worker's build would.
 		args = append(slices.Clone(args), "-code-review-policy", "off")
 	}
 	if len(args) > 0 && args[0] == "serve" && !slices.Contains(args, "-sandbox-worker-uid") {

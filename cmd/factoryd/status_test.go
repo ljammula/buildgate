@@ -911,6 +911,16 @@ func TestTicketSummaryMarksSafeToMergeInPRReview(t *testing.T) {
 			r.Tickets[0].MergeReadiness = &request.MergeReadiness{Blockers: []string{"it is stacked on an earlier ticket's pull request, which must merge first"}}
 		}, "1:stacked 2:stacked 3:stacked"},
 		{"approved bottom ticket", func(r *request.Request) { r.Tickets[0].PRState = "approved" }, "1:approved,ready-to-merge,safe-to-merge 2:stacked 3:stacked"},
+		{"ready with no AI code review (off by default)", func(r *request.Request) {
+			r.Tickets[0].MergeReadiness = &request.MergeReadiness{Ready: true, NoReviewByDefault: true}
+		}, "1:ready,ready-to-merge,safe-to-merge,no-ai-review 2:stacked 3:stacked"},
+		{"draft with no AI code review, only blocker is the draft", func(r *request.Request) {
+			r.Tickets[0].PRState = "draft"
+			r.Tickets[0].MergeReadiness = &request.MergeReadiness{Draft: true, NoReviewByDefault: true, Blockers: []string{"it is still a draft"}}
+		}, "1:draft,safe-to-merge,no-ai-review 2:stacked 3:stacked"},
+		{"not ready, no AI code review: no tag", func(r *request.Request) {
+			r.Tickets[0].MergeReadiness = &request.MergeReadiness{NoReviewByDefault: true, Blockers: []string{"its checks are pending or failing"}}
+		}, "1:ready 2:stacked 3:stacked"},
 		{"draft bottom ticket, no passing check", func(r *request.Request) { r.Tickets[0].PRState, r.Tickets[0].MergeReadiness = "draft", nil }, "1:draft 2:stacked 3:stacked"},
 		{"round in flight (no readiness check)", func(r *request.Request) { r.Tickets[0].MergeReadiness = nil }, "1:ready 2:stacked 3:stacked"},
 		{"restack in flight", func(r *request.Request) { r.Tickets[1].Restack = &request.TicketRestack{} }, "1:ready,ready-to-merge 2:stacked 3:stacked"},

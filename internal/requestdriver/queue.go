@@ -68,11 +68,11 @@ type QueueEntry struct {
 	// NoTicketScope means this ticket is the approved spec itself, so a
 	// header-shaped line in its prose is not a ticket file list.
 	NoTicketScope bool `json:"no_ticket_scope,omitempty"`
-	// ReviewOffByDefault is forwarded as -code-review-policy off when the
-	// operator set no policy (WorkerConfig.CodeReviewPolicyExplicit): the
-	// ticket's request builds from a handed-over spec its submission approved
-	// (request.BuildsFromSpecApprovedBySubmission). Every build of the ticket
-	// carries the same value.
+	// ReviewOffByDefault is forwarded as -code-review-default off when the
+	// worker set no policy (WorkerConfig.CodeReviewPolicyExplicit): the
+	// ticket's request waited at no human gate
+	// (request.BuildsFromSpecApprovedBySubmission). The build itself decides,
+	// and records, whether that default applies.
 	ReviewOffByDefault bool `json:"review_off_by_default,omitempty"`
 	// OrderGroup is the 1-based pr_order group of a carved ticket: every build
 	// of it is told (-order-group), so a result that changes a file of

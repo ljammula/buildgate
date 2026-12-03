@@ -127,3 +127,53 @@ func TestRunMainWithReadyRequiredCodeReviewPolicyHaltsWithNoRelayConfigured(t *t
 		}
 	}
 }
+
+// The worker's -code-review-default off applies when nothing else sets the
+// policy: the run records no code_review gate and that its review was off by
+// default. A code_review_policy in the session config the build itself loads
+// wins, so a key added while the worker runs reaches the next build: here
+// `required`, which halts for want of a review route, and the run records
+// no default. The operator's own -code-review-policy off wins as well, and is
+// not recorded as the default.
+func TestIntegrationCodeReviewDefaultAppliesOnlyWhenNothingSetsThePolicy(t *testing.T) {
+	spec := "# fixture spec\nTests-Required: no -- integration fixture doesn't exercise tests_red_on_base\n"
+	t.Run("nothing set", func(t *testing.T) {
+		ws := newFixtureRepo(t)
+		r := runFactorydWithSpecAndFlags(t, ws, "commit", "true", spec, "30s", nil, []string{"-code-review-default", "off"})
+		if r.State != run.StateAccepted || !r.CodeReviewOffByDefault {
+			t.Fatalf("state %q, off by default %v; want accepted with the review off by default", r.State, r.CodeReviewOffByDefault)
+		}
+		for _, g := range r.GateResults {
+			if g.Check == "code_review" {
+				t.Errorf("GateResults = %+v, want no code_review gate", r.GateResults)
+			}
+		}
+	})
+	t.Run("session config sets required", func(t *testing.T) {
+		ws := newFixtureRepo(t)
+		// The package's session config (sandbox_docker and the worker uid),
+		// with the key added as an operator would while the worker runs.
+		base, err := os.ReadFile(filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "factoryd", "config.yml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		config := filepath.Join(t.TempDir(), "config.yml")
+		if err := os.WriteFile(config, append(base, "code_review_policy: required\n"...), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r := runFactorydWithSpecAndFlags(t, ws, "commit", "true", spec, "30s", nil, []string{"-config", config, "-code-review-default", "off"})
+		if r.CodeReviewOffByDefault {
+			t.Error("recorded the review as off by default; the session config set required")
+		}
+		if r.State != run.StateHalted || !strings.Contains(r.HaltError, "code review needs model access") {
+			t.Errorf("state %q, halt %q; want the required review's halt with no review route", r.State, r.HaltError)
+		}
+	})
+	t.Run("operator's flag sets off", func(t *testing.T) {
+		ws := newFixtureRepo(t)
+		r := runFactorydWithSpecAndFlags(t, ws, "commit", "true", spec, "30s", nil, []string{"-code-review-policy", "off", "-code-review-default", "off"})
+		if r.State != run.StateAccepted || r.CodeReviewOffByDefault {
+			t.Errorf("state %q, off by default %v; want accepted, not recorded as the default", r.State, r.CodeReviewOffByDefault)
+		}
+	})
+}

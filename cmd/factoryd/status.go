@@ -209,7 +209,14 @@ func requestTicketPRSummary(r *request.Request) string {
 		if t.MergeReadiness != nil && t.MergeReadiness.Ready {
 			state += ",ready-to-merge"
 		}
-		state += ticketMergeMark(r, t, lowest)
+		mark := ticketMergeMark(r, t, lowest)
+		state += mark
+		// A pull request that meets the bar, or is marked safe to merge, with
+		// no AI code review behind it (off by default for a request with no
+		// review gate): no model read its diff.
+		if mr := t.MergeReadiness; mr != nil && mr.NoReviewByDefault && (mr.Ready || mark != "") {
+			state += ",no-ai-review"
+		}
 		parts = append(parts, fmt.Sprintf("%d:%s", t.Index, state))
 	}
 	return strings.Join(parts, " ")

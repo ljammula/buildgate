@@ -575,7 +575,9 @@ check passed or its only blocker is the draft state (the PR stays a
 draft when the factory has not marked it ready: its release decision did not
 allow it, or `gh pr ready` failed; the operator then marks it ready and
 merges), its base is not another ticket's branch, and no ticket of the request
-has a restack or advice round in flight. The check is cleared and saved
+has a restack or advice round in flight. `,no-ai-review` follows either
+mark when the head build ran no AI code review because it was off by default:
+no model read that diff. The check is cleared and saved
 before a review or CI round's build starts. Anything since the last poll (a
 new thread, a push, a check result) is not visible to `status`. While a later
 ticket builds, `status` shows an earlier ticket's merge or close within one PR
@@ -2596,10 +2598,13 @@ corrective, advice and pull-request review rounds all run the same way. A
 drafted spec, a handed-over plan and any request a person reviewed before
 building keep the review on. Such a build meets the ready-to-merge bar
 without a review, and what says it is ready to merge says no review ran; a
-review the operator turned off still keeps a build from meeting it. The
-readiness check reads the worker's config at each poll, not at build time, so
-setting `code_review_policy` after such a build (and restarting the worker)
-makes its missing review count as turned off by the operator.
+review the operator turned off still keeps a build from meeting it. Each build
+decides this at its start, from the session config it loads itself (a
+`code_review_policy` added while the worker runs reaches the next build), and
+records on its run whether its review was off by default; the readiness check
+reads only that record. A config an earlier `quickstart` wrote carries
+`code_review_policy: required`, which counts as set: delete the line to get
+this default.
 
 | Set | Every build runs the review as |
 |---|---|

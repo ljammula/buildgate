@@ -2,6 +2,8 @@ package requestdriver_test
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,30 +15,33 @@ import (
 	"buildgate/internal/run"
 )
 
-// reviewPolicyArg is the -code-review-policy value args carry, and whether
-// they carry the flag at all.
-func reviewPolicyArg(args []string) (string, bool) {
-	return requestdrivertest.ArgValue(args, "-code-review-policy"), requestdrivertest.HasFlag(args, "-code-review-policy")
-}
-
-// TestBuildTicketRunArgsTurnsTheReviewOffForASpecItsSubmissionApproved: an
-// entry of a request built from a handed-over spec its submission approved
-// runs with the review off when the operator set no policy, and with the
-// operator's policy, once, when they did.
-func TestBuildTicketRunArgsTurnsTheReviewOffForASpecItsSubmissionApproved(t *testing.T) {
-	entry := &requestdriver.QueueEntry{ID: "t1", Workspace: "/repo", SpecPath: "/repo/spec.md", VerifyCommand: "make verify", ReviewOffByDefault: true}
-	if got, ok := reviewPolicyArg(requestdriver.BuildTicketRunArgs("data", entry, requestdriver.WorkerConfig{})); !ok || got != codereview.PolicyOff {
-		t.Errorf("no policy set: -code-review-policy = %q (present %v), want off", got, ok)
-	}
-	args := requestdriver.BuildTicketRunArgs("data", entry, requestdriver.WorkerConfig{CodeReviewPolicy: codereview.PolicyRequired, CodeReviewPolicyExplicit: true})
-	n := 0
-	for _, a := range args {
-		if a == "-code-review-policy" {
-			n++
+// reviewArgs is every code-review flag args carry, with its value, in order:
+// "" when there is none.
+func reviewArgs(args []string) string {
+	var out []string
+	for i, a := range args {
+		if (a == "-code-review-policy" || a == "-code-review-default") && i+1 < len(args) {
+			out = append(out, a+" "+args[i+1])
 		}
 	}
-	if got, _ := reviewPolicyArg(args); n != 1 || got != codereview.PolicyRequired {
-		t.Errorf("policy set: args = %v, want one -code-review-policy required", args)
+	return strings.Join(out, " ")
+}
+
+const defaultOff = "-code-review-default off"
+
+// TestBuildTicketRunArgsTurnsTheReviewOffForASpecItsSubmissionApproved: an
+// entry of a request that waited at no human gate asks its build for the
+// review off by default when the worker set no policy (the build applies it
+// only if its own session config sets none), and carries the operator's
+// policy alone when they set one.
+func TestBuildTicketRunArgsTurnsTheReviewOffForASpecItsSubmissionApproved(t *testing.T) {
+	entry := &requestdriver.QueueEntry{ID: "t1", Workspace: "/repo", SpecPath: "/repo/spec.md", VerifyCommand: "make verify", ReviewOffByDefault: true}
+	if got := reviewArgs(requestdriver.BuildTicketRunArgs("data", entry, requestdriver.WorkerConfig{})); got != defaultOff {
+		t.Errorf("no policy set: review args %q, want %q", got, defaultOff)
+	}
+	args := requestdriver.BuildTicketRunArgs("data", entry, requestdriver.WorkerConfig{CodeReviewPolicy: codereview.PolicyRequired, CodeReviewPolicyExplicit: true})
+	if got := reviewArgs(args); got != "-code-review-policy required" {
+		t.Errorf("policy set: review args %q, want -code-review-policy required alone", got)
 	}
 }
 
@@ -96,8 +101,8 @@ func TestABuildAfterPlanReviewKeepsTheReviewDefault(t *testing.T) {
 	if len(builds) == 0 {
 		t.Fatal("no ticket build ran")
 	}
-	if got, ok := reviewPolicyArg(builds[0]); ok {
-		t.Errorf("-code-review-policy %q forwarded, want none", got)
+	if got := reviewArgs(builds[0]); got != "" {
+		t.Errorf("review args %q forwarded, want none", got)
 	}
 }
 
@@ -107,13 +112,13 @@ func TestABuildAfterPlanReviewKeepsTheReviewDefault(t *testing.T) {
 // the build's default, the review on, applies. A set policy wins either way.
 func TestTheFirstBuildOfASpecItsSubmissionApprovedRunsWithTheReviewOff(t *testing.T) {
 	cases := []struct {
-		name       string
-		optIn      string // "", "request" or "repository"
-		cfg        requestdriver.WorkerConfig
-		wantPolicy string // "" for no flag
+		name     string
+		optIn    string // "", "request" or "repository"
+		cfg      requestdriver.WorkerConfig
+		wantArgs string // reviewArgs of the first build
 	}{
-		{"approved by its submission", "", requestdriver.WorkerConfig{}, codereview.PolicyOff},
-		{"approved by its submission, policy set", "", requestdriver.WorkerConfig{CodeReviewPolicy: codereview.PolicyAdvisory, CodeReviewPolicyExplicit: true}, codereview.PolicyAdvisory},
+		{"approved by its submission", "", requestdriver.WorkerConfig{}, defaultOff},
+		{"approved by its submission, policy set", "", requestdriver.WorkerConfig{CodeReviewPolicy: codereview.PolicyAdvisory, CodeReviewPolicyExplicit: true}, "-code-review-policy advisory"},
 		{"request plan_review", "request", requestdriver.WorkerConfig{}, ""},
 		{"repository plan_review", "repository", requestdriver.WorkerConfig{}, ""},
 	}
@@ -153,13 +158,8 @@ func TestTheFirstBuildOfASpecItsSubmissionApprovedRunsWithTheReviewOff(t *testin
 				got := requestdrivertest.LoadRequest(t, dataDir, r.ID)
 				t.Fatalf("no ticket build ran: state %q (%s)", got.State, got.Error)
 			}
-			got, ok := reviewPolicyArg(builds[0])
-			if tc.wantPolicy == "" {
-				if ok {
-					t.Errorf("-code-review-policy %q forwarded, want none", got)
-				}
-			} else if got != tc.wantPolicy {
-				t.Errorf("-code-review-policy = %q (present %v), want %q", got, ok, tc.wantPolicy)
+			if got := reviewArgs(builds[0]); got != tc.wantArgs {
+				t.Errorf("review args %q, want %q", got, tc.wantArgs)
 			}
 		})
 	}
@@ -179,8 +179,8 @@ func TestAnAdviceRoundOfASpecItsSubmissionApprovedRunsWithTheReviewOff(t *testin
 		t.Fatalf("builds = %d, advice round args %v; want one build and one advice round", len(f.buildArgs), *lastArgs)
 	}
 	for name, args := range map[string][]string{"first build": f.buildArgs[0], "advice round": *lastArgs} {
-		if got, ok := reviewPolicyArg(args); got != codereview.PolicyOff {
-			t.Errorf("%s: -code-review-policy = %q (present %v), want off", name, got, ok)
+		if got := reviewArgs(args); got != defaultOff {
+			t.Errorf("%s: review args %q, want %q", name, got, defaultOff)
 		}
 	}
 }
@@ -212,12 +212,63 @@ func TestAPRReviewRoundOfASpecItsSubmissionApprovedRunsWithTheReviewOff(t *testi
 		if len(builds) == 0 {
 			t.Fatalf("approved by submission %v: the comment started no round", approvedBySubmission)
 		}
-		got, ok := reviewPolicyArg(builds[0])
-		if approvedBySubmission && got != codereview.PolicyOff {
-			t.Errorf("approved by submission: -code-review-policy = %q (present %v), want off", got, ok)
+		got := reviewArgs(builds[0])
+		if approvedBySubmission && got != defaultOff {
+			t.Errorf("approved by submission: review args %q, want %q", got, defaultOff)
 		}
-		if !approvedBySubmission && ok {
-			t.Errorf("a person's approval: -code-review-policy %q forwarded, want none", got)
+		if !approvedBySubmission && got != "" {
+			t.Errorf("a person's approval: review args %q forwarded, want none", got)
 		}
+	}
+}
+
+// A check corrective round after the first build of a request that waited at
+// no human gate asks for the review off by default, as the first build did.
+func TestACorrectiveRoundOfASpecItsSubmissionApprovedAsksForTheReviewOff(t *testing.T) {
+	dp := newFakeDeps(t)
+	dataDir, id := requestdrivertest.BuildingFixture(dp, t, 1)
+	markSpecApprovedBySubmission(t, dataDir, id)
+	branch := "factoryd/" + id + "-001"
+	baseSHA, resultSHA := fmt.Sprintf("%040d", 1), fmt.Sprintf("%040d", 2)
+	var first []string
+	quarantined := checkQuarantinedBuildRunner(t, dataDir, branch, baseSHA, resultSHA, "repo-lint")
+	buildRunner := func(ctx context.Context, args []string, onReady func(*run.Run)) error {
+		first = args
+		return quarantined(ctx, args, onReady)
+	}
+	calls, lastArgs := requestdrivertest.StubReviewCorrectiveRunner(&dp.runTicketFn, t, dataDir, func(dataDir, roundRunID string) *run.Run {
+		return &run.Run{ID: roundRunID, State: run.StateAccepted, Branch: branch, PullRequestURL: "https://github.com/acme/app/pull/7"}
+	})
+	cfg := requestdriver.WorkerConfig{ReviewCorrectiveRounds: 1, OpenPullRequest: true}
+	if err := requestdrivertest.DriveRequests(dp, context.Background(), dataDir, cfg, requestdrivertest.FailingSpecDraftRunner(t), requestdrivertest.FailingPlanTicketsRunner(t), buildRunner); err != nil {
+		t.Fatalf("driveRequests: %v", err)
+	}
+	if *calls != 1 {
+		t.Fatalf("corrective rounds = %d, want 1", *calls)
+	}
+	for name, args := range map[string][]string{"first build": first, "corrective round": *lastArgs} {
+		if got := reviewArgs(args); got != defaultOff {
+			t.Errorf("%s: review args %q, want %q", name, got, defaultOff)
+		}
+	}
+}
+
+// An advice round whose own build ran no code review leaves a comment that
+// says so, never "a fresh review", read from the round's own run record.
+func TestAnAdviceRoundWithNoReviewSaysItRanNone(t *testing.T) {
+	f := newAdviceFixture(t, adviceFindings)
+	requestdrivertest.StubReviewCorrectiveRunner(&f.dp.runTicketFn, t, f.dataDir, func(dataDir, id string) *run.Run {
+		rr := f.adviceRun(t, id, run.StateAccepted, true)
+		rr.CodeReview = nil
+		return rr
+	})
+	if err := f.drive(t, context.Background(), f.buildRunner); err != nil {
+		t.Fatalf("drive: %v", err)
+	}
+	if len(f.comments) != 1 {
+		t.Fatalf("comments = %d, want one after the push", len(f.comments))
+	}
+	if c := f.comments[0]; strings.Contains(c, "fresh review") || !strings.Contains(c, "ran no AI code review") {
+		t.Errorf("the comment claims a review the round did not run:\n%s", c)
 	}
 }

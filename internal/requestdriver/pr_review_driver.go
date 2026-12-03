@@ -559,7 +559,7 @@ func pollTicketPR(dp Deps, ctx context.Context, dataDir string, r *request.Reque
 		return false, err
 	}
 
-	return false, advancePRReadyOrApproved(dp, ctx, dataDir, r, ticket, state, reviewOffByDefault(r, cfg), now)
+	return false, advancePRReadyOrApproved(dp, ctx, dataDir, r, ticket, state, now)
 }
 
 // MemoryRequestReviewReply is what a trusted reviewer's comment on a memory
@@ -745,7 +745,7 @@ func decisionStillAllows(dataDir, runID string) (bool, error) {
 // CI configured must not block a PR from ever leaving draft or ever
 // advancing on approval. A pending/failing check (checksPassing != nil,
 // false) does block both.
-func advancePRReadyOrApproved(dp Deps, ctx context.Context, dataDir string, r *request.Request, ticket *request.Ticket, state forge.ReviewState, reviewOffByDefault bool, now time.Time) error {
+func advancePRReadyOrApproved(dp Deps, ctx context.Context, dataDir string, r *request.Request, ticket *request.Ticket, state forge.ReviewState, now time.Time) error {
 	checksOK := state.ChecksPassing == nil || *state.ChecksPassing
 	if state.IsDraft && r.StackedOnAnotherTicket(ticket, state.BaseRefName) {
 		// A stacked draft stays draft -- reviewers can still approve it
@@ -874,7 +874,7 @@ func advancePRReadyOrApproved(dp Deps, ctx context.Context, dataDir string, r *r
 	// `ticket.PRState = "approved"`/`continueAfterPRApproval` starting the
 	// next ticket, even though it visibly blocks readiness (found via
 	// review, GitHub Codex App, PR #154 round 2).
-	ticket.MergeReadiness = checkMergeReadiness(dataDir, ticket, state, reviewOffByDefault, now)
+	ticket.MergeReadiness = checkMergeReadiness(dataDir, ticket, state, now)
 	notifyPullRequestWaiting(dp, dataDir, r, ticket, now)
 	if state.ApprovedOnCurrentHead() && len(state.BlocksReadyThreads) == 0 {
 		ticket.PRState = "approved"
@@ -902,10 +902,11 @@ func advancePRReadyOrApproved(dp Deps, ctx context.Context, dataDir string, r *r
 // factory did not build (someone pushed to the branch) has no such review,
 // and neither has a run built with code review off: both are blockers, not
 // passes, except that a run whose review was off only by the default of a
-// request with no human gate (reviewOffByDefault) meets the bar without one,
-// recorded as MergeReadiness.NoReviewByDefault.
+// request with no human gate, as that build recorded at its start
+// (run.Run.CodeReviewOffByDefault), meets the bar without one, recorded as
+// MergeReadiness.NoReviewByDefault.
 // A repository with no checks configured has none failing.
-func checkMergeReadiness(dataDir string, ticket *request.Ticket, state forge.ReviewState, reviewOffByDefault bool, now time.Time) *request.MergeReadiness {
+func checkMergeReadiness(dataDir string, ticket *request.Ticket, state forge.ReviewState, now time.Time) *request.MergeReadiness {
 	var blockers []string
 	draft := false
 	switch {
@@ -924,7 +925,7 @@ func checkMergeReadiness(dataDir string, ticket *request.Ticket, state forge.Rev
 	if state.ReviewDecision == forge.ReviewDecisionChangesRequested {
 		blockers = append(blockers, "a reviewer requested changes")
 	}
-	headBlockers, noReview := headReviewBlockers(dataDir, ticket.PRHeadRunID(), state.HeadSHA, reviewOffByDefault)
+	headBlockers, noReview := headReviewBlockers(dataDir, ticket.PRHeadRunID(), state.HeadSHA)
 	blockers = append(blockers, headBlockers...)
 	ciBlockers, notes := ciReadiness(state)
 	blockers = append(blockers, ciBlockers...)
@@ -942,11 +943,11 @@ func checkMergeReadiness(dataDir string, ticket *request.Ticket, state forge.Rev
 // headReviewBlockers is checkMergeReadiness's half about the build behind
 // the pull request's head: headRunID must be an accepted run whose result
 // is headSHA, whose release decision still allows it, and whose code_review
-// gate ran and passed. With reviewOffByDefault, a run with no code_review gate
-// is not a blocker (noReview reports it): its review was off by the request's
-// default, not by the operator's choice; a review that ran must still have
-// passed.
-func headReviewBlockers(dataDir, headRunID, headSHA string, reviewOffByDefault bool) (blockers []string, noReview bool) {
+// gate ran and passed. A run with no code_review gate that recorded its
+// review as off by default (run.Run.CodeReviewOffByDefault) is not a blocker
+// (noReview reports it); one the operator turned off is. A review that ran
+// must still have passed.
+func headReviewBlockers(dataDir, headRunID, headSHA string) (blockers []string, noReview bool) {
 	loaded, err := run.Load(dataDir, headRunID)
 	if err != nil {
 		return []string{fmt.Sprintf("the run behind its head (%s) could not be read", headRunID)}, false
@@ -971,7 +972,7 @@ func headReviewBlockers(dataDir, headRunID, headSHA string, reviewOffByDefault b
 		}
 	}
 	switch {
-	case !reviewed && reviewOffByDefault:
+	case !reviewed && loaded.CodeReviewOffByDefault:
 		noReview = true
 	case !reviewed:
 		blockers = append(blockers, fmt.Sprintf("run %s has no code review of the whole diff on record (code review was off)", headRunID))

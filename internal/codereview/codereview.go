@@ -32,9 +32,10 @@ const (
 
 // DefaultPolicy is the policy a build uses when the operator chose none: the
 // default of the -code-review-policy flags of worker and of a single-ticket
-// run. The one exception is a request's ticket built from a handed-over spec
-// its submission approved, which the worker runs with PolicyOff
-// (requestdriver.BuildTicketRunArgs). It is the configuration the review
+// run. The one exception is a request's ticket built with no human gate on
+// the way, for which the worker asks its build for PolicyOff
+// (requestdriver.BuildTicketRunArgs), applied when nothing else sets the
+// policy. It is the configuration the review
 // advice rounds were measured with; with PolicyOff no review runs, so no
 // review finding starts one.
 const DefaultPolicy = PolicyRequired

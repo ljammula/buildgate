@@ -77,25 +77,29 @@ func TestPRPollChecksTheReadyToMergeBar(t *testing.T) {
 		deny      bool
 		wantReady bool
 		wantBlock []string
-		// fastPath makes the request one whose handed-over spec its
-		// submission approved, with no human gate; cfg is the worker's.
-		fastPath bool
-		cfg      requestdriver.WorkerConfig
+		// fastPath makes the request one that waited at no human gate;
+		// offByDefault is what the head build recorded at its start: its
+		// review off by the worker's default, not by the operator.
+		fastPath     bool
+		offByDefault bool
 	}{
-		{"everything in place", forge.ReviewState{State: "OPEN", ChecksPassing: &yes, HeadSHA: head}, []run.GateResult{reviewed}, false, true, nil, false, requestdriver.WorkerConfig{}},
-		{"no checks configured counts as none failing", forge.ReviewState{State: "OPEN", HeadSHA: head}, []run.GateResult{reviewed}, false, true, nil, false, requestdriver.WorkerConfig{}},
-		{"a draft that just went ready", forge.ReviewState{State: "OPEN", IsDraft: true, ChecksPassing: &yes, HeadSHA: head}, []run.GateResult{reviewed}, false, true, nil, false, requestdriver.WorkerConfig{}},
-		{"checks failing", forge.ReviewState{State: "OPEN", ChecksPassing: &no, HeadSHA: head}, []run.GateResult{reviewed}, false, false, []string{"its checks are pending or failing"}, false, requestdriver.WorkerConfig{}},
-		{"a draft with failing checks stays a draft", forge.ReviewState{State: "OPEN", IsDraft: true, ChecksPassing: &no, HeadSHA: head}, []run.GateResult{reviewed}, false, false, []string{"it is still a draft", "its checks are pending or failing"}, false, requestdriver.WorkerConfig{}},
-		{"an untrusted reviewer's open thread", forge.ReviewState{State: "OPEN", ChecksPassing: &yes, HeadSHA: head, BlocksReadyThreads: untrusted}, []run.GateResult{reviewed}, false, false, []string{"1 review thread(s) are open"}, false, requestdriver.WorkerConfig{}},
-		{"changes requested", forge.ReviewState{State: "OPEN", ChecksPassing: &yes, HeadSHA: head, ReviewDecision: forge.ReviewDecisionChangesRequested}, []run.GateResult{reviewed}, false, false, []string{"a reviewer requested changes"}, false, requestdriver.WorkerConfig{}},
-		{"someone pushed to the branch", forge.ReviewState{State: "OPEN", ChecksPassing: &yes, HeadSHA: "ffffffffffffffffffffffffffffffffffffffff"}, []run.GateResult{reviewed}, false, false, []string{"its head ffffffffffff is not the commit the factory last built and reviewed"}, false, requestdriver.WorkerConfig{}},
-		{"built with code review off", forge.ReviewState{State: "OPEN", ChecksPassing: &yes, HeadSHA: head}, nil, false, false, []string{"has no code review of the whole diff on record"}, false, requestdriver.WorkerConfig{}},
-		{"review off by the fast path's default", forge.ReviewState{State: "OPEN", ChecksPassing: &yes, HeadSHA: head}, nil, false, true, nil, true, requestdriver.WorkerConfig{}},
-		{"review turned off by the operator on the fast path", forge.ReviewState{State: "OPEN", ChecksPassing: &yes, HeadSHA: head}, nil, false, false, []string{"has no code review of the whole diff on record"}, true, requestdriver.WorkerConfig{CodeReviewPolicy: "off", CodeReviewPolicyExplicit: true}},
-		{"review turned on by the operator on the fast path", forge.ReviewState{State: "OPEN", ChecksPassing: &yes, HeadSHA: head}, []run.GateResult{reviewed}, false, true, nil, true, requestdriver.WorkerConfig{CodeReviewPolicy: "required", CodeReviewPolicyExplicit: true}},
-		{"a failed review on the fast path still blocks", forge.ReviewState{State: "OPEN", ChecksPassing: &yes, HeadSHA: head}, []run.GateResult{{Check: "code_review", Passed: false}}, false, false, []string{"the last code review of the whole diff did not pass"}, true, requestdriver.WorkerConfig{}},
-		{"release decision withdrawn", forge.ReviewState{State: "OPEN", ChecksPassing: &yes, HeadSHA: head}, []run.GateResult{reviewed}, true, false, []string{"the release decision for run run-1 does not allow it"}, false, requestdriver.WorkerConfig{}},
+		{"everything in place", forge.ReviewState{State: "OPEN", ChecksPassing: &yes, HeadSHA: head}, []run.GateResult{reviewed}, false, true, nil, false, false},
+		{"no checks configured counts as none failing", forge.ReviewState{State: "OPEN", HeadSHA: head}, []run.GateResult{reviewed}, false, true, nil, false, false},
+		{"a draft that just went ready", forge.ReviewState{State: "OPEN", IsDraft: true, ChecksPassing: &yes, HeadSHA: head}, []run.GateResult{reviewed}, false, true, nil, false, false},
+		{"checks failing", forge.ReviewState{State: "OPEN", ChecksPassing: &no, HeadSHA: head}, []run.GateResult{reviewed}, false, false, []string{"its checks are pending or failing"}, false, false},
+		{"a draft with failing checks stays a draft", forge.ReviewState{State: "OPEN", IsDraft: true, ChecksPassing: &no, HeadSHA: head}, []run.GateResult{reviewed}, false, false, []string{"it is still a draft", "its checks are pending or failing"}, false, false},
+		{"an untrusted reviewer's open thread", forge.ReviewState{State: "OPEN", ChecksPassing: &yes, HeadSHA: head, BlocksReadyThreads: untrusted}, []run.GateResult{reviewed}, false, false, []string{"1 review thread(s) are open"}, false, false},
+		{"changes requested", forge.ReviewState{State: "OPEN", ChecksPassing: &yes, HeadSHA: head, ReviewDecision: forge.ReviewDecisionChangesRequested}, []run.GateResult{reviewed}, false, false, []string{"a reviewer requested changes"}, false, false},
+		{"someone pushed to the branch", forge.ReviewState{State: "OPEN", ChecksPassing: &yes, HeadSHA: "ffffffffffffffffffffffffffffffffffffffff"}, []run.GateResult{reviewed}, false, false, []string{"its head ffffffffffff is not the commit the factory last built and reviewed"}, false, false},
+		{"built with code review off", forge.ReviewState{State: "OPEN", ChecksPassing: &yes, HeadSHA: head}, nil, false, false, []string{"has no code review of the whole diff on record"}, false, false},
+		{"review off by the fast path's default", forge.ReviewState{State: "OPEN", ChecksPassing: &yes, HeadSHA: head}, nil, false, true, nil, true, true},
+		// The build ran with the operator's code_review_policy: off; the key is
+		// gone from the config by the time of the poll, which reads only the
+		// record.
+		{"review the operator turned off, the key removed since", forge.ReviewState{State: "OPEN", ChecksPassing: &yes, HeadSHA: head}, nil, false, false, []string{"has no code review of the whole diff on record"}, true, false},
+		{"review turned on by the operator on the fast path", forge.ReviewState{State: "OPEN", ChecksPassing: &yes, HeadSHA: head}, []run.GateResult{reviewed}, false, true, nil, true, false},
+		{"a failed review on the fast path still blocks", forge.ReviewState{State: "OPEN", ChecksPassing: &yes, HeadSHA: head}, []run.GateResult{{Check: "code_review", Passed: false}}, false, false, []string{"the last code review of the whole diff did not pass"}, true, false},
+		{"release decision withdrawn", forge.ReviewState{State: "OPEN", ChecksPassing: &yes, HeadSHA: head}, []run.GateResult{reviewed}, true, false, []string{"the release decision for run run-1 does not allow it"}, false, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -109,6 +113,16 @@ func TestPRPollChecksTheReadyToMergeBar(t *testing.T) {
 				}
 			}
 			requestdrivertest.AcceptAndReview(t, dataDir, 1, tc.gates...)
+			if tc.offByDefault {
+				head, err := run.Load(dataDir, "run-1")
+				if err != nil {
+					t.Fatal(err)
+				}
+				head.CodeReviewOffByDefault = true
+				if err := head.Save(dataDir); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if tc.deny {
 				if err := release.SaveDecision(dataDir, release.Decision{RunID: "run-1", Project: "widget", Allowed: false, Evaluated: time.Now().UTC().Format(time.RFC3339)}); err != nil {
 					t.Fatal(err)
@@ -116,9 +130,7 @@ func TestPRPollChecksTheReadyToMergeBar(t *testing.T) {
 			}
 			stubPRReviewDeps(dp, t, tc.state, nil)
 			fakeForgeOf(dp).markPullRequestReadyFn = func(ctx context.Context, prURL string) error { return nil }
-			cfg := tc.cfg
-			cfg.PrPollInterval, cfg.MaxReviewRounds = time.Minute, 3
-			if err := requestdriver.AdvancePRReview(dp, context.Background(), dataDir, r, cfg, time.Now()); err != nil {
+			if err := requestdriver.AdvancePRReview(dp, context.Background(), dataDir, r, requestdriver.WorkerConfig{PrPollInterval: time.Minute, MaxReviewRounds: 3}, time.Now()); err != nil {
 				t.Fatal(err)
 			}
 			got := r.Tickets[0].MergeReadiness
@@ -136,7 +148,7 @@ func TestPRPollChecksTheReadyToMergeBar(t *testing.T) {
 					t.Errorf("blocker %d = %q, want it to say %q", i, got.Blockers[i], want)
 				}
 			}
-			wantNoReview := tc.fastPath && tc.gates == nil && tc.wantReady
+			wantNoReview := tc.offByDefault && tc.wantReady
 			if got.NoReviewByDefault != wantNoReview {
 				t.Errorf("NoReviewByDefault = %v, want %v", got.NoReviewByDefault, wantNoReview)
 			}

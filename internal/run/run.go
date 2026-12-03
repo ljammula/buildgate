@@ -1711,6 +1711,13 @@ type Run struct {
 	// (triage) is worked out from the same inputs the gate used.
 	ScopeUnapproved bool     `json:"scope_unapproved,omitempty"`
 	AllowedPaths    []string `json:"allowed_paths,omitempty"`
+	// CodeReviewOffByDefault is true when this build's code review was off
+	// only because the worker asked for it by default (a request that
+	// waited at no review gate) and the operator set no policy, as resolved
+	// by this build at its start. The merge-readiness check lets such a
+	// build meet the bar with no review; one the operator turned off does
+	// not.
+	CodeReviewOffByDefault bool `json:"code_review_off_by_default,omitempty"`
 	// TestsRedOnBase is the factory's proof for the tests_red_on_base gate:
 	// which changed test files it ran on the base and the result commits and
 	// what each run showed. Nil when the gate took no launches (an opt-out,

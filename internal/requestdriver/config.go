@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"buildgate/internal/codereview"
-	"buildgate/internal/request"
 	"buildgate/internal/requestsubmit"
 	"buildgate/internal/run"
 	"buildgate/internal/sandbox"
@@ -113,7 +112,7 @@ type WorkerConfig struct {
 	// holding worker's own literal default -- BuildTicketRunArgs must
 	// forward codeReviewPolicy to the drained entry's child
 	// `factoryd <run>` invocation only when this is true (when it is
-	// false, only an entry with ReviewOffByDefault gets a policy: off).
+	// false, only an entry with ReviewOffByDefault gets -code-review-default).
 	// Forwarding it
 	// unconditionally makes run_ticket.go's own flags.Visit-based "was
 	// this explicit" check see worker's default as if the operator had
@@ -197,15 +196,6 @@ func joinInts(ns []int) string {
 	return strings.Join(parts, ",")
 }
 
-// reviewOffByDefault reports whether r's builds run with the code review off
-// by default: the operator set no policy (cfg.CodeReviewPolicyExplicit) and r
-// builds from a handed-over spec its submission approved, with no human gate
-// (request.BuildsFromSpecApprovedBySubmission). The merge-readiness check
-// reads it to tell that default from a review the operator turned off.
-func reviewOffByDefault(r *request.Request, cfg WorkerConfig) bool {
-	return !cfg.CodeReviewPolicyExplicit && r.BuildsFromSpecApprovedBySubmission()
-}
-
 func BuildTicketRunArgs(dataDir string, entry *QueueEntry, cfg WorkerConfig) []string {
 	args := []string{
 		"-ticket", entry.ID,
@@ -218,15 +208,17 @@ func BuildTicketRunArgs(dataDir string, entry *QueueEntry, cfg WorkerConfig) []s
 	}
 	// -code-review-policy is forwarded when the operator actually chose it
 	// (CLI flag or session config), which always wins. Failing that, a
-	// ticket of a request built from a handed-over spec its submission
-	// approved runs with the review off (entry.ReviewOffByDefault); any other
-	// ticket omits the flag, so the child `factoryd <run>` invocation's own
-	// flag default resolves exactly as it would for a direct, unconfigured
-	// invocation.
+	// ticket of a request that waited at no human gate
+	// (entry.ReviewOffByDefault) gets -code-review-default off: the child
+	// applies it only when its own session config sets no
+	// code_review_policy either (a key added while this worker runs still
+	// wins), and records on the run that the review was off by default. Any
+	// other ticket omits both, so the child resolves its policy exactly as a
+	// direct, unconfigured invocation would.
 	if cfg.CodeReviewPolicyExplicit {
 		args = append(args, "-code-review-policy", cfg.CodeReviewPolicy)
 	} else if entry.ReviewOffByDefault {
-		args = append(args, "-code-review-policy", codereview.PolicyOff)
+		args = append(args, "-code-review-default", codereview.PolicyOff)
 	}
 	// entry.ExecutionHarness is the requester's own per-request execution-role
 	// harness pick (`factoryd submit -harness execution=<name>`); every other

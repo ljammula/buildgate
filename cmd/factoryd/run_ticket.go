@@ -259,6 +259,7 @@ type runFlags struct {
 	buildAppScript      *string
 	buildAppMaxAttempts *int
 	codeReviewPolicy    *string
+	codeReviewDefault   *string
 	maxRounds           *int
 	timeoutMinutes      *int
 	timeout             *time.Duration
@@ -328,6 +329,7 @@ func newRunFlags() (flags *flag.FlagSet, f runFlags) {
 	f.buildAppScript = flags.String("build-app-script", "", "build script to run instead of the one built into this binary")
 	f.buildAppMaxAttempts = flags.Int("build-app-max-attempts", sessionconfig.DefaultBuildAppMaxAttempts, "launches the build gets in total when a launch fails for an infrastructure reason")
 	f.codeReviewPolicy = flags.String("code-review-policy", codereview.DefaultPolicy, "AI code review after the other checks pass: off, advisory (findings recorded, never blocks) or required (a review that gives no verdict quarantines the run). Unset uses the session config's value")
+	f.codeReviewDefault = flags.String("code-review-default", "", "internal: the worker's code review policy for this build when neither -code-review-policy nor the session config sets one: off or empty")
 	f.maxRounds = flags.Int("max-rounds", requestdriver.DefaultMaxRounds, "most build rounds the coding agent gets")
 	f.timeoutMinutes = flags.Int("timeout-minutes", 45, "minutes the coding agent may run in one build round")
 	f.timeout = flags.Duration("timeout", 0, "time limit for the whole run; 0 means -timeout-minutes plus 5 minutes, plus the challenge's own time when the run may challenge")
@@ -400,16 +402,19 @@ func newRunFlags() (flags *flag.FlagSet, f runFlags) {
 // only is a local there.
 type ticketRun struct {
 	// dp is the external boundaries this call reaches.
-	dp                           *deps
-	flags                        *flag.FlagSet
-	rf                           runFlags
-	ticket                       *string
-	workspace                    *string
-	spec                         *string
-	buildAppInterpreter          *string
-	buildAppScript               *string
-	buildAppMaxAttempts          *int
-	codeReviewPolicy             *string
+	dp                  *deps
+	flags               *flag.FlagSet
+	rf                  runFlags
+	ticket              *string
+	workspace           *string
+	spec                *string
+	buildAppInterpreter *string
+	buildAppScript      *string
+	buildAppMaxAttempts *int
+	codeReviewPolicy    *string
+	// codeReviewOffByDefault is true when -code-review-default, not the
+	// operator, turned this build's code review off (resolveCodeReviewPolicy).
+	codeReviewOffByDefault       bool
 	maxRounds                    *int
 	timeoutMinutes               *int
 	timeout                      *time.Duration
@@ -780,6 +785,28 @@ func (tr *ticketRun) parseFlags() error {
 }
 
 // resolveRoutesAndDefaults resolves the execution and review routes, applies the project config's defaults and validates the sandbox settings.
+// resolveCodeReviewPolicy settles the build's code review policy: the
+// -code-review-policy flag, else the session config's code_review_policy
+// (read by this process, so a key added while the worker runs applies), else
+// the worker's -code-review-default for this build, else the flag's default.
+// Only the third records the review as off by default on the run, which the
+// merge-readiness check reads.
+func (tr *ticketRun) resolveCodeReviewPolicy() error {
+	def := *tr.rf.codeReviewDefault
+	if def != "" && def != codereview.PolicyOff {
+		return fmt.Errorf("-code-review-default must be off or empty, got %q", def)
+	}
+	switch {
+	case flagsWasVisited(tr.flags, "code-review-policy"):
+	case tr.settings.CodeReviewPolicy != "":
+		*tr.codeReviewPolicy = tr.settings.CodeReviewPolicy
+	case def != "":
+		*tr.codeReviewPolicy = def
+		tr.codeReviewOffByDefault = true
+	}
+	return nil
+}
+
 func (tr *ticketRun) resolveRoutesAndDefaults() error {
 	// -build-app-max-attempts/-verify-max-attempts fall back to settings
 	// (resolveSettings' own session config/sessionSettings
@@ -814,8 +841,8 @@ func (tr *ticketRun) resolveRoutesAndDefaults() error {
 	if !verifyMaxAttemptsExplicit {
 		*tr.verifyMaxAttempts = tr.settings.VerifyMaxAttempts
 	}
-	if tr.settings.CodeReviewPolicy != "" && !flagsWasVisited(tr.flags, "code-review-policy") {
-		*tr.codeReviewPolicy = tr.settings.CodeReviewPolicy
+	if err := tr.resolveCodeReviewPolicy(); err != nil {
+		return err
 	}
 	if err := tr.applyProjectDefaults(); err != nil {
 		return err
@@ -2238,14 +2265,15 @@ func (tr *ticketRun) createRunRecord() error {
 		// shares -- can read it directly instead of needing the local
 		// *openPullRequest flag variable threaded into a function that
 		// doesn't otherwise see it (found via Codex review, PR #64).
-		OpenPullRequest:     *tr.openPullRequest,
-		PRBudgetLines:       tr.settings.PRBudgetLines,
-		PRCloses:            *tr.prClosesIssue,
-		PRBase:              *tr.prBase,
-		TestsRequiredOptOut: tr.testsRequiredOptOut,
-		ScopeUnapproved:     tr.scopeUnapproved,
-		AllowedPaths:        tr.allowedPaths,
-		PROrder:             tr.runPROrder(),
+		OpenPullRequest:        *tr.openPullRequest,
+		PRBudgetLines:          tr.settings.PRBudgetLines,
+		PRCloses:               *tr.prClosesIssue,
+		PRBase:                 *tr.prBase,
+		TestsRequiredOptOut:    tr.testsRequiredOptOut,
+		CodeReviewOffByDefault: tr.codeReviewOffByDefault,
+		ScopeUnapproved:        tr.scopeUnapproved,
+		AllowedPaths:           tr.allowedPaths,
+		PROrder:                tr.runPROrder(),
 		// ReleasePolicy: persisted here, at run start, so a LATER
 		// reconciliation of this same run (Temporal reconcileReclaimedRun,
 		// or a worker-restart reclaim) can evaluate its release decision
