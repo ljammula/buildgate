@@ -355,7 +355,13 @@ func TestDoctorApproveOnboardingIsItsOwnFlag(t *testing.T) {
 // onboarding commit, the hash and HEAD.
 func approvedOnboarding(t *testing.T) (f *onboardingFixture, sha, hash, head string) {
 	t.Helper()
-	f = newOnboardingFixture(t, goRepoFiles)
+	return approvedOnboardingIn(t, goRepoFiles)
+}
+
+// approvedOnboardingIn is approvedOnboarding on a repository of files.
+func approvedOnboardingIn(t *testing.T, files map[string]string) (f *onboardingFixture, sha, hash, head string) {
+	t.Helper()
+	f = newOnboardingFixture(t, files)
 	setTestRouteKey(t, "REQUEST_JOB_ROLE_TEST_KEY", "sk-test")
 	writerDone := writeAgentsDraftAfterLaunch(t, f.runtime, onboardingTestAgents)
 	head = f.git("rev-parse", "HEAD")
@@ -384,6 +390,20 @@ func approvedOnboarding(t *testing.T) (f *onboardingFixture, sha, hash, head str
 		t.Fatalf("onboarding commit %q is not a child of HEAD %s", out.Commit, head)
 	}
 	return f, out.Commit, hash, head
+}
+
+// A repository whose own .gitignore lists AGENTS.md still gets the file the
+// operator approved committed.
+func TestOnboardingCommitsAnAgentsFileTheRepositoryIgnores(t *testing.T) {
+	files := map[string]string{".gitignore": "AGENTS.md\n"}
+	for name, body := range goRepoFiles {
+		files[name] = body
+	}
+	f, sha, _, head := approvedOnboardingIn(t, files)
+	changes := f.git("diff-tree", "-r", "--no-renames", "--name-status", head, sha)
+	if changes != "A\t.factory.yml\nA\tAGENTS.md" {
+		t.Errorf("the commit's tree changes:\n%s\nwant both candidate files added", changes)
+	}
 }
 
 func TestOnboardingCommitsExactlyTheApprovedFiles(t *testing.T) {

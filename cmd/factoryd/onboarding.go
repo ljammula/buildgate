@@ -662,7 +662,9 @@ func (o *onboarding) commitFiles(ctx context.Context, wt string, files []onboard
 		}
 		paths = append(paths, f.Path)
 	}
-	if _, err := o.git(ctx, wt, append([]string{"add", "--"}, paths...)...); err != nil {
+	// -f: a repository's own .gitignore may list a file onboarding writes
+	// (AGENTS.md); exactly these paths are staged, never a pattern.
+	if _, err := o.git(ctx, wt, append([]string{"add", "-f", "--"}, paths...)...); err != nil {
 		return "", err
 	}
 	if _, err := o.git(ctx, wt, "-c", "user.name="+name, "-c", "user.email="+email, "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", onboardingPRTitle); err != nil {
