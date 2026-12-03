@@ -209,12 +209,12 @@ func BuildTicketRunArgs(dataDir string, entry *QueueEntry, cfg WorkerConfig) []s
 	// -code-review-policy is forwarded when the operator actually chose it
 	// (CLI flag or session config), which always wins. Failing that, a
 	// ticket of a request that waited at no human gate
-	// (entry.ReviewOffByDefault) gets -code-review-default off: the child
-	// applies it only when its own session config sets no
-	// code_review_policy either (a key added while this worker runs still
-	// wins), and records on the run that the review was off by default. Any
-	// other ticket omits both, so the child resolves its policy exactly as a
-	// direct, unconfigured invocation would.
+	// (entry.ReviewOffByDefault) gets -code-review-default off: the build
+	// applies it only when nothing else sets its policy, and records on the
+	// run that the review was off by default. Any other ticket omits both, so
+	// the build resolves its policy exactly as a direct, unconfigured
+	// invocation would. cfg is the worker's start-time configuration: a
+	// changed code_review_policy takes effect when the worker restarts.
 	if cfg.CodeReviewPolicyExplicit {
 		args = append(args, "-code-review-policy", cfg.CodeReviewPolicy)
 	} else if entry.ReviewOffByDefault {

@@ -785,11 +785,13 @@ func (tr *ticketRun) parseFlags() error {
 }
 
 // resolveCodeReviewPolicy settles the build's code review policy: the
-// -code-review-policy flag, else the session config's code_review_policy
-// (read by this process, so a key added while the worker runs applies), else
-// the worker's -code-review-default for this build, else the flag's default.
-// Only the third records the review as off by default on the run, which the
-// merge-readiness check reads.
+// -code-review-policy flag, else the session settings' code_review_policy,
+// else the worker's -code-review-default for this build, else the flag's
+// default. Only the third records the review as off by default on the run,
+// which the merge-readiness check reads. A worker's build gets the settings
+// the worker started with, and a code_review_policy among them already
+// arrives as -code-review-policy, so under a worker a changed key takes effect
+// when the worker restarts; the settings case serves a single-ticket run.
 func (tr *ticketRun) resolveCodeReviewPolicy() error {
 	def := *tr.rf.codeReviewDefault
 	if def != "" && def != codereview.PolicyOff {

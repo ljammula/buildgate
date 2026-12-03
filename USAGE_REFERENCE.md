@@ -2599,12 +2599,12 @@ drafted spec, a handed-over plan and any request a person reviewed before
 building keep the review on. Such a build meets the ready-to-merge bar
 without a review, and what says it is ready to merge says no review ran; a
 review the operator turned off still keeps a build from meeting it. Each build
-decides this at its start, from the session config it loads itself (a
-`code_review_policy` added while the worker runs reaches the next build), and
-records on its run whether its review was off by default; the readiness check
-reads only that record. A config an earlier `quickstart` wrote carries
-`code_review_policy: required`, which counts as set: delete the line to get
-this default.
+records on its run whether its review was off by default, and the readiness
+check reads only that record. Like every other worker setting, adding or
+deleting `code_review_policy` takes effect when the worker restarts
+(`factoryd restart`). A config an earlier `quickstart` wrote carries
+`code_review_policy: required`, which counts as set: delete the line and
+restart the worker to get this default.
 
 | Set | Every build runs the review as |
 |---|---|
