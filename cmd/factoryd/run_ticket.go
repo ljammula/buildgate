@@ -784,7 +784,6 @@ func (tr *ticketRun) parseFlags() error {
 	return nil
 }
 
-// resolveRoutesAndDefaults resolves the execution and review routes, applies the project config's defaults and validates the sandbox settings.
 // resolveCodeReviewPolicy settles the build's code review policy: the
 // -code-review-policy flag, else the session config's code_review_policy
 // (read by this process, so a key added while the worker runs applies), else
@@ -807,6 +806,7 @@ func (tr *ticketRun) resolveCodeReviewPolicy() error {
 	return nil
 }
 
+// resolveRoutesAndDefaults resolves the execution and review routes, applies the project config's defaults and validates the sandbox settings.
 func (tr *ticketRun) resolveRoutesAndDefaults() error {
 	// -build-app-max-attempts/-verify-max-attempts fall back to settings
 	// (resolveSettings' own session config/sessionSettings
