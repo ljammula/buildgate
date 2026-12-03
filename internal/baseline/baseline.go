@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"buildgate/internal/policy"
 	"buildgate/internal/run"
@@ -256,6 +257,49 @@ func CreatedPaths(declared []string, exists func(path string) bool) []string {
 		}
 	}
 	return created
+}
+
+// TicketPaths lists the repository-relative file paths a ticket's text names
+// in single backticks, in first-seen order, without duplicates. A token
+// counts when it has no whitespace and none of ()[]{}*?<>"'=,:;$, does not
+// start with "/" or "-", has no ".." segment, and holds a "/" or a "." before
+// an extension letter. A leading "./" is dropped.
+//
+// It is read only to recognise a baseline failure as the ticket's own work
+// (a request built from a spec alone has no Allowed-Files list), so it makes
+// a baseline more permissive and never refuses anything: a stray token names
+// no path in the first error and changes nothing.
+func TicketPaths(ticket string) []string {
+	seen := map[string]bool{}
+	var paths []string
+	for _, m := range backtickToken.FindAllStringSubmatch(ticket, -1) {
+		token := strings.TrimPrefix(m[1], "./")
+		if !pathShaped(token) || seen[token] {
+			continue
+		}
+		seen[token] = true
+		paths = append(paths, token)
+	}
+	return paths
+}
+
+var backtickToken = regexp.MustCompile("`([^`\\n]+)`")
+
+func pathShaped(token string) bool {
+	if token == "" || strings.HasPrefix(token, "/") || strings.HasPrefix(token, "-") ||
+		strings.ContainsAny(token, " \t\r\n()[]{}*?<>\"'=,:;$") {
+		return false
+	}
+	for _, seg := range strings.Split(token, "/") {
+		if seg == ".." || seg == "" {
+			return false
+		}
+	}
+	if strings.Contains(token, "/") {
+		return true
+	}
+	i := strings.LastIndex(token, ".")
+	return i > 0 && i+1 < len(token) && unicode.IsLetter(rune(token[i+1]))
 }
 
 func parentDir(path string) string {
