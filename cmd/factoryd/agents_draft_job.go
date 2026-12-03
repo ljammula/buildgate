@@ -33,15 +33,15 @@ const (
 	// agentsDraftContainerProposalPath is where the model writes its
 	// factoryProposal, when one is asked for.
 	agentsDraftContainerProposalPath = "/workspace/" + agentsDraftScratchDirName + "/" + agentsDraftProposalName
-	// agentsDraftTimeoutMinutes is the model budget of the first drafting job,
-	// which explores the repository, writes AGENTS.md and runs the commands
-	// it proposes; a large repository's test suite alone can take several
-	// minutes. A setup agent's repair job is held to
-	// agentsRepairTimeoutMinutes inside the repair loop's own budget.
-	agentsDraftTimeoutMinutes  = 20
-	agentsRepairTimeoutMinutes = 10
-	agentsDraftMaxBytes        = 1 << 20
-	agentsDraftInterpreter     = "python3"
+	// agentsDraftTimeoutMinutes is the model budget of a drafting job, the
+	// first draft and each setup-agent repair alike: it explores the
+	// repository, writes AGENTS.md and runs the commands it proposes, and a
+	// large repository's test suite (a Maven reactor) alone can take several
+	// minutes. A repair is held to what is left of the repair loop's own
+	// budget when that is shorter.
+	agentsDraftTimeoutMinutes = 20
+	agentsDraftMaxBytes       = 1 << 20
+	agentsDraftInterpreter    = "python3"
 	// agentsDraftRepairFileName is the staged input that gives the setup
 	// agent the failed baseline check's record, at /inputs/run.
 	agentsDraftRepairFileName = "repair.json"
@@ -83,8 +83,8 @@ type agentsDraftJobInput struct {
 	// revision.
 	Repair *proposalRepair
 	// TimeoutMinutes, when positive, shortens the job's model budget below
-	// agentsDraftTimeoutMinutes (a repair job passes at most
-	// agentsRepairTimeoutMinutes).
+	// agentsDraftTimeoutMinutes (a repair job passes what is left of
+	// its loop's budget).
 	TimeoutMinutes int
 }
 

@@ -25,7 +25,7 @@ const (
 	onboardingLastRevisionName = projectconfig.FileName + ".last-revision"
 
 	onboardingRepairMaxTries      = 3
-	onboardingRepairBudget        = 15 * time.Minute
+	onboardingRepairBudget        = 45 * time.Minute
 	onboardingRepairBaselineFloor = 2 * time.Minute
 )
 
@@ -180,12 +180,12 @@ func (o *onboarding) repairUntilGreen(ctx context.Context, missing []string, sha
 	for try := 1; try <= onboardingRepairMaxTries; try++ {
 		o.repairLogs = append(o.repairLogs, failed.CheckDir)
 		if left() < onboardingRepairBaselineFloor {
-			return nil, "under 2 minutes of its 15-minute budget were left"
+			return nil, "under 2 minutes of its 45-minute budget were left"
 		}
 		if !o.dropFailedCommit(ctx, sha) {
 			return nil, o.removeFailedBranch(ctx, sha)
 		}
-		p, why := o.repairProposal(ctx, try, rev.current, failed, block, min(agentsRepairTimeoutMinutes, int(left()/time.Minute)))
+		p, why := o.repairProposal(ctx, try, rev.current, failed, block, min(agentsDraftTimeoutMinutes, int(left()/time.Minute)))
 		if p == nil {
 			return nil, why
 		}
@@ -202,7 +202,7 @@ func (o *onboarding) repairUntilGreen(ctx context.Context, missing []string, sha
 			return nil, "its revision's commit does not carry the approved sandbox: block"
 		}
 		if left() < onboardingRepairBaselineFloor {
-			return nil, "under 2 minutes of its 15-minute budget were left for another baseline check"
+			return nil, "under 2 minutes of its 45-minute budget were left for another baseline check"
 		}
 		fmt.Fprintf(o.w, "\nChecking the setup agent's revision %d in the sandbox on %s (no model call)...\n", try, sha[:12])
 		if o.baseline(sha, missing) == nil {

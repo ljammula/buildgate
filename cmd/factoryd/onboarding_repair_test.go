@@ -215,23 +215,26 @@ func TestOnboardingPullRequestNamesExcludedTests(t *testing.T) {
 	}
 }
 
-// TestOnboardingRepairStopsAtTheBudget: the setup agent's tries share 15
+// TestOnboardingRepairStopsAtTheBudget: the setup agent's tries share 45
 // minutes from the first failed check, on the clock dp gives; each job's
 // budget is what is left, and none starts when less than a minute is.
 func TestOnboardingRepairStopsAtTheBudget(t *testing.T) {
 	f, cfg := repairOnboarding(t, revisionA, revisionB, revisionC)
 	clock := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	fakeHostOf(f.dp).nowFn = func() time.Time { return clock }
-	f.onBaseline = func() { clock = clock.Add(8 * time.Minute) }
+	f.onBaseline = func() { clock = clock.Add(30 * time.Minute) }
 	f.scriptBaselines(false, false, false, false)
 	_, err := f.runInteractive(cfg, "y\n")
-	f.requireRepairStopped(err, "under 2 minutes of its 15-minute budget were left")
+	f.requireRepairStopped(err, "under 2 minutes of its 45-minute budget were left")
 	launches := f.repairLaunches()
 	if len(launches) != 2 || len(f.baseline) != 3 {
 		t.Fatalf("%d setup agent launches, %d checks; want 2 and 3", len(launches), len(f.baseline))
 	}
-	if second := strings.Join(launches[1].Command, " "); !strings.Contains(second, "--timeout-minutes 7") {
-		t.Errorf("second job = %s, want the 7 minutes left", second)
+	if first := strings.Join(launches[0].Command, " "); !strings.Contains(first, fmt.Sprintf("--timeout-minutes %d", agentsDraftTimeoutMinutes)) {
+		t.Errorf("first repair job = %s, want the first draft's %d minutes", first, agentsDraftTimeoutMinutes)
+	}
+	if second := strings.Join(launches[1].Command, " "); !strings.Contains(second, "--timeout-minutes 15") {
+		t.Errorf("second job = %s, want the 15 minutes left", second)
 	}
 }
 
