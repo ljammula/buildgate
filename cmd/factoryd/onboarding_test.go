@@ -256,13 +256,13 @@ func TestOnboardingMissingFilesNamesWhatHEADLacks(t *testing.T) {
 	if got, err := onboardingMissingFiles(f.dp, f.repo); err != nil || strings.Join(got, ",") != ".factory.yml" {
 		t.Errorf("missing = %v, %v; want only .factory.yml", got, err)
 	}
-	// An AGENTS.md that is only in the working tree is not at HEAD.
+	// An AGENTS.md that is only in the working tree is the operator's: kept, not drafted.
 	f = newOnboardingFixture(t, goRepoFiles)
 	if err := os.WriteFile(filepath.Join(f.repo, "AGENTS.md"), []byte("uncommitted\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := onboardingMissingFiles(f.dp, f.repo); strings.Join(got, ",") != ".factory.yml,AGENTS.md" {
-		t.Errorf("missing = %v, want both", got)
+	if got, _ := onboardingMissingFiles(f.dp, f.repo); strings.Join(got, ",") != ".factory.yml" {
+		t.Errorf("missing = %v, want only .factory.yml", got)
 	}
 }
 
