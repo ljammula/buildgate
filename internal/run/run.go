@@ -2346,8 +2346,9 @@ type ChallengeRecord struct {
 	Cause   string `json:"cause,omitempty"`
 	Rerun   bool   `json:"rerun,omitempty"`
 	// WithReview records the order: the challenger job ran together with the
-	// code review (true) or after it, because Docker's memory did not hold
-	// both at the limits.
+	// code review (true); false when it ran after it, because Docker's memory
+	// did not hold both at the limits, or when no review ran (the run's code
+	// review was off).
 	WithReview   bool              `json:"with_review,omitempty"`
 	Files        []ChallengeFile   `json:"files,omitempty"`
 	Notes        []string          `json:"notes,omitempty"`

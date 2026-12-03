@@ -85,6 +85,9 @@ type challengeFixture struct {
 	// compose sidecars; unset, it is a result without the fact (serial).
 	noSidecars bool
 	launchErr  func(ReproductionRunInput) error
+
+	// beforeAlone replays a history recorded before challengeWithoutReviewChange.
+	beforeAlone bool
 }
 
 func (f *challengeFixture) record(name string) {
@@ -137,6 +140,9 @@ func runChallengePhaseWith(t *testing.T, input RunWorkflowInput, job ChallengerJ
 	}
 	if fx.legacy {
 		env.OnGetVersion(challengeWithReviewByMemoryChange, temporalworkflow.DefaultVersion, 1).Return(temporalworkflow.DefaultVersion)
+	}
+	if fx.beforeAlone {
+		env.OnGetVersion(challengeWithoutReviewChange, temporalworkflow.DefaultVersion, 1).Return(temporalworkflow.DefaultVersion)
 	}
 	input.ChallengeWithReview = !fx.inTurn && !fx.legacy
 	if fx.size != nil {
@@ -621,6 +627,85 @@ func TestChallengeRunsWithoutAReviewVerdictAndCommitsNothing(t *testing.T) {
 	serial := runChallengePhaseWith(t, challengeInput(), edgeJob(), passAll, 1, nil, &challengeFixture{noVerdict: true, serial: true})
 	if serial.jobs != 0 || serial.result.Challenge != nil {
 		t.Errorf("serial: jobs %d, challenge %+v; want none without a review verdict", serial.jobs, serial.result.Challenge)
+	}
+}
+
+// reviewOffInputs are challengeInput with the code review off, unset and
+// "off".
+func reviewOffInputs() map[string]RunWorkflowInput {
+	unset, off := challengeInput(), challengeInput()
+	unset.CodeReviewPolicy, off.CodeReviewPolicy = "", "off"
+	return map[string]RunWorkflowInput{"unset": unset, "off": off}
+}
+
+// With the code review off the challenger runs alone, whatever the host says
+// of Docker's memory: one job and no review, its green files committed and
+// verified on its own verdict, and the record says no review ran beside it.
+func TestChallengerRunsAloneWhenTheReviewIsOff(t *testing.T) {
+	for name, input := range reviewOffInputs() {
+		for _, inTurn := range []bool{false, true} {
+			var order []string
+			p := runChallengePhaseWith(t, input, edgeJob(), passAll, 1, nil, &challengeFixture{inTurn: inTurn, order: &order})
+			c := p.result.Challenge
+			if p.err != nil || p.jobs != 1 || strings.Join(order, ",") != "job-start,job-end" || c == nil || c.Verdict != run.ChallengeGreen || c.WithReview {
+				t.Fatalf("%s, inTurn %v: err %v, jobs %d, order %v, challenge %+v; want one job alone, green, WithReview false", name, inTurn, p.err, p.jobs, order, c)
+			}
+			if len(p.commits) != 1 || c.CommittedSHA != "c0ffee" || p.result.ResultSHA != "c0ffee" || p.verifies != 2 || p.result.State != run.StateAccepted {
+				t.Errorf("%s, inTurn %v: commits %v, challenge %+v, sha %q, verifies %d, state %s; want the green files committed and verified", name, inTurn, p.commits, c, p.result.ResultSHA, p.verifies, p.result.State)
+			}
+		}
+	}
+}
+
+// A red challenge with the code review off is recorded for the request's
+// round, commits nothing and refuses nothing.
+func TestChallengerAloneRedIsRecordedAndCommitsNothing(t *testing.T) {
+	for name, input := range reviewOffInputs() {
+		p := runChallengePhase(t, input, edgeJob(), failAll, 1)
+		c := p.result.Challenge
+		if p.err != nil || p.jobs != 1 || c == nil || c.Verdict != run.ChallengeRed || c.WithReview || len(p.launches) != 2 || len(p.commits) != 0 || p.result.ResultSHA == "c0ffee" || p.result.State != run.StateAccepted {
+			t.Errorf("%s: err %v, jobs %d, challenge %+v, launches %v, commits %v, state %s; want red from two launches, nothing committed, accepted", name, p.err, p.jobs, c, p.launches, p.commits, p.result.State)
+		}
+	}
+}
+
+// With the code review off a later build still runs the held files again
+// (no job, nothing committed), and a challenge round commits them when green.
+func TestHeldChallengeFilesRunAgainWithTheReviewOff(t *testing.T) {
+	for name, input := range reviewOffInputs() {
+		input.Challenge = false
+		input.ChallengeHeld = []run.ChallengeFile{challengeFile("p/edge_test.go", "AC-1", "go-test-json")}
+		p := runChallengePhase(t, input, ChallengerJobResult{}, passAll, 1)
+		c := p.result.Challenge
+		if p.err != nil || p.jobs != 0 || len(p.launches) != 1 || len(p.commits) != 0 || c == nil || !c.Rerun || c.Verdict != run.ChallengeGreen {
+			t.Fatalf("%s: err %v, jobs %d, launches %v, commits %v, challenge %+v; want a green rerun, no job, no commit", name, p.err, p.jobs, p.launches, p.commits, c)
+		}
+		input.ChallengeRound = true
+		p = runChallengePhase(t, input, ChallengerJobResult{}, passAll, 1)
+		if p.err != nil || len(p.commits) != 1 || p.result.ResultSHA != "c0ffee" {
+			t.Errorf("%s round: err %v, commits %v, sha %q; want the green files committed", name, p.err, p.commits, p.result.ResultSHA)
+		}
+		p = runChallengePhase(t, input, ChallengerJobResult{}, failAll, 1)
+		if p.err != nil || p.result.Challenge == nil || p.result.Challenge.Verdict != run.ChallengeRed || len(p.commits) != 0 {
+			t.Errorf("%s red round: err %v, challenge %+v, commits %v; want red recorded, nothing committed", name, p.err, p.result.Challenge, p.commits)
+		}
+	}
+}
+
+// A history with the code review off recorded before
+// challengeWithoutReviewChange replays as it ran: in the serial order no
+// challenge; in the parallel order the job and its record, nothing committed.
+func TestHistoryRecordedBeforeTheChallengeAloneMarkerReplaysUnchanged(t *testing.T) {
+	for name, input := range reviewOffInputs() {
+		serial := runChallengePhaseWith(t, input, edgeJob(), passAll, 1, nil, &challengeFixture{beforeAlone: true, inTurn: true})
+		if serial.err != nil || serial.jobs != 0 || len(serial.launches) != 0 || serial.result.Challenge != nil {
+			t.Errorf("%s serial: err %v, jobs %d, launches %v, challenge %+v; want no challenge", name, serial.err, serial.jobs, serial.launches, serial.result.Challenge)
+		}
+		together := runChallengePhaseWith(t, input, edgeJob(), passAll, 1, nil, &challengeFixture{beforeAlone: true})
+		c := together.result.Challenge
+		if together.err != nil || together.jobs != 1 || c == nil || c.Verdict != run.ChallengeGreen || !c.WithReview || len(together.commits) != 0 || together.result.ResultSHA == "c0ffee" {
+			t.Errorf("%s parallel: err %v, jobs %d, challenge %+v, commits %v; want the job, a green record with WithReview, no commit", name, together.err, together.jobs, c, together.commits)
+		}
 	}
 }
 

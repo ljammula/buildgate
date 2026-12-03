@@ -32,6 +32,14 @@ const parallelChallengeChange = "challenge-with-review"
 // without this marker replays together, as it ran.
 const challengeWithReviewByMemoryChange = "challenge-with-review-by-memory"
 
+// challengeWithoutReviewChange is the GetVersion change ID from which a run
+// whose code review is off (CodeReviewPolicy "" or off) and that may challenge
+// runs the challenge phase alone: the challenger job and its held runs with no
+// review, in the serial order, and its green files committed on the
+// challenge's own verdict. A history recorded before it replays as it ran: no
+// challenge in the serial order, the job with no commit in the parallel one.
+const challengeWithoutReviewChange = "challenge-without-review"
+
 // Passes of the factory's run of a held challenge file: one launch, and a
 // second, separate one only after the first was red.
 const (
@@ -79,15 +87,16 @@ func challengeContext(buildVerifyCtx temporalworkflow.Context) temporalworkflow.
 }
 
 // runChallenge is the challenge phase (SC-022) in its serial order, before
-// parallelChallengeChange: after the review. A first build of a ticket
-// (input.Challenge) whose every gate passed, whose review gave a verdict and
-// whose size is within the caps runs the challenger job once and then the
-// factory's run of the files it held; a later build (input.ChallengeHeld) runs
-// the held files again on its result. Green files are committed onto the
+// parallelChallengeChange: after the review; and alone when the run's code
+// review is off (alone, from challengeWithoutReviewChange). A first build of a
+// ticket (input.Challenge) whose every gate passed, whose review gave a
+// verdict (or that runs alone) and whose size is within the caps runs the
+// challenger job once and then the factory's run of the files it held; a
+// later build (input.ChallengeHeld) runs the held files again on its result. Green files are committed onto the
 // run's branch as its result (a first build, or a challenge round); red ones
 // are recorded for the request's one challenge round. Nothing here fails a
 // run: every failure is a cause or a note on the record.
-func runChallenge(ctx temporalworkflow.Context, ids *activityIDs, buildVerifyCtx temporalworkflow.Context, input RunWorkflowInput, current *RunProgress, result *RunWorkflowResult, reviews reviewOutcome, passedBeforeReview bool, worktreePath, branch string) error {
+func runChallenge(ctx temporalworkflow.Context, ids *activityIDs, buildVerifyCtx temporalworkflow.Context, input RunWorkflowInput, current *RunProgress, result *RunWorkflowResult, reviews reviewOutcome, passedBeforeReview, alone bool, worktreePath, branch string) error {
 	if temporalworkflow.GetVersion(ctx, challengeChange, temporalworkflow.DefaultVersion, 1) == temporalworkflow.DefaultVersion {
 		return nil
 	}
@@ -95,7 +104,8 @@ func runChallenge(ctx temporalworkflow.Context, ids *activityIDs, buildVerifyCtx
 	if !fresh && !rerun {
 		return nil
 	}
-	if !passedBeforeReview || !reviews.ranCodeReview || reviews.codeReview.Result.ExitCode != 0 || overSizeCap(input, result.ChangeSize) {
+	reviewVerdict := reviews.ranCodeReview && reviews.codeReview.Result.ExitCode == 0
+	if !passedBeforeReview || overSizeCap(input, result.ChangeSize) || !alone && !reviewVerdict {
 		return nil
 	}
 	current.Stage, current.StartedAt = challengeAttemptKind, temporalworkflow.Now(ctx)
@@ -146,12 +156,19 @@ func commitGreenChallenge(ctx temporalworkflow.Context, ids *activityIDs, buildV
 // coroutine started just before the review steps, on the same result commit,
 // and is joined after them; the run's stage stays the review's while both run
 // (the challenge sets none). The green files are committed after the join, and
-// only when the review gave a verdict. A review error is returned before a
-// challenge error; the coroutine is always joined.
+// only when the review gave a verdict. From challengeWithoutReviewChange a run
+// whose code review is off and that may challenge runs the challenge alone, in
+// the serial order, and commits its green files on the challenge's own
+// verdict. A review error is returned before a challenge error; the coroutine
+// is always joined.
 func reviewAndChallenge(ctx temporalworkflow.Context, ids *activityIDs, buildVerifyCtx temporalworkflow.Context, input RunWorkflowInput, current *RunProgress, result *RunWorkflowResult, gates gateOutcome, sizeVersion temporalworkflow.Version, passed bool, worktreePath, branch string) (reviewOutcome, error) {
 	parallel := temporalworkflow.GetVersion(ctx, parallelChallengeChange, temporalworkflow.DefaultVersion, 1) == 1
 	if byMemory := temporalworkflow.GetVersion(ctx, challengeWithReviewByMemoryChange, temporalworkflow.DefaultVersion, 1) == 1; byMemory {
 		parallel = parallel && input.ChallengeWithReview
+	}
+	alone := challengesAlone(ctx, input)
+	if alone {
+		parallel = false
 	}
 	within := !overSizeCap(input, result.ChangeSize)
 	var reviews reviewOutcome
@@ -166,7 +183,20 @@ func reviewAndChallenge(ctx temporalworkflow.Context, ids *activityIDs, buildVer
 	} else {
 		result.CodeReviewConfigured = input.CodeReviewPolicy != "" && input.CodeReviewPolicy != codereview.PolicyOff
 	}
-	return reviews, runChallenge(ctx, ids, buildVerifyCtx, input, current, result, reviews, passed && sizeVersion == 1 && within, worktreePath, branch)
+	return reviews, runChallenge(ctx, ids, buildVerifyCtx, input, current, result, reviews, passed && sizeVersion == 1 && within, alone, worktreePath, branch)
+}
+
+// challengesAlone reports whether the run's challenge phase runs with no code
+// review: the review is off, the run may challenge (a first build with
+// input.Challenge, or held files to run again), and the history was recorded
+// from challengeWithoutReviewChange. The marker is asked only of such a run,
+// so a run with its review on, or with nothing to challenge, records none.
+func challengesAlone(ctx temporalworkflow.Context, input RunWorkflowInput) bool {
+	reviewOff := input.CodeReviewPolicy == "" || input.CodeReviewPolicy == codereview.PolicyOff
+	if !reviewOff || !input.Challenge && len(input.ChallengeHeld) == 0 {
+		return false
+	}
+	return temporalworkflow.GetVersion(ctx, challengeWithoutReviewChange, temporalworkflow.DefaultVersion, 1) == 1
 }
 
 // reviewWithChallenge is reviewAndChallenge's parallel order.
