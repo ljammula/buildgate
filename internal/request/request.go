@@ -250,7 +250,7 @@ const (
 // thread is open, no reviewer has requested changes, its head is the commit
 // the factory last built, the release decision for that build still allows
 // it, and that build's code review of the whole pull request diff passed, or
-// was off by default for a request with no review gate (noted in Notes).
+// was off by default for a request with no review gate (NoReviewByDefault).
 // It is a statement for the person who merges, read from GitHub and the
 // run record at CheckedAt; nothing the factory does is conditioned on it,
 // and the factory never merges.
@@ -268,9 +268,13 @@ type MergeReadiness struct {
 	// (OnlyDraftBlocks) is merge-safe once a person marks it ready.
 	Draft bool `json:"draft,omitempty"`
 	// Notes are facts that do not block: a check that is not required and
-	// failed, or a head build that ran no code review because it was off by
-	// default.
+	// failed.
 	Notes []string `json:"notes,omitempty"`
+	// NoReviewByDefault is true when the head build ran no code review
+	// because it was off by default for a request with no review gate: the
+	// bar is met without one, and what tells the operator it is ready says
+	// no review ran instead of a clean one.
+	NoReviewByDefault bool `json:"no_review_by_default,omitempty"`
 }
 
 // ConformityRoundKind marks a Round as an automatic review corrective round
@@ -1671,9 +1675,12 @@ func (r *Request) prReviewNextAction() string {
 			continue
 		}
 		if mr := t.MergeReadiness; mr != nil && (t.PRState == "ready" || t.PRState == "approved") {
-			if mr.Ready {
+			switch {
+			case mr.Ready && mr.NoReviewByDefault:
+				byState[mergeReadyNoReviewKey] = append(byState[mergeReadyNoReviewKey], t.PRURL)
+			case mr.Ready:
 				byState[mergeReadyKey] = append(byState[mergeReadyKey], t.PRURL)
-			} else {
+			default:
 				parts = append(parts, fmt.Sprintf("%s is not ready to merge: %s. Review comments from a trusted author (`pr_trusted_authors`) start a corrective round on the same branch", t.PRURL, strings.Join(mr.Blockers, "; ")))
 			}
 			if len(mr.Notes) > 0 {
@@ -1689,6 +1696,7 @@ func (r *Request) prReviewNextAction() string {
 		}
 	}
 	add(mergeReadyKey, "merge %s: ready to merge -- checks pass, no review thread is open, and the last code review of the whole diff is clean; the factory never merges")
+	add(mergeReadyNoReviewKey, "merge %s: ready to merge -- checks pass and no review thread is open; no AI code review ran (off by default for a request with no review gate); the factory never merges")
 	add("ready", "review %s: approve and merge it, or leave review comments -- an unresolved thread from a trusted author (`pr_trusted_authors`) starts a corrective round on the same branch")
 	add("approved", "merge %s: it is approved, and the factory never merges")
 	add("stacked", "%s is stacked on an earlier ticket's pull request: merge that one first")
@@ -1702,6 +1710,10 @@ func (r *Request) prReviewNextAction() string {
 // mergeReadyKey groups, in prReviewNextAction, the pull requests whose last
 // MergeReadiness check passed. It is not a PRState.
 const mergeReadyKey = "ready to merge"
+
+// mergeReadyNoReviewKey groups the pull requests that met the bar with no
+// code review, off by default (MergeReadiness.NoReviewByDefault).
+const mergeReadyNoReviewKey = "ready to merge, no review"
 
 // lastFailedReviewRound returns t's most recent PR-review round when that
 // round did not end accepted, else nil: a later accepted round answers an

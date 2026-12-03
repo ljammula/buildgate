@@ -211,9 +211,13 @@ func notifyPullRequestWaiting(dp Deps, dataDir string, r *request.Request, ticke
 	case mr.Ready:
 		ticket.PRNotReadySince = ""
 		ask = pullRequestAskMerge
+		review := "and the last code review of the whole diff is clean"
+		if mr.NoReviewByDefault {
+			review = "and no AI code review ran: it is off by default for a request with no review gate"
+		}
 		notice = requestNotice{
 			Ask:    "Pull request ready to merge",
-			Detail: fmt.Sprintf("%s: checks pass, no review thread is open, and the last code review of the whole diff is clean. The factory never merges.", ticket.PRURL),
+			Detail: fmt.Sprintf("%s: checks pass, no review thread is open, %s. The factory never merges.", ticket.PRURL, review),
 		}
 	case ticket.PRState == "stacked" && !ticketBelowMerged(r, ticket):
 		// It waits for the pull request under it, which has its own

@@ -72,7 +72,7 @@ result on the ticket (`merge_readiness`), with every item it lacks:
 | No reviewer has requested changes | GitHub's review decision |
 | Its head is the commit the factory last built: the ticket's build, or the last corrective round or restack replay run accepted and pushed | The run's `ResultSHA` |
 | The release decision for that build still allows it | The recorded decision, re-read |
-| That build's code review of the whole pull request diff passed | The run's `code_review` gate. A build with code review off does not meet the bar when the operator set the policy; a build whose review was off by default (a request whose handed-over spec its submission approved, with no review gate) meets it, and the check records a note that no review ran |
+| That build's code review of the whole pull request diff passed | The run's `code_review` gate. A build with code review off does not meet the bar when the operator set the policy; a build whose review was off by default (a request whose handed-over spec its submission approved, with no review gate) meets it, and the ready-to-merge message says no review ran |
 
 | Where it shows | |
 |---|---|

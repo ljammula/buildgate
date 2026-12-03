@@ -434,6 +434,7 @@ test("request-every-field decodes with every optional field populated", () => {
         ready: true,
         checkedAt: "2026-09-10T09:00:00Z",
         blockers: ["every-field blockers"],
+        noReviewByDefault: true,
       },
     },
   ]);

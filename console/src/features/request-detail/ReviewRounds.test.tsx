@@ -153,6 +153,26 @@ test("a pull request that passed the ready-to-merge check says so on its ticket"
   );
 });
 
+test("a pull request that met the bar with no review says no review ran", async () => {
+  openRequest(
+    prReview({
+      merge_readiness: {
+        ready: true,
+        checked_at: "2026-10-06T07:00:00Z",
+        no_review_by_default: true,
+      },
+    }),
+    { extra: [runRoute] },
+  );
+  await screen.findByRole("heading", { level: 1, name: "Liveness endpoint" });
+  const block = screen.getByTestId("ticket-merge-readiness-1");
+
+  expect(block).toHaveTextContent(
+    "Ready to mergechecks pass, no review thread is open, no AI code review ran (off by default for a request with no review gate)",
+  );
+  expect(block).not.toHaveTextContent("code review of the whole diff clean");
+});
+
 test("a pull request below the bar lists what it lacks, as text", async () => {
   openRequest(
     prReview({

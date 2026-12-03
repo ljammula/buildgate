@@ -564,7 +564,7 @@ resume` reads the checks again. Around that:
 Every poll that finds no new thread also checks the pull request against
 the ready-to-merge bar ([STATUS.md § Ready to merge](STATUS.md#ready-to-merge))
 and records the result as the ticket's `merge_readiness` (`ready`,
-`checked_at`, `head_sha`, `blockers`, `notes`). Nothing the factory does depends on
+`checked_at`, `head_sha`, `blockers`, `notes`, `no_review_by_default`). Nothing the factory does depends on
 it. It is cleared while a corrective round runs and once the pull request
 has merged.
 
@@ -2595,8 +2595,11 @@ the factory could not approve itself waits there); its first build,
 corrective, advice and pull-request review rounds all run the same way. A
 drafted spec, a handed-over plan and any request a person reviewed before
 building keep the review on. Such a build meets the ready-to-merge bar
-without a review, and its readiness check notes that none ran; a review the
-operator turned off still keeps a build from meeting it.
+without a review, and what says it is ready to merge says no review ran; a
+review the operator turned off still keeps a build from meeting it. The
+readiness check reads the worker's config at each poll, not at build time, so
+setting `code_review_policy` after such a build (and restarting the worker)
+makes its missing review count as turned off by the operator.
 
 | Set | Every build runs the review as |
 |---|---|

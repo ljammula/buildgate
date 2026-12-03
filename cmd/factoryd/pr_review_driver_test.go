@@ -136,9 +136,9 @@ func TestPRPollChecksTheReadyToMergeBar(t *testing.T) {
 					t.Errorf("blocker %d = %q, want it to say %q", i, got.Blockers[i], want)
 				}
 			}
-			noReviewNote := strings.Contains(strings.Join(got.Notes, "\n"), "ran no AI code review")
-			if want := tc.fastPath && tc.gates == nil && tc.wantReady; noReviewNote != want {
-				t.Errorf("notes = %q, want the no-review note %v", got.Notes, want)
+			wantNoReview := tc.fastPath && tc.gates == nil && tc.wantReady
+			if got.NoReviewByDefault != wantNoReview {
+				t.Errorf("NoReviewByDefault = %v, want %v", got.NoReviewByDefault, wantNoReview)
 			}
 			if summary := requestTicketPRSummary(r); strings.Contains(summary, "ready-to-merge") != tc.wantReady {
 				t.Errorf("status summary = %q, want ready-to-merge shown only when ready", summary)

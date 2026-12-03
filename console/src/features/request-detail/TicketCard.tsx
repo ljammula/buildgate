@@ -162,7 +162,9 @@ function MergeReadinessLine({ ticket }: { readonly ticket: RequestTicket }) {
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <StatusChip status="done" label="Ready to merge" />
           <span className="text-fg-muted">
-            checks pass, no review thread is open, last code review of the whole diff clean
+            {readiness.noReviewByDefault
+              ? "checks pass, no review thread is open, no AI code review ran (off by default for a request with no review gate)"
+              : "checks pass, no review thread is open, last code review of the whole diff clean"}
           </span>
         </div>
       ) : (

@@ -902,7 +902,8 @@ func advancePRReadyOrApproved(dp Deps, ctx context.Context, dataDir string, r *r
 // factory did not build (someone pushed to the branch) has no such review,
 // and neither has a run built with code review off: both are blockers, not
 // passes, except that a run whose review was off only by the default of a
-// request with no human gate (reviewOffByDefault) meets the bar without one.
+// request with no human gate (reviewOffByDefault) meets the bar without one,
+// recorded as MergeReadiness.NoReviewByDefault.
 // A repository with no checks configured has none failing.
 func checkMergeReadiness(dataDir string, ticket *request.Ticket, state forge.ReviewState, reviewOffByDefault bool, now time.Time) *request.MergeReadiness {
 	var blockers []string
@@ -923,20 +924,18 @@ func checkMergeReadiness(dataDir string, ticket *request.Ticket, state forge.Rev
 	if state.ReviewDecision == forge.ReviewDecisionChangesRequested {
 		blockers = append(blockers, "a reviewer requested changes")
 	}
-	headBlockers, headNote := headReviewBlockers(dataDir, ticket.PRHeadRunID(), state.HeadSHA, reviewOffByDefault)
+	headBlockers, noReview := headReviewBlockers(dataDir, ticket.PRHeadRunID(), state.HeadSHA, reviewOffByDefault)
 	blockers = append(blockers, headBlockers...)
 	ciBlockers, notes := ciReadiness(state)
 	blockers = append(blockers, ciBlockers...)
-	if headNote != "" {
-		notes = append(notes, headNote)
-	}
 	return &request.MergeReadiness{
-		Notes:     notes,
-		Ready:     len(blockers) == 0,
-		Draft:     draft,
-		CheckedAt: now.UTC().Format(time.RFC3339Nano),
-		HeadSHA:   state.HeadSHA,
-		Blockers:  blockers,
+		Notes:             notes,
+		Ready:             len(blockers) == 0,
+		Draft:             draft,
+		CheckedAt:         now.UTC().Format(time.RFC3339Nano),
+		HeadSHA:           state.HeadSHA,
+		Blockers:          blockers,
+		NoReviewByDefault: noReview,
 	}
 }
 
@@ -944,18 +943,19 @@ func checkMergeReadiness(dataDir string, ticket *request.Ticket, state forge.Rev
 // the pull request's head: headRunID must be an accepted run whose result
 // is headSHA, whose release decision still allows it, and whose code_review
 // gate ran and passed. With reviewOffByDefault, a run with no code_review gate
-// is not a blocker but a note: its review was off by the request's default,
-// not by the operator's choice; a review that ran must still have passed.
-func headReviewBlockers(dataDir, headRunID, headSHA string, reviewOffByDefault bool) (blockers []string, note string) {
+// is not a blocker (noReview reports it): its review was off by the request's
+// default, not by the operator's choice; a review that ran must still have
+// passed.
+func headReviewBlockers(dataDir, headRunID, headSHA string, reviewOffByDefault bool) (blockers []string, noReview bool) {
 	loaded, err := run.Load(dataDir, headRunID)
 	if err != nil {
-		return []string{fmt.Sprintf("the run behind its head (%s) could not be read", headRunID)}, ""
+		return []string{fmt.Sprintf("the run behind its head (%s) could not be read", headRunID)}, false
 	}
 	if loaded.State != run.StateAccepted {
-		return []string{fmt.Sprintf("the run behind its head (%s) is %s, not accepted", headRunID, loaded.State)}, ""
+		return []string{fmt.Sprintf("the run behind its head (%s) is %s, not accepted", headRunID, loaded.State)}, false
 	}
 	if !prHeadIsRun(dataDir, headRunID, headSHA) {
-		return []string{fmt.Sprintf("its head %s is not the commit the factory last built and reviewed (%s)", shortSHA(headSHA), shortSHA(loaded.ResultSHA))}, ""
+		return []string{fmt.Sprintf("its head %s is not the commit the factory last built and reviewed (%s)", shortSHA(headSHA), shortSHA(loaded.ResultSHA))}, false
 	}
 	if allowed, err := decisionStillAllows(dataDir, headRunID); err != nil || !allowed {
 		blockers = append(blockers, fmt.Sprintf("the release decision for run %s does not allow it", headRunID))
@@ -972,11 +972,11 @@ func headReviewBlockers(dataDir, headRunID, headSHA string, reviewOffByDefault b
 	}
 	switch {
 	case !reviewed && reviewOffByDefault:
-		note = fmt.Sprintf("run %s ran no AI code review: it is off by default for a request that waited at no review gate", headRunID)
+		noReview = true
 	case !reviewed:
 		blockers = append(blockers, fmt.Sprintf("run %s has no code review of the whole diff on record (code review was off)", headRunID))
 	}
-	return blockers, note
+	return blockers, noReview
 }
 
 // shortSHA is sha's first 12 characters, or "unknown" when it is empty.
