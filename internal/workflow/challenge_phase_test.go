@@ -453,6 +453,21 @@ func TestChallengeCommitThatFailsVerifyIsUndone(t *testing.T) {
 	}
 }
 
+// The same when the challenger runs alone (the code review off): the red
+// commit is undone and the verdict is no verdict.
+func TestChallengeCommitThatFailsVerifyIsUndoneWhenAlone(t *testing.T) {
+	for name, input := range reviewOffInputs() {
+		p := runChallengePhaseWith(t, input, greenOneFile(), passAll, 1, nil, &challengeFixture{redOnCommit: true})
+		c := p.result.Challenge
+		if p.err != nil || c == nil || c.WithReview || c.Verdict != run.ChallengeNoVerdict || c.CommittedSHA != "" || len(p.commits) != 1 || len(p.undos) != 1 || p.undos[0] != p.result.ResultSHA || p.result.ResultSHA == "c0ffee" {
+			t.Errorf("%s: err %v, challenge %+v, commits %v, undos %v, sha %q; want one commit, undone, no_verdict alone", name, p.err, c, p.commits, p.undos, p.result.ResultSHA)
+		}
+		if c != nil && !strings.Contains(c.Cause, "verify exited 1") {
+			t.Errorf("%s: cause %q, want the exit status", name, c.Cause)
+		}
+	}
+}
+
 // The same through the parallel order (the review and the challenge overlap,
 // the files commit after the join): the red commit is undone, and the verify's
 // attempt is on the run.
@@ -705,6 +720,47 @@ func TestHistoryRecordedBeforeTheChallengeAloneMarkerReplaysUnchanged(t *testing
 		c := together.result.Challenge
 		if together.err != nil || together.jobs != 1 || c == nil || c.Verdict != run.ChallengeGreen || !c.WithReview || len(together.commits) != 0 || together.result.ResultSHA == "c0ffee" {
 			t.Errorf("%s parallel: err %v, jobs %d, challenge %+v, commits %v; want the job, a green record with WithReview, no commit", name, together.err, together.jobs, c, together.commits)
+		}
+	}
+}
+
+// With the code review off, failed gates or a change over the size cap start
+// no challenger job either.
+func TestNoChallengerJobAloneWhenGatesFailedOrOverTheSizeCap(t *testing.T) {
+	for name, input := range reviewOffInputs() {
+		for what, fx := range map[string]*challengeFixture{
+			"gates failed":   {gateFails: true},
+			"over the cap":   {size: &run.ChangeSize{SourceLines: 1 << 20, SourceFiles: 2}},
+			"over the files": {size: &run.ChangeSize{SourceLines: 1, SourceFiles: 1 << 10}},
+		} {
+			input.ReleaseMaxChangedLines, input.ReleaseMaxFilesChanged = 1000, 25
+			p := runChallengePhaseWith(t, input, edgeJob(), passAll, 1, nil, fx)
+			if p.err != nil || p.jobs != 0 || len(p.launches) != 0 || len(p.commits) != 0 || p.result.Challenge != nil {
+				t.Errorf("%s, %s: err %v, jobs %d, launches %v, challenge %+v; want no challenge", name, what, p.err, p.jobs, p.launches, p.result.Challenge)
+			}
+		}
+	}
+}
+
+// With the code review off, held files a later build or a challenge round runs
+// again, in a history recorded before challengeWithoutReviewChange, replay as
+// they ran: in the serial order no launch; in the parallel order the launches
+// and their record, and a green round commits nothing.
+func TestHistoryRecordedBeforeTheChallengeAloneMarkerReplaysHeldRunsUnchanged(t *testing.T) {
+	for name, input := range reviewOffInputs() {
+		input.Challenge = false
+		input.ChallengeHeld = []run.ChallengeFile{challengeFile("p/edge_test.go", "AC-1", "go-test-json")}
+		for _, round := range []bool{false, true} {
+			input.ChallengeRound = round
+			serial := runChallengePhaseWith(t, input, ChallengerJobResult{}, passAll, 1, nil, &challengeFixture{beforeAlone: true, inTurn: true})
+			if serial.err != nil || len(serial.launches) != 0 || len(serial.commits) != 0 || serial.result.Challenge != nil {
+				t.Errorf("%s, round %v, serial: err %v, launches %v, commits %v, challenge %+v; want no challenge", name, round, serial.err, serial.launches, serial.commits, serial.result.Challenge)
+			}
+			together := runChallengePhaseWith(t, input, ChallengerJobResult{}, passAll, 1, nil, &challengeFixture{beforeAlone: true})
+			c := together.result.Challenge
+			if together.err != nil || together.jobs != 0 || len(together.launches) != 1 || len(together.commits) != 0 || c == nil || !c.Rerun || !c.WithReview || c.Verdict != run.ChallengeGreen {
+				t.Errorf("%s, round %v, parallel: err %v, jobs %d, launches %v, commits %v, challenge %+v; want a green rerun with WithReview, nothing committed", name, round, together.err, together.jobs, together.launches, together.commits, c)
+			}
 		}
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"buildgate/internal/codereview"
 	"buildgate/internal/evidence"
 	"buildgate/internal/harness"
 	"buildgate/internal/modelrole"
@@ -167,6 +168,21 @@ func (tr *ticketRun) challengeFitsWithReview() bool {
 		log.Printf("challenger: the review and the challenger run in turn: Docker's memory is under max_parallel_jobs × 2 × sandbox_memory")
 	}
 	return together
+}
+
+// freshChallenge reports whether this build runs a new challenger job: it was
+// given -challenge, unless its code review is off and its settings configure
+// no roles.challenger. Such a run has no challenge phase at all (no record, no
+// pull-request section), as before the challenger could run without a review.
+// A configured role whose route does not resolve still challenges, and its
+// record states the cause (SC-022).
+func (tr *ticketRun) freshChallenge() bool {
+	if !*tr.rf.challenge {
+		return false
+	}
+	reviewOff := *tr.codeReviewPolicy == "" || *tr.codeReviewPolicy == codereview.PolicyOff
+	noRole := tr.settings.Roles == nil || tr.settings.Roles.Challenger == nil
+	return !reviewOff || !noRole
 }
 
 func (tr *ticketRun) resolveChallengerRoute() error {

@@ -1383,7 +1383,8 @@ given the approved spec (re-hashed against the hash `spec_review` approved)
 with its numbered criteria appended and the list of changed paths, and none of
 the build's session, handoff, notes or review findings; it reads the base
 commit's instruction files. With no `roles.challenger` no job runs and the
-pull request says so. A bare `factoryd -ticket` run, a restack's replay run
+pull request says so; with the code review off as well, the run has no
+challenge phase and the pull request no challenge section. A bare `factoryd -ticket` run, a restack's replay run
 and a carved ticket's replay run never challenge.
 
 | Step | What the factory does |

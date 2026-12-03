@@ -1068,8 +1068,9 @@ A repository can require that parts of a change ship as separate pull requests, 
     commit where Docker's memory holds both at the limits (`max_parallel_jobs`
     × 2 × `sandbox_memory`), else after it, the order recorded on the
     challenge record, and alone when the run's code review is off, and never
-    given the review's findings, nor the review given its files: the first such run of the ticket is challenged, and no
-    later build of the ticket starts another challenger job. The job is a
+    given the review's findings, nor the review given its files: the first
+    such run of the ticket is challenged, and no later build of the ticket
+    starts another challenger job. The job is a
     sandbox launch of the `challenger` role (SC-015, SC-016) on that role's
     model through its own route, with the run's image, registry proxy, setup
     commands and `.factory/` mount, on a scratch worktree of the run's result

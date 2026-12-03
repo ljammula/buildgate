@@ -2698,7 +2698,7 @@ func (tr *ticketRun) dispatch() error {
 			Thinking:                tr.executionThinking,
 			ReviewThinking:          tr.reviewThinking,
 			ReviewRelayPolicy:       reviewRelayPolicy,
-			Challenge:               *tr.rf.challenge,
+			Challenge:               tr.freshChallenge(),
 			ChallengeSpecPath:       tr.challengeSpecSnapshot,
 			ChallengeSpecSHA256:     tr.challengeSpecSHA256,
 			ChallengeCriteria:       *tr.rf.challengeCriteria,

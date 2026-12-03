@@ -86,13 +86,13 @@ func challengeContext(buildVerifyCtx temporalworkflow.Context) temporalworkflow.
 	return temporalworkflow.WithActivityOptions(buildVerifyCtx, options)
 }
 
-// runChallenge is the challenge phase (SC-022) in its serial order, before
-// parallelChallengeChange: after the review; and alone when the run's code
-// review is off (alone, from challengeWithoutReviewChange). A first build of a
-// ticket (input.Challenge) whose every gate passed, whose review gave a
-// verdict (or that runs alone) and whose size is within the caps runs the
-// challenger job once and then the factory's run of the files it held; a
-// later build (input.ChallengeHeld) runs the held files again on its result. Green files are committed onto the
+// runChallenge is the challenge phase (SC-022) in its serial order: after the
+// review, or with no review when alone (the run's code review is off, from
+// challengeWithoutReviewChange). A first build of a ticket (input.Challenge)
+// whose every gate passed, whose review gave a verdict unless alone, and whose
+// size is within the caps runs the challenger job once and then the factory's
+// run of the files it held; a later build (input.ChallengeHeld) runs the held
+// files again on its result. Green files are committed onto the
 // run's branch as its result (a first build, or a challenge round); red ones
 // are recorded for the request's one challenge round. Nothing here fails a
 // run: every failure is a cause or a note on the record.
