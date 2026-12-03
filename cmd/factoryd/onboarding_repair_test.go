@@ -217,7 +217,7 @@ func TestOnboardingPullRequestNamesExcludedTests(t *testing.T) {
 
 // TestOnboardingRepairStopsAtTheBudget: the setup agent's tries share 45
 // minutes from the first failed check, on the clock dp gives; each job's
-// budget is what is left, and none starts when less than a minute is.
+// budget is what is left, and none starts when less than the 2-minute floor is.
 func TestOnboardingRepairStopsAtTheBudget(t *testing.T) {
 	f, cfg := repairOnboarding(t, revisionA, revisionB, revisionC)
 	clock := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)

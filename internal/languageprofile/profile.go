@@ -281,3 +281,38 @@ func (p Profile) UsesWorkspaces(root string) bool {
 	}
 	return json.Unmarshal(manifest[p.WorkspacesKey], &object) == nil && len(object.Packages) > 0
 }
+
+// SoleMatch returns the root markers of profile id found as regular files in
+// root, and only when no other profile has a marker there: a repository that
+// is also another ecosystem's (a gemspec beside a package.json) is not id's.
+// Unlike Detect it never errors on a marker that is a symlink or not a regular
+// file; it skips it, so one profile's odd marker cannot fail another's lookup.
+func SoleMatch(root, id string) []string {
+	var own []string
+	for _, profile := range profiles {
+		var found []string
+		for _, marker := range profile.Markers {
+			if marker[0] == '*' {
+				entries, _ := os.ReadDir(root)
+				for _, entry := range entries {
+					if ok, _ := filepath.Match(marker, entry.Name()); ok && entry.Type().IsRegular() {
+						found = append(found, entry.Name())
+					}
+				}
+				continue
+			}
+			if info, err := os.Lstat(filepath.Join(root, marker)); err == nil && info.Mode().IsRegular() {
+				found = append(found, marker)
+			}
+		}
+		if len(found) == 0 {
+			continue
+		}
+		if profile.ID != id {
+			return nil
+		}
+		sort.Strings(found)
+		own = found
+	}
+	return own
+}
