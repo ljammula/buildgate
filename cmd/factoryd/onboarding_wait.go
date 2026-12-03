@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"buildgate/internal/forge"
+	"buildgate/internal/projectconfig"
+	"buildgate/internal/run"
 	"buildgate/internal/spinner"
 )
 
@@ -113,9 +115,40 @@ func (impl realForge) fastForwardCheckout(ctx context.Context, repoDir, base str
 	if branch != base {
 		return fmt.Errorf("%s is checked out, not %s, so it was not updated", branch, base)
 	}
+	if err := refuseToOverwriteOwnFiles(git, base); err != nil {
+		return err
+	}
 	if out, err := git("pull", "--ff-only", "origin", base); err != nil {
 		line, _, _ := strings.Cut(out, "\n")
 		return fmt.Errorf("the fast-forward of %s failed: %s", base, line)
+	}
+	return nil
+}
+
+// refuseToOverwriteOwnFiles stops a fast-forward that would overwrite an
+// onboarding file the checkout holds untracked or ignored (`git status
+// --porcelain` hides ignored files, and `git pull` replaces them silently):
+// origin's base holds the file and the working tree has one of its own.
+func refuseToOverwriteOwnFiles(git func(args ...string) (string, error), base string) error {
+	paths := []string{projectconfig.FileName, run.RootInstructionFile}
+	own, err := git(append([]string{"status", "--porcelain", "--ignored", "--"}, paths...)...)
+	if err != nil {
+		return fmt.Errorf("git status failed: %s", own)
+	}
+	if own == "" {
+		return nil
+	}
+	if out, err := git("fetch", "-q", "origin", base); err != nil {
+		line, _, _ := strings.Cut(out, "\n")
+		return fmt.Errorf("fetch of origin %s failed: %s", base, line)
+	}
+	for _, path := range paths {
+		if _, err := git("cat-file", "-e", "FETCH_HEAD:"+path); err != nil {
+			continue
+		}
+		if line, _ := git("status", "--porcelain", "--ignored", "--", path); strings.HasPrefix(line, "??") || strings.HasPrefix(line, "!!") {
+			return fmt.Errorf("%s is an untracked or ignored file here that the update would overwrite, so it was not updated", path)
+		}
 	}
 	return nil
 }
