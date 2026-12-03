@@ -631,8 +631,53 @@ func TestPytestCommandRunsTheRepositorysOwnPython(t *testing.T) {
 			}
 		})
 	}
-	if !strings.Contains(script, `"$BG_PY" -m pytest`) || !strings.Contains(script, "BG_PY=python3;") {
+	if !strings.Contains(script, `"$BG_PY" -m pytest`) || !strings.Contains(script, "${BG_PY_FIRST:-python3}") {
 		t.Errorf("script %q, want python3 as the fallback interpreter", script)
+	}
+}
+
+// A repository whose setup installs pytest into the system Python's user site
+// can still hold a .venv its sandbox install block made: the interpreter that
+// imports pytest wins over a nearer one that does not. When none does, the
+// first that exists runs, so the report says pytest is missing.
+func TestPytestInterpreterSkipsAVirtualenvWithoutPytest(t *testing.T) {
+	stub := func(t *testing.T, dir, name string, hasPytest bool) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		status := "1"
+		if hasPytest {
+			status = "0"
+		}
+		script := "#!/bin/sh\nif [ \"$1\" = -c ]; then exit " + status + "; fi\necho " + name + "\n"
+		if err := os.WriteFile(filepath.Join(dir, "python"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name, want             string
+		venvPytest, pathPytest bool
+	}{
+		{"python3 on PATH has pytest, .venv does not", "path", false, true},
+		{".venv has pytest", ".venv", true, true},
+		{"neither has pytest: the first that exists", ".venv", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			stub(t, filepath.Join(root, ".venv", "bin"), ".venv", tc.venvPytest)
+			pathDir := t.TempDir()
+			stub(t, pathDir, "path", tc.pathPytest)
+			if err := os.Rename(filepath.Join(pathDir, "python"), filepath.Join(pathDir, "python3")); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("sh", "-c", pytestInterpreter(".")+`echo "$("$BG_PY")"`)
+			cmd.Dir, cmd.Env = root, []string{"PATH=" + pathDir + ":/usr/bin:/bin"}
+			out, err := cmd.Output()
+			if err != nil || strings.TrimSpace(string(out)) != tc.want {
+				t.Fatalf("ran %q (err %v), want the %s interpreter", out, err, tc.want)
+			}
+		})
 	}
 }
 
