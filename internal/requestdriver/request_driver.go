@@ -2416,6 +2416,9 @@ func ticketQueueEntry(dataDir string, r *request.Request, ticket request.Ticket,
 		ScopeUnapproved: !scopeApproved,
 		NoTicketScope:   noTicketScope,
 		OrderGroup:      orderGroupOf(ticket),
+		// ReviewOffByDefault: see QueueEntry.ReviewOffByDefault's own doc
+		// comment.
+		ReviewOffByDefault: r.BuildsFromSpecApprovedBySubmission(),
 		// ExecutionModel: r.Models["execution"] is `factoryd submit
 		// -model execution=...` / the API's own "models" field, already
 		// validated at submit time (sessionconfig.ValidateRequestModels)

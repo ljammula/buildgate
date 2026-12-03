@@ -1201,6 +1201,26 @@ func (r *Request) SpecApprovedBySubmission(repoOptIn bool) bool {
 	return r.SpecAsHandedOver() && !r.PlanImported && !r.PlanReview && !repoOptIn
 }
 
+// BuildsFromSpecApprovedBySubmission reports whether r's tickets build from a
+// handed-over spec its submission approved, with no review gate a person asked
+// for: History records the factory's own spec approval (ApproveSpecByFactory,
+// which the driver calls only when the repository's .factory.yml did not opt
+// in to plan_review), the spec is still as handed over, no plan was handed
+// over, the request did not opt in (PlanReview), and no size or order refusal
+// sent it back to planning (SizeReplan). Such a request's builds run with the
+// code review off unless the operator set the policy.
+func (r *Request) BuildsFromSpecApprovedBySubmission() bool {
+	if !r.SpecAsHandedOver() || r.PlanImported || r.PlanReview || r.SizeReplan != nil {
+		return false
+	}
+	for _, t := range r.History {
+		if t.From == StateSpecDrafting && t.To == StatePlanning && t.By == factoryActor {
+			return true
+		}
+	}
+	return false
+}
+
 // PlanAsHandedOver is SpecAsHandedOver for the tickets: PlanImported, no
 // plan-stage feedback yet (the operator's, or the factory's own infeasibility
 // note), and the imported-plan path has not already ended.

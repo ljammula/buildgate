@@ -1294,8 +1294,9 @@ the deterministic gates and the human gates.
 Formatting drift never reaches the reviewer: `build_app.py` runs `gofmt -w`
 on changed `.go` files once a round's verify passes.
 
-`-code-review-policy` (`off`/`advisory`/`required`, default `required`; session
-config: `code_review_policy`, which `quickstart` writes into a new config) is the AI code
+`-code-review-policy` (`off`/`advisory`/`required`, default `required`, `off` for
+a request whose handed-over spec its submission approved; session config:
+`code_review_policy`; see "Code review default" below) is the AI code
 review: one launch of `agent/pi/scripts/combined_review.py` (progress stage
 `review`, attempt kind `review`), a free-form review of the diff for
 concrete correctness/security/data-loss/concurrency defects. It runs right
@@ -2440,7 +2441,7 @@ What a typical operator sets; `quickstart` and `make install` write most of them
 | `release_rollback_plan` | empty (deny-all; see below) |
 | `release_max_files_changed` | `0` (deny-all; see below) |
 | `release_max_changed_lines` | `0` (deny-all; see below) |
-| `code_review_policy` | `required`; `off`, `advisory` or `required`. Mirrors `-code-review-policy` (the AI code review of each round); `quickstart` writes it into a new config |
+| `code_review_policy` | Unset: `required`, or `off` for a request whose handed-over spec its submission approved. `off`, `advisory` or `required`, then applied to every build. Mirrors `-code-review-policy` (the AI code review of each round); `quickstart` writes none |
 | `pr_trusted_authors` | Empty: no review comment starts a corrective round. A list of GitHub logins whose review comments do. Mirrors `-pr-trusted-authors`; the factory's own GitHub account never counts |
 | `pr_poll_interval` | `5m`, at least `1m`. How often each open pull request's review state is read again. Mirrors `-pr-poll-interval` |
 | `max_parallel_jobs` | `2`, at least `1`; `1` in a new config on a Mac whose buildgate VM is under 10 GiB (see `sandbox_memory`). How many model jobs and builds `factoryd worker` runs at once across all requests. Each build's sandbox takes up to `sandbox_memory`. |
@@ -2583,12 +2584,26 @@ over a cap after that re-plan, or a ticket of a handed-over plan over a cap,
 halts the request with its measurement. A single-ticket run has no planning
 step and is denied release.
 
-**Code review default.** `quickstart` writing a new config (not reusing an
-existing one) also writes `code_review_policy: required`, which is also the default of
-`worker`'s and a single-ticket run's `-code-review-policy` flag with no config.
-A single-ticket run
-(`factoryd -ticket ...`, and a run `serve` starts for `POST /runs`) with no
-`-code-review-policy` takes the config's value too; its flag overrides it.
+**Code review default.** With no `code_review_policy` in the session config
+and no `-code-review-policy` flag, a build runs the review as `required`, with
+one exception: every build of a request whose handed-over spec its submission
+approved runs with the review `off`. That is a `factoryd submit -spec-file`
+request with no `-plan-dir`, no `plan_review` (the request's flag, the session
+key, or `plan_review: true` in the repository's `.factory.yml`), no spec sent
+back since, and no size or order re-plan; its first build, corrective, advice
+and pull-request review rounds all run the same way. A drafted spec, a
+handed-over plan and any request a person reviewed before building keep the
+review on.
+
+| Set | Every build runs the review as |
+|---|---|
+| Nothing | `required`; `off` for a request whose handed-over spec its submission approved |
+| `code_review_policy` or `-code-review-policy` | The value set |
+
+`quickstart` writes no `code_review_policy`. A single-ticket run
+(`factoryd -ticket ...`, and a run `serve` starts for `POST /runs`) has no
+request: with no `-code-review-policy` it takes the config's value, or
+`required`; its flag overrides it.
 
 ## Temporal: repository owners, observing
 

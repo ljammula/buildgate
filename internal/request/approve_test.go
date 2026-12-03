@@ -822,3 +822,57 @@ func TestAnEditedSubmissionApprovedSpecNamesTheSubmissionAndTheRecovery(t *testi
 		t.Errorf("with a person's approval: error = %v, want the re-approve message", err)
 	}
 }
+
+// Only a request whose handed-over spec the factory approved at submission,
+// with no review gate asked for since, builds with the code review off by
+// default; a spec a person approved at spec_review (a drafted one, or one the
+// repository's plan_review sent there) does not.
+func TestOnlyASpecTheSubmissionApprovedBuildsWithNoReviewGate(t *testing.T) {
+	approved := func(t *testing.T) *Request {
+		t.Helper()
+		dataDir := t.TempDir()
+		r := newSubmittedSpecRequest(t, dataDir, validSpec)
+		if err := ApproveSpecByFactory(dataDir, r, "submitted", fixedNow); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if r := approved(t); !r.BuildsFromSpecApprovedBySubmission() {
+		t.Error("a spec the submission approved: false, want true")
+	}
+	cases := []struct {
+		name  string
+		setup func(r *Request)
+	}{
+		{"spec sent back since", func(r *Request) {
+			r.Rejections = append(r.Rejections, Rejection{By: "alice", Reason: "change it", FromState: StatePlanReview, ForStage: StateSpecReview})
+		}},
+		{"plan review opt-in", func(r *Request) { r.PlanReview = true }},
+		{"handed-over plan", func(r *Request) { r.PlanImported = true }},
+		{"size re-plan", func(r *Request) { r.SizeReplan = &SizeReplan{RunID: "run-1"} }},
+		{"drafted spec", func(r *Request) { r.SpecImported = false }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := approved(t)
+			tc.setup(r)
+			if r.BuildsFromSpecApprovedBySubmission() {
+				t.Error("true, want false")
+			}
+		})
+	}
+	t.Run("a person approved it at spec_review", func(t *testing.T) {
+		// The repository's plan_review opt-in sends a handed-over spec to
+		// spec_review instead of ApproveSpecByFactory.
+		r := newSubmittedSpecRequest(t, t.TempDir(), validSpec)
+		if err := r.CompleteSpecDrafting(fixedNow); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.ApproveSpec("alice", fixedNow); err != nil {
+			t.Fatal(err)
+		}
+		if r.BuildsFromSpecApprovedBySubmission() {
+			t.Error("true, want false")
+		}
+	})
+}

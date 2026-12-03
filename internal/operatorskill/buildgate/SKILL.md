@@ -96,7 +96,8 @@ another profile:
   in this request.
   `submit -spec-file` without `-plan-dir` starts building with no spec review:
   submitting the spec approves it (add `-plan-review` to review before
-  building). Pass `-plan-review` whenever you wrote or edited any part of the
+  building), and its builds run with no AI code review unless the session
+  config sets `code_review_policy`. Pass `-plan-review` whenever you wrote or edited any part of the
   file; omit it only when the operator handed over the exact file unchanged and
   said to submit it. Never write the file and submit it in one step
 - If a handed-over plan stops because the spec's criteria changed, run

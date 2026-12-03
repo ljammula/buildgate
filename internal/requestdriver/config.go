@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"buildgate/internal/codereview"
 	"buildgate/internal/requestsubmit"
 	"buildgate/internal/run"
 	"buildgate/internal/sandbox"
@@ -109,8 +110,10 @@ type WorkerConfig struct {
 	// codeReviewPolicyExplicit records whether the operator actually chose
 	// codeReviewPolicy (CLI flag or session config), as opposed to it
 	// holding worker's own literal default -- BuildTicketRunArgs must
-	// forward -code-review-policy to the drained entry's child
-	// `factoryd <run>` invocation only when this is true. Forwarding it
+	// forward codeReviewPolicy to the drained entry's child
+	// `factoryd <run>` invocation only when this is true (when it is
+	// false, only an entry with ReviewOffByDefault gets a policy: off).
+	// Forwarding it
 	// unconditionally makes run_ticket.go's own flags.Visit-based "was
 	// this explicit" check see worker's default as if the operator had
 	// typed it, silently overriding whatever explicit choice the operator
@@ -203,12 +206,17 @@ func BuildTicketRunArgs(dataDir string, entry *QueueEntry, cfg WorkerConfig) []s
 		"-build-app-max-attempts", strconv.Itoa(cfg.BuildAppMaxAttempts),
 		"-verify-max-attempts", strconv.Itoa(cfg.VerifyMaxAttempts),
 	}
-	// -code-review-policy is forwarded only when the operator actually
-	// chose it (CLI flag or session config): omitting the flag lets the
-	// child `factoryd <run>` invocation's own flag default resolve exactly
-	// as it would for a direct, unconfigured invocation.
+	// -code-review-policy is forwarded when the operator actually chose it
+	// (CLI flag or session config), which always wins. Failing that, a
+	// ticket of a request built from a handed-over spec its submission
+	// approved runs with the review off (entry.ReviewOffByDefault); any other
+	// ticket omits the flag, so the child `factoryd <run>` invocation's own
+	// flag default resolves exactly as it would for a direct, unconfigured
+	// invocation.
 	if cfg.CodeReviewPolicyExplicit {
 		args = append(args, "-code-review-policy", cfg.CodeReviewPolicy)
+	} else if entry.ReviewOffByDefault {
+		args = append(args, "-code-review-policy", codereview.PolicyOff)
 	}
 	// entry.ExecutionHarness is the requester's own per-request execution-role
 	// harness pick (`factoryd submit -harness execution=<name>`); every other
