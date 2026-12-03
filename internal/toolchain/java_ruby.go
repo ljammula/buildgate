@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"buildgate/internal/languageprofile"
 )
 
 // detectJava reads a root pom.xml: it declares a JDK and Maven. The JDK's
@@ -191,21 +193,45 @@ func pomRelease(path string) (string, error) {
 // numbers stated. With neither, any Ruby satisfies it.
 func detectRuby(dir string) ([]Requirement, error) {
 	gemfile, err := readLines(filepath.Join(dir, "Gemfile"))
-	if err != nil || gemfile == nil {
+	if err != nil {
 		return nil, err
+	}
+	source := "Gemfile"
+	if gemfile == nil {
+		if source, err = rubyRootMarker(dir); err != nil || source == "" {
+			return nil, err
+		}
 	}
 	pin, err := rubyPin(dir, gemfile)
 	if err != nil {
 		return nil, err
 	}
-	ruby := Requirement{Tool: Ruby, Source: "Gemfile", Spec: "ruby", Install: DefaultRuby,
+	ruby := Requirement{Tool: Ruby, Source: source, Spec: "ruby", Install: DefaultRuby,
 		satisfied: func(Version) bool { return true }}
 	if pin != nil {
 		ruby = *pin
 	}
-	bundler := Requirement{Tool: Bundler, Source: "Gemfile", Spec: "bundle", Install: ruby.Install,
+	bundler := Requirement{Tool: Bundler, Source: source, Spec: "bundle", Install: ruby.Install,
 		satisfied: func(Version) bool { return true }}
 	return []Requirement{ruby, bundler}, nil
+}
+
+// rubyRootMarker is the root file other than the Gemfile that declares Ruby
+// (the Ruby profile's marker, a gem's *.gemspec), "" when the root has none.
+// Bundler is still declared: it ships with Ruby, so it costs the image nothing,
+// and the build can use it once the gem adds a Gemfile; without one the setup
+// agent installs the gem's dependencies with `gem install`.
+func rubyRootMarker(dir string) (string, error) {
+	matches, err := languageprofile.Detect(dir)
+	if err != nil {
+		return "", err
+	}
+	for _, m := range matches {
+		if m.Profile.ID == "ruby" && len(m.Markers) > 0 {
+			return m.Markers[0], nil
+		}
+	}
+	return "", nil
 }
 
 var gemfileRubyLine = regexp.MustCompile(`^\s*ruby\s*\(?\s*["'](\d+(?:\.\d+){0,2})["']`)

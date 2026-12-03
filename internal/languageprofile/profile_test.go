@@ -140,3 +140,19 @@ func TestPythonInstallUsesCopiesAndNodeWorkspacesAreDetected(t *testing.T) {
 		t.Error("python reports workspaces")
 	}
 }
+
+func TestDetectMatchesAGemWithOnlyAGemspec(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"sequel.gemspec", "Rakefile"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(""), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	matches, err := Detect(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(matches) != 1 || matches[0].Profile.ID != "ruby" || len(matches[0].Markers) != 1 || matches[0].Markers[0] != "sequel.gemspec" {
+		t.Fatalf("matches = %+v, want the Ruby profile on sequel.gemspec", matches)
+	}
+}
