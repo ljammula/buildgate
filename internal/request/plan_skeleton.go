@@ -368,9 +368,8 @@ func findNamedAcceptanceCriteriaSectionWithMask(lines []string, mask []bool) (st
 // The parser never reads item wording to decide whether it is a requirement
 // and renumbers derived items across the document. A non-empty spec with no
 // criteria section and no list items has one criterion, the whole spec:
-// "1. The change does what the spec describes: <title>." with the text of its
-// first top-level heading outside a fence, or without the title when it has
-// none. An empty spec is an error.
+// "1. The change does what the spec describes." A spec with nothing after its
+// leading front matter is an error.
 func SpecAcceptanceCriteria(specContent string) ([]string, error) {
 	parsed := parseSpecAcceptanceCriteria(strings.Split(specContent, "\n"))
 	if parsed.err != nil {
@@ -446,16 +445,22 @@ func parseSpecAcceptanceCriteria(lines []string) parsedSpecCriteria {
 	return parsed
 }
 
+// wholeSpecCriterionText is the fixed text of a list-less spec's one
+// criterion. It names no heading, so editing the spec's title leaves the
+// criterion, and a handed-over plan that covers it, unchanged.
+const wholeSpecCriterionText = "1. The change does what the spec describes."
+
 // wholeSpecCriterion is the one criterion of a spec with no acceptance
-// criteria section and no list items: the change does what the spec
-// describes, named by the first top-level heading outside a fence. Its
-// location spans the first to the last non-blank line. A spec with no
-// non-blank line has no criterion. Only headings, fences and blank lines are
-// read, never wording.
+// criteria section and no list items. Its location spans the first to the
+// last non-blank line after any leading front matter, in the section of the
+// first top-level heading outside a fence. A spec with no such line has no
+// criterion. Only front matter, headings, fences and blank lines are read,
+// never wording.
 func wholeSpecCriterion(lines []string, mask []bool) parsedSpecCriteria {
 	first, last := -1, -1
 	title := ""
-	for i, raw := range lines {
+	for i := FrontMatterBodyOffset(lines); i < len(lines); i++ {
+		raw := lines[i]
 		if strings.TrimSpace(raw) == "" {
 			continue
 		}
@@ -470,13 +475,9 @@ func wholeSpecCriterion(lines []string, mask []bool) parsedSpecCriteria {
 	if first < 0 {
 		return parsedSpecCriteria{}
 	}
-	text := "1. The change does what the spec describes."
-	if label := HeadingLabel(title); title != "" && label != "" {
-		text = "1. The change does what the spec describes: " + strings.TrimSuffix(label, ".") + "."
-	}
 	return parsedSpecCriteria{
-		criteria:  []string{text},
-		locations: []CriterionLocation{{Text: text, Section: title, Item: 1, StartLine: first, EndLine: last}},
+		criteria:  []string{wholeSpecCriterionText},
+		locations: []CriterionLocation{{Text: wholeSpecCriterionText, Section: title, Item: 1, StartLine: first, EndLine: last}},
 		whole:     true,
 	}
 }

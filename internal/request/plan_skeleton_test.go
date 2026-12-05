@@ -385,10 +385,9 @@ func TestSpecAcceptanceCriteriaDerivationIgnoresFencedListsAndSupportsNumberedLi
 
 func TestSpecAcceptanceCriteriaOfAListlessSpecIsTheWholeSpec(t *testing.T) {
 	for _, tc := range []struct{ name, spec, want string }{
-		{"with title", "# Spec title\n\n## Scope\n\nOnly prose.\n", "1. The change does what the spec describes: Spec title."},
-		{"title ending in a period", "# Fix the bug.\n\nProse.\n", "1. The change does what the spec describes: Fix the bug."},
+		{"with title", "# Spec title\n\n## Scope\n\nOnly prose.\n", "1. The change does what the spec describes."},
 		{"without title", "## Scope\n\nOnly prose.\n", "1. The change does what the spec describes."},
-		{"title inside a fence", "Intro.\n\n```\n# not a title\n```\n", "1. The change does what the spec describes."},
+		{"only a list in an excluded section", "# T\n\n## Non-goals\n\n- Not this.\n", "1. The change does what the spec describes."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := SpecAcceptanceCriteria(tc.spec)
@@ -407,8 +406,10 @@ func TestSpecAcceptanceCriteriaOfAListlessSpecIsTheWholeSpec(t *testing.T) {
 }
 
 func TestSpecAcceptanceCriteriaOfAnEmptySpecIsRefused(t *testing.T) {
-	if _, err := SpecAcceptanceCriteria("\n  \n"); err == nil || err.Error() != "spec is empty" {
-		t.Fatalf("err = %v, want \"spec is empty\"", err)
+	for _, spec := range []string{"\n  \n", "---\ntitle: x\n---\n\n"} {
+		if _, err := SpecAcceptanceCriteria(spec); err == nil || err.Error() != "spec is empty" {
+			t.Fatalf("SpecAcceptanceCriteria(%q) err = %v, want \"spec is empty\"", spec, err)
+		}
 	}
 	if got := SpecCriterionLocations("\n"); got != nil {
 		t.Errorf("locations = %v, want none", got)
@@ -418,13 +419,18 @@ func TestSpecAcceptanceCriteriaOfAnEmptySpecIsRefused(t *testing.T) {
 func TestSpecCriterionLocationsOfAListlessSpecSpanTheDocument(t *testing.T) {
 	got := SpecCriterionLocations("\n# Title\n\nProse.\n\n```\ncode\n```\n\n")
 	want := []CriterionLocation{{
-		Text: "1. The change does what the spec describes: Title.", Section: "# Title", Item: 1, StartLine: 1, EndLine: 7,
+		Text: "1. The change does what the spec describes.", Section: "# Title", Item: 1, StartLine: 1, EndLine: 7,
 	}}
 	if !slices.Equal(got, want) {
 		t.Errorf("SpecCriterionLocations = %+v, want %+v", got, want)
 	}
-	got = SpecCriterionLocations("Prose only.\n")
-	want = []CriterionLocation{{Text: "1. The change does what the spec describes.", Item: 1, StartLine: 0, EndLine: 0}}
+	got = SpecCriterionLocations("Intro.\n\n```\n# not a title\n```\n")
+	want = []CriterionLocation{{Text: "1. The change does what the spec describes.", Item: 1, StartLine: 0, EndLine: 4}}
+	if !slices.Equal(got, want) {
+		t.Errorf("SpecCriterionLocations = %+v, want %+v", got, want)
+	}
+	got = SpecCriterionLocations("---\ntitle: x\n---\nProse only.\n")
+	want = []CriterionLocation{{Text: "1. The change does what the spec describes.", Item: 1, StartLine: 3, EndLine: 3}}
 	if !slices.Equal(got, want) {
 		t.Errorf("SpecCriterionLocations = %+v, want %+v", got, want)
 	}
@@ -450,7 +456,7 @@ func TestSpecAcceptanceCriteriaOfAProseBugReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"1. The change does what the spec describes: `expr.Timezone` breaks method calls on `date()` results."}
+	want := []string{"1. The change does what the spec describes."}
 	if !slices.Equal(got, want) {
 		t.Errorf("SpecAcceptanceCriteria = %q, want %q", got, want)
 	}

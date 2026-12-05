@@ -105,9 +105,8 @@ area and in non-excluded `#`/`##` sections are numbered; the excluded headings a
 reader; the exact `## Acceptance criteria` heading uses numbered checks for
 numbered top-level items and derived rules for bullet-only items, refusing a
 mixture of top-level styles. A spec with no criteria heading and no list item
-has one criterion, `1. The change does what the spec describes: <title>.`
-(the first top-level heading outside a fence; no title when it has none), and
-its review note says so.
+has one criterion, `1. The change does what the spec describes.`, and its
+review note says so; a spec with nothing after its front matter is refused.
 Fenced lists use a closing delimiter with the same backtick/tilde character, at
 least the opening length, and no trailing content; thematic breaks end items,
 task checkboxes are removed, and prose after a blank line is outside the
