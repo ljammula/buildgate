@@ -16,12 +16,13 @@ The status is `failure` when:
 - the head leg's verify exited non-zero twice where the base's exited zero; or
 - the head leg left no result where the base left one.
 
-Tests are compared by ID, with each run of six or more digits read as one
-placeholder, so a test whose name carries a temporary directory or a timestamp
-is the same test on both legs. A run job that was cancelled or timed out is
-judged like any other: a leg it left without a result is a missing leg.
+Tests are compared by ID. A base test the head lacks is paired with the one
+head test the base lacks whose ID differs only in runs of six or more digits,
+when each side has exactly one such test, so a test whose name carries a
+temporary directory or a timestamp is the same test on both legs.
 
-It is `error`, never `success`, when the base leg left no result, when more
+It is `error`, never `success`, when the run job was cancelled or timed out,
+when the base leg left no result, when more
 than one open pull request has the head commit, or when the check could not
 run. Change size, changed dependency files, edits to test files, flaky tests
 and failures the base shares are notes in the comment and change no status.

@@ -42,10 +42,8 @@ func (o Outcome) Failed() bool { return o == Error || o == Fail }
 // Tests maps a test ID to its outcome in one launch of the verify command.
 type Tests map[string]Outcome
 
-// add records one outcome for id, keeping the worst. The ID is stored as
-// StableID gives it, so two IDs that differ only in a long number are one test.
+// add records one outcome for id, keeping the worst.
 func (t Tests) add(id string, o Outcome) {
-	id = StableID(id)
 	if old, ok := t[id]; !ok || o > old {
 		t[id] = o
 	}
@@ -53,8 +51,8 @@ func (t Tests) add(id string, o Outcome) {
 
 // StableID replaces each run of six or more ASCII digits in a test ID with
 // "#". Such a run is most often a value made fresh on every run (a temporary
-// directory's suffix, a timestamp, a random seed), which would otherwise make
-// the base's test absent from the head.
+// directory's suffix, a timestamp, a random seed). Decide uses it only to pair
+// one unmatched base test with one unmatched head test (alignToBase).
 func StableID(id string) string {
 	var b strings.Builder
 	run := 0

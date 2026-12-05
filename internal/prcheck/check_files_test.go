@@ -802,3 +802,19 @@ exit 1`
 		t.Errorf("log.tail: %v, %v", fi, err)
 	}
 }
+
+func TestVerdictActionErrorsOnACancelledRun(t *testing.T) {
+	steps := verdictSteps(t)
+	for _, s := range steps {
+		if s.ID == "prcheck" && !strings.Contains(s.If, "github.event.workflow_run.conclusion != 'cancelled'") {
+			t.Errorf("Decide runs on a cancelled run, whose legs may be partial: if %q", s.If)
+		}
+	}
+	last := steps[len(steps)-1]
+	if last.Env["RUN_CONCLUSION"] != "${{ github.event.workflow_run.conclusion }}" || !strings.Contains(last.Run, `"$RUN_CONCLUSION" = cancelled`) {
+		t.Errorf("the status step does not say a cancelled run is the cause: env %v", last.Env)
+	}
+	if strings.Contains(last.If, "cancelled") {
+		t.Errorf("the status step is skipped for a cancelled run: %s", last.If)
+	}
+}

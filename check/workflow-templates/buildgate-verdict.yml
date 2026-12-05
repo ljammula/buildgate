@@ -15,8 +15,8 @@ jobs:
       cancel-in-progress: false
     # workflows: matches by name, and a pull request can add a workflow with
     # that name, so the file's path is checked too. A cancelled or timed-out
-    # run is judged as well: a leg it left without a result is a missing leg,
-    # and a run cancelled by a newer push is for a head that has moved on.
+    # run gets the status error (its legs may be partial); one cancelled by a
+    # newer push is for a head that has moved on, which gets nothing.
     if: >-
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.path == '.github/workflows/buildgate-check.yml'

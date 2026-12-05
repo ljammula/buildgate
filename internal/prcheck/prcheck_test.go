@@ -739,14 +739,35 @@ func TestStableIDReadsALongNumberAsOnePlaceholder(t *testing.T) {
 }
 
 func TestATestNamedForATemporaryDirectoryIsTheSameTestOnBothLegs(t *testing.T) {
-	base := ParseReport([]byte(`{"Action":"pass","Package":"p","Test":"TestRecord/dir_TestRecord111111111/001"}`))
-	head := ParseReport([]byte(`{"Action":"pass","Package":"p","Test":"TestRecord/dir_TestRecord222222222/001"}`))
-	if len(base) != 1 || len(head) != 1 {
-		t.Fatalf("base %v head %v, want one test each", base, head)
+	base := leg("base", []int{0}, tests("p/TestRec/dir111111111", Pass, "a", Pass))
+	head := leg("head", []int{0}, tests("p/TestRec/dir222222222", Pass, "a", Pass))
+	if e := Decide(input(base, head)); e.Conclusion != "success" {
+		t.Errorf("conclusion %q fired %v gone %v, want success", e.Conclusion, firedNames(e), e.TestGone)
 	}
-	for id := range base {
-		if _, ok := head[id]; !ok {
-			t.Errorf("base test %q is absent from the head %v", id, head)
+	red := leg("head", []int{1, 1}, tests("p/TestRec/dir222222222", Fail, "a", Pass), tests("p/TestRec/dir333333333", Fail, "a", Pass))
+	if e := Decide(input(base, red)); e.Conclusion != "failure" || !reflect.DeepEqual(e.NewRed, []string{"p/TestRec/dir111111111"}) {
+		t.Errorf("conclusion %q new red %v, want failure on the base's ID", e.Conclusion, e.NewRed)
+	}
+}
+
+func TestLongNumbersNeverMergeTwoTests(t *testing.T) {
+	base := leg("base", []int{0}, tests("t[1000000]", Pass, "t[2000000]", Pass))
+	cases := []struct {
+		name string
+		head *Leg
+		want string
+	}{
+		{"one of two siblings removed", leg("head", []int{0}, tests("t[1000000]", Pass)), "failure"},
+		{"both renamed, so neither pairs", leg("head", []int{0}, tests("t[3000000]", Pass, "t[4000000]", Pass)), "failure"},
+		{"a sibling newly fails", leg("head", []int{1, 1}, tests("t[1000000]", Pass, "t[2000000]", Fail), tests("t[1000000]", Pass, "t[2000000]", Fail)), "failure"},
+	}
+	for _, c := range cases {
+		if e := Decide(input(base, c.head)); e.Conclusion != c.want {
+			t.Errorf("%s: conclusion %q fired %v, want %q", c.name, e.Conclusion, firedNames(e), c.want)
 		}
+	}
+	skippedSibling := leg("base", []int{0}, tests("t[1000000]", Pass, "t[2000000]", Skipped))
+	if e := Decide(input(skippedSibling, leg("head", []int{0}, tests("t[2000000]", Skipped)))); e.Conclusion != "failure" {
+		t.Errorf("a passing test removed beside a skipped sibling: conclusion %q, want failure", e.Conclusion)
 	}
 }

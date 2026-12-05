@@ -152,7 +152,7 @@ runs:
     # posts error.
     - name: Decide
       id: prcheck
-      if: steps.pre.outputs.proceed == 'true' && steps.fetch.outputs.fresh == 'true'
+      if: steps.pre.outputs.proceed == 'true' && steps.fetch.outputs.fresh == 'true' && github.event.workflow_run.conclusion != 'cancelled'
       shell: bash
       env:
         PROTECTED: ${{ inputs.protected-paths }}
@@ -309,15 +309,19 @@ runs:
         set -euo pipefail
         body="$RUNNER_TEMP/bg-out/comment.md"
         id=
-        if [ -n "$PRIOR" ]; then
-          id=$(gh api -X PATCH "repos/$REPO/issues/comments/$PRIOR" -F "body=@$body" --jq .id 2>/dev/null || true)
+        # gh prints an error body on stdout, so only a call that succeeded and
+        # returned a number gives the comment's ID.
+        if [ -n "$PRIOR" ] && out=$(gh api -X PATCH "repos/$REPO/issues/comments/$PRIOR" -F "body=@$body" --jq .id 2>/dev/null) &&
+          [[ "$out" =~ ^[0-9]+$ ]]; then
+          id=$out
         fi
-        # A forge error on the post is tried twice more before the status is
-        # error.
+        # A failed post is tried twice more before the status is error.
         for wait in 0 10 30; do
           [ -z "$id" ] || break
           sleep "$wait"
-          id=$(gh api "repos/$REPO/issues/$PR/comments" -F "body=@$body" --jq .id || true)
+          if out=$(gh api "repos/$REPO/issues/$PR/comments" -F "body=@$body" --jq .id) && [[ "$out" =~ ^[0-9]+$ ]]; then
+            id=$out
+          fi
         done
         [ -n "$id" ]
         mkdir -p "$RUNNER_TEMP/bg-comment"
@@ -345,6 +349,7 @@ runs:
         HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         PRCHECK_OUTCOME: ${{ steps.prcheck.outcome }}
+        RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
         RENDER_OUTCOME: ${{ steps.render.outcome }}
         COMMENT_OUTCOME: ${{ steps.comment.outcome }}
         WANT_COMMENT: ${{ inputs.comment }}
@@ -357,6 +362,9 @@ runs:
         out="$RUNNER_TEMP/bg-out"
         state=error
         desc="buildgate check: ERROR (the check could not run; see the verdict run)"
+        if [ "$RUN_CONCLUSION" = cancelled ]; then
+          desc="buildgate check: ERROR (the run job was cancelled or timed out; re-run it)"
+        fi
         url=$RUN_URL
         if [ "$PRCHECK_OUTCOME" = success ] && [ "$RENDER_OUTCOME" = success ] &&
           { [ "$WANT_COMMENT" != true ] || [ "$COMMENT_OUTCOME" = success ]; }; then

@@ -52,7 +52,8 @@ func Decide(in Input) Evidence {
 	if perTest {
 		e.Mode = "per_test"
 	}
-	baseEff, headEff := effective(in.Base), effective(in.Head)
+	baseEff := effective(in.Base)
+	headEff := effective(alignToBase(baseEff, in.Head))
 
 	var newRed, gone []string
 	if perTest && in.Head != nil {
@@ -243,4 +244,51 @@ func sharedRed(base, head Tests, haveHead bool) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// alignToBase returns head with, in each launch, a test the base does not have
+// renamed to the base test it matches by StableID, when each side has exactly
+// one unmatched test with that StableID. A test named for a temporary
+// directory or a timestamp is then the same test on both legs, and two tests
+// are never merged into one. head itself is not changed.
+func alignToBase(base Tests, head *Leg) *Leg {
+	if head == nil {
+		return nil
+	}
+	out := &Leg{Meta: head.Meta, Launches: make([]Launch, len(head.Launches))}
+	for i, la := range head.Launches {
+		la.Tests = align(base, la.Tests)
+		out.Launches[i] = la
+	}
+	return out
+}
+
+func align(base, head Tests) Tests {
+	out := make(Tests, len(head))
+	for id, o := range head {
+		out[id] = o
+	}
+	baseOnly := unmatchedByStableID(base, head)
+	for key, hs := range unmatchedByStableID(head, base) {
+		if bs := baseOnly[key]; len(hs) == 1 && len(bs) == 1 {
+			delete(out, hs[0])
+			out[bs[0]] = head[hs[0]]
+		}
+	}
+	return out
+}
+
+// unmatchedByStableID groups the IDs of a that b lacks and that hold a long
+// number, by their StableID.
+func unmatchedByStableID(a, b Tests) map[string][]string {
+	m := map[string][]string{}
+	for id := range a {
+		if _, ok := b[id]; ok {
+			continue
+		}
+		if key := StableID(id); key != id {
+			m[key] = append(m[key], id)
+		}
+	}
+	return m
 }
