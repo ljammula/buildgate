@@ -1,0 +1,26 @@
+{"Time":"2026-12-05T09:22:15.244773-06:00","Action":"start","Package":"example.com/fx"}
+{"Time":"2026-12-05T09:22:15.494688-06:00","Action":"run","Package":"example.com/fx","Test":"TestOK"}
+{"Time":"2026-12-05T09:22:15.494765-06:00","Action":"output","Package":"example.com/fx","Test":"TestOK","Output":"=== RUN   TestOK\n","OutputType":"frame"}
+{"Time":"2026-12-05T09:22:15.494834-06:00","Action":"output","Package":"example.com/fx","Test":"TestOK","Output":"--- PASS: TestOK (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-05T09:22:15.494849-06:00","Action":"pass","Package":"example.com/fx","Test":"TestOK","Elapsed":0}
+{"Time":"2026-12-05T09:22:15.494858-06:00","Action":"run","Package":"example.com/fx","Test":"TestBad"}
+{"Time":"2026-12-05T09:22:15.494862-06:00","Action":"output","Package":"example.com/fx","Test":"TestBad","Output":"=== RUN   TestBad\n","OutputType":"frame"}
+{"Time":"2026-12-05T09:22:15.494867-06:00","Action":"output","Package":"example.com/fx","Test":"TestBad","Output":"    a_test.go:4: no\n","OutputType":"error"}
+{"Time":"2026-12-05T09:22:15.494873-06:00","Action":"output","Package":"example.com/fx","Test":"TestBad","Output":"--- FAIL: TestBad (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-05T09:22:15.494878-06:00","Action":"fail","Package":"example.com/fx","Test":"TestBad","Elapsed":0}
+{"Time":"2026-12-05T09:22:15.494883-06:00","Action":"run","Package":"example.com/fx","Test":"TestSkip"}
+{"Time":"2026-12-05T09:22:15.494887-06:00","Action":"output","Package":"example.com/fx","Test":"TestSkip","Output":"=== RUN   TestSkip\n","OutputType":"frame"}
+{"Time":"2026-12-05T09:22:15.494891-06:00","Action":"output","Package":"example.com/fx","Test":"TestSkip","Output":"    a_test.go:5: s\n"}
+{"Time":"2026-12-05T09:22:15.494896-06:00","Action":"output","Package":"example.com/fx","Test":"TestSkip","Output":"--- SKIP: TestSkip (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-05T09:22:15.4949-06:00","Action":"skip","Package":"example.com/fx","Test":"TestSkip","Elapsed":0}
+{"Time":"2026-12-05T09:22:15.494905-06:00","Action":"run","Package":"example.com/fx","Test":"TestSub"}
+{"Time":"2026-12-05T09:22:15.494909-06:00","Action":"output","Package":"example.com/fx","Test":"TestSub","Output":"=== RUN   TestSub\n","OutputType":"frame"}
+{"Time":"2026-12-05T09:22:15.494913-06:00","Action":"run","Package":"example.com/fx","Test":"TestSub/inner"}
+{"Time":"2026-12-05T09:22:15.494926-06:00","Action":"output","Package":"example.com/fx","Test":"TestSub/inner","Output":"=== RUN   TestSub/inner\n","OutputType":"frame"}
+{"Time":"2026-12-05T09:22:15.494935-06:00","Action":"output","Package":"example.com/fx","Test":"TestSub/inner","Output":"--- PASS: TestSub/inner (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-05T09:22:15.494949-06:00","Action":"pass","Package":"example.com/fx","Test":"TestSub/inner","Elapsed":0}
+{"Time":"2026-12-05T09:22:15.494954-06:00","Action":"output","Package":"example.com/fx","Test":"TestSub","Output":"--- PASS: TestSub (0.00s)\n","OutputType":"frame"}
+{"Time":"2026-12-05T09:22:15.494958-06:00","Action":"pass","Package":"example.com/fx","Test":"TestSub","Elapsed":0}
+{"Time":"2026-12-05T09:22:15.494963-06:00","Action":"output","Package":"example.com/fx","Output":"FAIL\n","OutputType":"frame"}
+{"Time":"2026-12-05T09:22:15.495454-06:00","Action":"output","Package":"example.com/fx","Output":"FAIL\texample.com/fx\t0.250s\n","OutputType":"frame"}
+{"Time":"2026-12-05T09:22:15.4955-06:00","Action":"fail","Package":"example.com/fx","Elapsed":0.251}
