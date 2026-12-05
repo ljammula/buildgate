@@ -255,6 +255,7 @@ Rules for a new boundary:
 | A package's non-test files hold exactly one package comment, beginning `Package <name>` (a command: `Command <name>` or its name) | `TestEveryPackageHasOnePackageComment` | Say what the package does, in the present tense, in the comment above one file's `package` clause; put a blank line after any other file's header comment |
 | Only listed packages import `os/exec` | `TestOnlyListedPackagesRunProcesses` | Run the process through an interface the caller declares, then add the package to `processRunningPackages` |
 | No function assigns a package-level variable, its own package's or another's (an `init` function and a `sync.Once` body excepted) | `TestNoFunctionAssignsAPackageVariable` | Pass the dependency in as a parameter or a struct field. One already listed in `internal/claims/testdata/package_globals_baseline.txt` may shrink, never grow |
+| The pull request check (`check/`, `cmd/prcheck/`, `internal/prcheck/`) holds at most `prcheckSizeCap` non-test lines | `TestPullRequestCheckStaysUnderItsSizeCap` | Make it smaller. A change that needs more raises the cap in the same pull request and says why |
 
 One design rule has no single test, and is checked at review:
 
