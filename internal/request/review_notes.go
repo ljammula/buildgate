@@ -1,7 +1,6 @@
 package request
 
 import (
-	"buildgate/internal/pathrule"
 	"bytes"
 	"fmt"
 	"os"
@@ -14,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"buildgate/internal/evidence"
+	"buildgate/internal/pathrule"
 	"buildgate/internal/policy"
 	"buildgate/internal/sanitize"
 	"buildgate/internal/ticketspec"

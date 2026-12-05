@@ -1,7 +1,6 @@
 package requestdriver_test
 
 import (
-	"buildgate/internal/pathrule"
 	"context"
 	"fmt"
 	"os"
@@ -12,6 +11,7 @@ import (
 	"testing"
 	"unicode"
 
+	"buildgate/internal/pathrule"
 	"buildgate/internal/request"
 	"buildgate/internal/requestdriver"
 	"buildgate/internal/requestdriver/requestdrivertest"

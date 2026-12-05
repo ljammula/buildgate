@@ -1,7 +1,6 @@
 package requestdriver
 
 import (
-	"buildgate/internal/pathrule"
 	"buildgate/internal/request"
 	"fmt"
 	"os"
@@ -9,6 +8,7 @@ import (
 	"strings"
 
 	"buildgate/internal/handoff"
+	"buildgate/internal/pathrule"
 	"buildgate/internal/run"
 	"buildgate/internal/ticketspec"
 )

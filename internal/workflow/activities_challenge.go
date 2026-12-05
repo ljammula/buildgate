@@ -1,7 +1,6 @@
 package workflow
 
 import (
-	"buildgate/internal/pathrule"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -23,6 +22,7 @@ import (
 
 	"buildgate/internal/codereview"
 	"buildgate/internal/evidence"
+	"buildgate/internal/pathrule"
 	"buildgate/internal/pincommit"
 	"buildgate/internal/reproduction"
 	"buildgate/internal/run"

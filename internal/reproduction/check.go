@@ -1,11 +1,11 @@
 package reproduction
 
 import (
-	"buildgate/internal/pathrule"
 	"errors"
 	"path"
 	"strings"
 
+	"buildgate/internal/pathrule"
 	"buildgate/internal/policy"
 	"buildgate/internal/sandbox"
 )

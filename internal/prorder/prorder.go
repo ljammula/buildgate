@@ -7,11 +7,11 @@
 package prorder
 
 import (
-	"buildgate/internal/pathrule"
 	"fmt"
 	"sort"
 	"strings"
 
+	"buildgate/internal/pathrule"
 	"buildgate/internal/policy"
 )
 

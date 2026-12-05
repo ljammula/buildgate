@@ -2,7 +2,6 @@
 package changesize
 
 import (
-	"buildgate/internal/pathrule"
 	"context"
 	"fmt"
 	"path"
@@ -11,6 +10,7 @@ import (
 	"strings"
 
 	"buildgate/internal/evidence"
+	"buildgate/internal/pathrule"
 	"buildgate/internal/policy"
 	"buildgate/internal/run"
 )

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"buildgate/internal/pathrule"
 	"fmt"
 	"io/fs"
 	"path"
@@ -10,6 +9,7 @@ import (
 	"strings"
 
 	"buildgate/internal/languageprofile"
+	"buildgate/internal/pathrule"
 	"buildgate/internal/projectconfig"
 )
 
