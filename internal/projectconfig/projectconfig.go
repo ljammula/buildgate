@@ -69,7 +69,7 @@ type Config struct {
 	// changed file that matches none of these patterns fails the diff_scope
 	// gate, whatever the ticket's Allowed-Files says. Entries are anchored at
 	// the repository root: "dir/" allows everything under dir, any other
-	// entry is a path.Match glob of the whole path (policy.PathAllowed). Empty (the
+	// entry is a path.Match glob of the whole path (pathrule.PathAllowed). Empty (the
 	// default) bounds nothing. A person wrote it, so it always refuses.
 	AllowedPaths []string `yaml:"allowed_paths"`
 	// PROrder lists path groups that ship as separate, stacked pull requests,

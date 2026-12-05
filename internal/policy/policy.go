@@ -6,11 +6,11 @@ package policy
 
 import (
 	"fmt"
-	"path"
 	"regexp"
 	"strings"
 
 	"buildgate/internal/languageprofile"
+	"buildgate/internal/pathrule"
 	"buildgate/internal/run"
 )
 
@@ -71,7 +71,7 @@ func DiffScope(changed, allowed []string) (run.GateResult, []string) {
 // file outside it is a note on the pull request and refuses nothing.
 // AllowedPaths is the repository's .factory.yml allowed_paths, which a person
 // wrote and which therefore always refuses: a changed file that matches none
-// of its patterns (PathAllowed).
+// of its patterns (pathrule.PathAllowed).
 type Scope struct {
 	AllowedFiles []string
 	Unapproved   bool
@@ -121,7 +121,7 @@ func (s Scope) Judge(changed []string) ScopeVerdict {
 	}
 	if len(s.AllowedPaths) > 0 {
 		for _, f := range changed {
-			if !PathAllowed(f, s.AllowedPaths) {
+			if !pathrule.PathAllowed(f, s.AllowedPaths) {
 				v.OutsideRepo = append(v.OutsideRepo, f)
 			}
 		}
@@ -135,26 +135,6 @@ func (s Scope) Judge(changed []string) ScopeVerdict {
 		v.Noted = noted
 	}
 	return v
-}
-
-// PathAllowed reports whether the repository-relative file matches one of
-// patterns, anchored at the repository root: a pattern ending in "/" allows
-// every path under that directory, and any other pattern is a path.Match glob
-// against the whole path ("*.md" allows root-level markdown only, "docs/*.md"
-// that directory's). "**" is not supported (projectconfig refuses it).
-func PathAllowed(file string, patterns []string) bool {
-	for _, p := range patterns {
-		if strings.HasSuffix(p, "/") {
-			if strings.HasPrefix(file, p) {
-				return true
-			}
-			continue
-		}
-		if ok, err := path.Match(p, file); err == nil && ok {
-			return true
-		}
-	}
-	return false
 }
 
 func containsPath(list []string, f string) bool {
@@ -174,35 +154,6 @@ func containsPath(list []string, f string) bool {
 // covered only *_test.go (found live).
 var DefaultTestPatterns = languageprofile.DefaultTestPatterns()
 
-// IsTestFile reports whether the repo-relative file counts as a test file
-// under patterns: the single matcher behind the tests_red_on_base gate and the
-// plan-time feasibility check. A pattern ending in "/" names a test
-// directory and matches any file with that directory as a path segment
-// sequence anywhere in its path ("__tests__/" matches "__tests__/a.js" and
-// "src/x/__tests__/a.js", not "my__tests__/a.js"). Any other pattern is a
-// path.Match glob matched against the full path and the basename; a
-// malformed pattern never matches.
-func IsTestFile(file string, patterns []string) bool {
-	for _, p := range patterns {
-		if strings.HasSuffix(p, "/") {
-			if strings.HasPrefix(p, "/") {
-				continue
-			}
-			if strings.Contains("/"+file, "/"+p) {
-				return true
-			}
-			continue
-		}
-		if matched, err := path.Match(p, file); err == nil && matched {
-			return true
-		}
-		if matched, err := path.Match(p, path.Base(file)); err == nil && matched {
-			return true
-		}
-	}
-	return false
-}
-
 // TestFiles returns the files of changed that count as tests under patterns
 // (DefaultTestPatterns when empty), after harness byproducts are set aside. A malformed pattern never
 // matches (patterns come from a committed .factory.yml, so a typo shows up as
@@ -215,7 +166,7 @@ func TestFiles(changed, patterns []string) []string {
 	}
 	var tests []string
 	for _, f := range ExcludeHarnessByproducts(changed) {
-		if IsTestFile(f, patterns) {
+		if pathrule.IsTestFile(f, patterns) {
 			tests = append(tests, f)
 		}
 	}
@@ -318,7 +269,7 @@ func TestsRedOnBase(tests []string, optOutReason string, optOutRefused bool, pro
 // non-test file -- is flagged. A directory entry (trailing "/") or a
 // glob (contains "*", "?", or "[") could still expand to include a test
 // file the model hasn't named yet, so either makes a ticket feasible
-// without further checking; see matchesAllowed's own doc comment for why
+// without further checking; see pathrule.CoveredByAllowed's own doc comment for why
 // those are the only two non-exact Allowed-Files forms.
 func TicketTestsFeasible(allowed []string, patterns []string, optOutReason string) bool {
 	if optOutReason != "" {
@@ -337,7 +288,7 @@ func TicketTestsFeasible(allowed []string, patterns []string, optOutReason strin
 		if strings.ContainsAny(entry, "*?[") {
 			return true
 		}
-		if IsTestFile(entry, patterns) {
+		if pathrule.IsTestFile(entry, patterns) {
 			return true
 		}
 	}
@@ -1033,52 +984,10 @@ func ExcludeHarnessByproducts(changed []string) []string {
 	return filtered
 }
 
-// matchesAllowed reports whether changed file f satisfies one of a
-// ticket's declared Allowed-Files patterns. Three forms, checked in order:
-//
-//   - exact path match (the original, and still the common, form — every
-//     already-declared ticket keeps working unchanged);
-//   - a directory prefix ending in "/", matching that directory and
-//     everything under it recursively — for a whole directory of
-//     tool-generated files (e.g. a Flutter `gen-l10n` output directory)
-//     whose exact filenames a ticket author can't enumerate up front;
-//   - a shell glob (path.Match semantics: "*" matches within one path
-//     segment, "?" matches one character, no "/" crossing) — for a known
-//     filename pattern within a single directory, e.g.
-//     "app/l10n/app_localizations*.dart".
-func matchesAllowed(f string, patterns []string) bool {
-	for _, pattern := range patterns {
-		if f == pattern {
-			return true
-		}
-		if strings.HasSuffix(pattern, "/") {
-			if strings.HasPrefix(f, pattern) {
-				return true
-			}
-			continue
-		}
-		if ok, err := path.Match(pattern, f); err == nil && ok {
-			return true
-		}
-	}
-	return false
-}
-
-// PathCoveredByAllowed reports whether path is covered by allowed, using
-// the identical exact/directory-prefix/glob matching matchesAllowed
-// applies to a single ticket's own declared Allowed-Files against its own
-// diff. Exported for cmd/factoryd's plan-time criterion-paths feasibility
-// check (writeAndValidateDraftedTickets), which matches a spec
-// criterion's own named file against the UNION of Allowed-Files of every
-// ticket that lists the criterion as covered, not one ticket's own diff.
-func PathCoveredByAllowed(path string, allowed []string) bool {
-	return matchesAllowed(path, allowed)
-}
-
 func diffScopeViolations(changed, allowed []string) []string {
 	var violations []string
 	for _, f := range changed {
-		if !matchesAllowed(f, allowed) {
+		if !pathrule.CoveredByAllowed(f, allowed) {
 			violations = append(violations, f)
 		}
 	}

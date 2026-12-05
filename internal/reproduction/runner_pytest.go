@@ -1,6 +1,7 @@
 package reproduction
 
 import (
+	"buildgate/internal/junitxml"
 	"buildgate/internal/languageprofile"
 	"fmt"
 	"path"
@@ -177,7 +178,7 @@ var pyModuleError = regexp.MustCompile(`ModuleNotFoundError`)
 // pytest writes no report for 3 and 4) are missing. Otherwise each case's
 // failure, error or skip, merged per ID over its parameter sets.
 func (pytestJUnit) Classify(p string, report []byte, exit int, ids []string) (map[string]Kind, Outcome) {
-	cases, ok := readJUnit(report)
+	cases, ok := junitxml.Read(report)
 	collection := pyCollectionErrors(cases)
 	for _, c := range collection {
 		if compileFailure(c.Error.Message+"\n"+c.Error.Body, p, pyModuleError) {
@@ -196,8 +197,8 @@ func (pytestJUnit) Classify(p string, report []byte, exit int, ids []string) (ma
 
 // pyCollectionErrors: pytest records a module that failed to collect as a
 // case with no class name and an <error>.
-func pyCollectionErrors(cases []junitCase) []junitCase {
-	var out []junitCase
+func pyCollectionErrors(cases []junitxml.Case) []junitxml.Case {
+	var out []junitxml.Case
 	for _, c := range cases {
 		if c.ClassName == "" && c.Error != nil {
 			out = append(out, c)
@@ -210,7 +211,7 @@ func pyCollectionErrors(cases []junitCase) []junitCase {
 // dropped, and a class name after the module's dotted path is the class.
 // The module is the last component of the class name that starts with
 // "test" or ends in "_test"; classes follow it.
-func pyCaseID(c junitCase) string {
+func pyCaseID(c junitxml.Case) string {
 	name, _, _ := strings.Cut(c.Name, "[")
 	parts := strings.Split(c.ClassName, ".")
 	for i := len(parts) - 1; i >= 0; i-- {
@@ -226,7 +227,7 @@ func pyCaseID(c junitCase) string {
 
 // pyProblemKind: the plugin's timeout; for a failure, an assertion is a fail
 // and any other exception an error.
-func pyProblemKind(p *junitProblem, def Kind) Kind {
+func pyProblemKind(p *junitxml.Problem, def Kind) Kind {
 	if strings.Contains(p.Message, "BgReproTimeout") {
 		return KindTimeout
 	}
