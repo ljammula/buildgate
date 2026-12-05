@@ -126,6 +126,9 @@ func SpecReviewNotes(specContent string) []string {
 	if len(parsed.criteria) == 0 {
 		return nil
 	}
+	if parsed.whole {
+		return []string{"The spec has no list of acceptance criteria; the whole spec is criterion 1."}
+	}
 	criteria := parsed.criteria
 	var notes []string
 	derivedSections := len(parsed.sections)

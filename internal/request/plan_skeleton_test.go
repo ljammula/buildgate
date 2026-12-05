@@ -1,6 +1,7 @@
 package request
 
 import (
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -312,10 +313,10 @@ func TestSpecAcceptanceCriteriaCount(t *testing.T) {
 	}
 }
 
-func TestSpecAcceptanceCriteriaCountRejectsASpecWithoutCriteria(t *testing.T) {
-	_, err := SpecAcceptanceCriteriaCount("# Spec\n\n## Problem\n\nx\n")
-	if err == nil {
-		t.Fatal("SpecAcceptanceCriteriaCount(no criteria section) = nil, want error")
+func TestSpecAcceptanceCriteriaCountOfASpecWithoutCriteriaIsOne(t *testing.T) {
+	count, err := SpecAcceptanceCriteriaCount("# Spec\n\n## Problem\n\nx\n")
+	if err != nil || count != 1 {
+		t.Fatalf("SpecAcceptanceCriteriaCount(no criteria section) = %d, %v, want 1", count, err)
 	}
 }
 
@@ -382,10 +383,86 @@ func TestSpecAcceptanceCriteriaDerivationIgnoresFencedListsAndSupportsNumberedLi
 	}
 }
 
-func TestSpecAcceptanceCriteriaDerivationRejectsASpecWithNoLists(t *testing.T) {
-	_, err := SpecAcceptanceCriteria("# Spec\n\n## Scope\n\nOnly prose.\n")
-	if err == nil || !strings.Contains(err.Error(), "no list items to derive criteria from") {
-		t.Fatalf("SpecAcceptanceCriteria(no lists) = %v, want a derivation error", err)
+func TestSpecAcceptanceCriteriaOfAListlessSpecIsTheWholeSpec(t *testing.T) {
+	for _, tc := range []struct{ name, spec, want string }{
+		{"with title", "# Spec title\n\n## Scope\n\nOnly prose.\n", "1. The change does what the spec describes."},
+		{"without title", "## Scope\n\nOnly prose.\n", "1. The change does what the spec describes."},
+		{"only a list in an excluded section", "# T\n\n## Non-goals\n\n- Not this.\n", "1. The change does what the spec describes."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := SpecAcceptanceCriteria(tc.spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got, []string{tc.want}) {
+				t.Errorf("SpecAcceptanceCriteria = %q, want %q", got, []string{tc.want})
+			}
+			count, err := SpecAcceptanceCriteriaCount(tc.spec)
+			if err != nil || count != 1 {
+				t.Errorf("SpecAcceptanceCriteriaCount = %d, %v, want 1", count, err)
+			}
+		})
+	}
+}
+
+func TestSpecAcceptanceCriteriaOfAnEmptySpecIsRefused(t *testing.T) {
+	for _, spec := range []string{"\n  \n", "---\ntitle: x\n---\n\n"} {
+		if _, err := SpecAcceptanceCriteria(spec); err == nil || err.Error() != "spec is empty" {
+			t.Fatalf("SpecAcceptanceCriteria(%q) err = %v, want \"spec is empty\"", spec, err)
+		}
+	}
+	if got := SpecCriterionLocations("\n"); got != nil {
+		t.Errorf("locations = %v, want none", got)
+	}
+}
+
+func TestSpecCriterionLocationsOfAListlessSpecSpanTheDocument(t *testing.T) {
+	got := SpecCriterionLocations("\n# Title\n\nProse.\n\n```\ncode\n```\n\n")
+	want := []CriterionLocation{{
+		Text: "1. The change does what the spec describes.", Section: "# Title", Item: 1, StartLine: 1, EndLine: 7,
+	}}
+	if !slices.Equal(got, want) {
+		t.Errorf("SpecCriterionLocations = %+v, want %+v", got, want)
+	}
+	got = SpecCriterionLocations("Intro.\n\n```\n# not a title\n```\n")
+	want = []CriterionLocation{{Text: "1. The change does what the spec describes.", Item: 1, StartLine: 0, EndLine: 4}}
+	if !slices.Equal(got, want) {
+		t.Errorf("SpecCriterionLocations = %+v, want %+v", got, want)
+	}
+	got = SpecCriterionLocations("---\ntitle: x\n---\nProse only.\n")
+	want = []CriterionLocation{{Text: "1. The change does what the spec describes.", Item: 1, StartLine: 3, EndLine: 3}}
+	if !slices.Equal(got, want) {
+		t.Errorf("SpecCriterionLocations = %+v, want %+v", got, want)
+	}
+}
+
+func TestSpecReviewNotesOfAListlessSpecSaysTheWholeSpecIsCriterionOne(t *testing.T) {
+	got := SpecReviewNotes("# Title\n\nThe commit message must say why.\n")
+	want := []string{"The spec has no list of acceptance criteria; the whole spec is criterion 1."}
+	if !slices.Equal(got, want) {
+		t.Errorf("SpecReviewNotes = %q, want %q", got, want)
+	}
+	if got := SpecReviewNotes("# Title\n\n- One.\n"); slices.Contains(got, want[0]) {
+		t.Errorf("a spec with a list got the whole-spec note: %q", got)
+	}
+}
+
+func TestSpecAcceptanceCriteriaOfAProseBugReport(t *testing.T) {
+	spec, err := os.ReadFile("testdata/expr-3-prose-bug-report.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := SpecAcceptanceCriteria(string(spec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"1. The change does what the spec describes."}
+	if !slices.Equal(got, want) {
+		t.Errorf("SpecAcceptanceCriteria = %q, want %q", got, want)
+	}
+	locations := SpecCriterionLocations(string(spec))
+	if len(locations) != 1 || locations[0].StartLine != 0 || locations[0].EndLine != 28 {
+		t.Errorf("locations = %+v, want one spanning lines 0-28", locations)
 	}
 }
 
@@ -581,8 +658,8 @@ func assertParseScalesLinearly(t *testing.T, doc func(n int) string, n int, pars
 
 func TestSpecAcceptanceCriteriaLargeHeadingDocumentIsLinearEnough(t *testing.T) {
 	started := time.Now()
-	if _, err := SpecAcceptanceCriteria(headingDocument(10_000)); err == nil {
-		t.Fatal("document with no list items: want a derivation error")
+	if got, err := SpecAcceptanceCriteria(headingDocument(10_000)); err != nil || len(got) != 1 {
+		t.Fatalf("document with no list items = %d criteria, %v, want the one whole-spec criterion", len(got), err)
 	}
 	if elapsed := time.Since(started); elapsed > 30*time.Second {
 		t.Fatalf("parsing 10000 headings took %s", elapsed)

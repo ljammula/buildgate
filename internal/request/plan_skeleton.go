@@ -366,7 +366,10 @@ func findNamedAcceptanceCriteriaSectionWithMask(lines []string, mask []bool) (st
 // item, task checkboxes are removed, and prose after a blank line ends an
 // item; a lazy unindented continuation without that blank still folds in.
 // The parser never reads item wording to decide whether it is a requirement
-// and renumbers derived items across the document.
+// and renumbers derived items across the document. A non-empty spec with no
+// criteria section and no list items has one criterion, the whole spec:
+// "1. The change does what the spec describes." A spec with nothing after its
+// leading front matter is an error.
 func SpecAcceptanceCriteria(specContent string) ([]string, error) {
 	parsed := parseSpecAcceptanceCriteria(strings.Split(specContent, "\n"))
 	if parsed.err != nil {
@@ -379,7 +382,7 @@ func SpecAcceptanceCriteria(specContent string) ([]string, error) {
 		if parsed.exact {
 			return nil, fmt.Errorf("spec's %q section has no list items", specAcceptanceCriteriaHeading)
 		}
-		return nil, fmt.Errorf("spec has no %q section and no list items to derive criteria from", specAcceptanceCriteriaHeading)
+		return nil, fmt.Errorf("spec is empty")
 	}
 	return parsed.criteria, nil
 }
@@ -403,7 +406,10 @@ type parsedSpecCriteria struct {
 	named     bool
 	heading   string
 	exact     bool
-	err       error
+	// whole is set when the spec has no criteria section and no list items,
+	// and its one criterion is the whole document.
+	whole bool
+	err   error
 }
 
 func parseSpecAcceptanceCriteria(lines []string) parsedSpecCriteria {
@@ -432,7 +438,48 @@ func parseSpecAcceptanceCriteria(lines []string) parsedSpecCriteria {
 	if start, end, heading, ok := findNamedAcceptanceCriteriaSectionWithMask(lines, mask); ok {
 		return deriveSectionCriteria(lines[start:end], start, heading, true, mask[start:end])
 	}
-	return deriveAcceptanceCriteria(lines, mask)
+	parsed := deriveAcceptanceCriteria(lines, mask)
+	if len(parsed.criteria) == 0 {
+		return wholeSpecCriterion(lines, mask)
+	}
+	return parsed
+}
+
+// wholeSpecCriterionText is the fixed text of a list-less spec's one
+// criterion. It names no heading, so editing the spec's title leaves the
+// criterion, and a handed-over plan that covers it, unchanged.
+const wholeSpecCriterionText = "1. The change does what the spec describes."
+
+// wholeSpecCriterion is the one criterion of a spec with no acceptance
+// criteria section and no list items. Its location spans the first to the
+// last non-blank line after any leading front matter, in the section of the
+// first top-level heading outside a fence. A spec with no such line has no
+// criterion. Only front matter, headings, fences and blank lines are read,
+// never wording.
+func wholeSpecCriterion(lines []string, mask []bool) parsedSpecCriteria {
+	first, last := -1, -1
+	title := ""
+	for i := FrontMatterBodyOffset(lines); i < len(lines); i++ {
+		raw := lines[i]
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		if first < 0 {
+			first = i
+		}
+		last = i
+		if title == "" && MarkdownHeadingLevel(raw) == 1 && headingIsOutsideFence(mask, i) {
+			title = strings.TrimSpace(raw)
+		}
+	}
+	if first < 0 {
+		return parsedSpecCriteria{}
+	}
+	return parsedSpecCriteria{
+		criteria:  []string{wholeSpecCriterionText},
+		locations: []CriterionLocation{{Text: wholeSpecCriterionText, Section: title, Item: 1, StartLine: first, EndLine: last}},
+		whole:     true,
+	}
 }
 
 // SpecCriterionLocations returns the structural locations of the current

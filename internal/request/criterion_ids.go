@@ -84,7 +84,8 @@ func ValidateSpecCriteria(content string, requireIDs bool) error {
 // as read by SpecAcceptanceCriteria; a named "## Acceptance criteria" section
 // keeps its numbered check for numbered items and derives factory-numbered
 // criteria for bullet-only items, while a spec without that section gets
-// criteria derived from headings and list markup only. It intentionally does
+// criteria derived from headings and list markup only, and a spec with no
+// list at all has the whole spec as its one criterion. It intentionally does
 // not require the drafted-spec skeleton or criterion IDs.
 func ValidateHandedOverSpec(content string) error {
 	if err := validateSpecSize(content); err != nil {
