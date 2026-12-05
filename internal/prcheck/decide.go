@@ -3,6 +3,7 @@ package prcheck
 import (
 	"fmt"
 	"sort"
+	"time"
 )
 
 // The conclusions of Decide. None means no status is posted (a stale result).
@@ -26,6 +27,14 @@ type Input struct {
 	Stats      []Stat
 	Protected  []string // the owner's protected-paths patterns
 	AttestNote string   // why the record is not attested, empty when nothing is to say
+
+	// BaseProblem and HeadProblem say why a leg is nil (unreadable or over a
+	// limit); they are recorded in the no_base and no_result details.
+	BaseProblem, HeadProblem string
+
+	// Where the result came from, recorded as given.
+	Repo, RunID, ActionSHA string
+	Now                    time.Time
 }
 
 // Decide applies the verdict rules, in order, to in. It is a pure function:
@@ -33,7 +42,11 @@ type Input struct {
 // The conclusion is none when the result is stale, else failure if any failure
 // rule fired, else error if shared_head or no_base fired, else success.
 func Decide(in Input) Evidence {
-	e := Evidence{Schema: 1, HeadSHA: oneLine(in.HeadSHA, 64), PR: in.PR, OpenPRs: in.OpenPRs, RunURL: oneLine(in.RunURL, 200)}
+	e := Evidence{Schema: 1, HeadSHA: oneLine(in.HeadSHA, 64), PR: in.PR, OpenPRs: in.OpenPRs, RunURL: oneLine(in.RunURL, 200),
+		Repo: oneLine(in.Repo, 200), RunID: oneLine(in.RunID, 40), ActionSHA: oneLine(in.ActionSHA, 64)}
+	if !in.Now.IsZero() {
+		e.Time = in.Now.UTC().Format(time.RFC3339)
+	}
 	e.Base, e.Head = summarize(in.Base), summarize(in.Head)
 	perTest := in.Base != nil && hasTests(in.Base)
 	e.Mode = "exit"
@@ -55,8 +68,8 @@ func Decide(in Input) Evidence {
 		{Order: 0, Name: "stale", Fired: stale(in), Detail: "a leg's head commit is not the head the verdict job fetched"},
 		{Order: 1, Name: "shared_head", Fired: in.OpenPRs > 1, Detail: fmt.Sprintf("%d open pull requests share the head commit", in.OpenPRs)},
 		{Order: 2, Name: "protected_path", Fired: len(protected) > 0, Detail: fmt.Sprintf("%d protected paths changed", len(protected))},
-		{Order: 3, Name: "no_result", Fired: in.Head == nil && in.Base != nil, Detail: "the head leg has no result and the base leg has"},
-		{Order: 4, Name: "no_base", Fired: in.Base == nil, Detail: "the base leg has no result"},
+		{Order: 3, Name: "no_result", Fired: in.Head == nil && in.Base != nil, Detail: withProblem("the head leg has no result and the base leg has", in.HeadProblem)},
+		{Order: 4, Name: "no_base", Fired: in.Base == nil, Detail: withProblem("the base leg has no result", in.BaseProblem)},
 		{Order: 5, Name: "new_red", Fired: len(newRed) > 0, Detail: fmt.Sprintf("%d tests failed on head and not on base (per-test mode only)", len(newRed))},
 		{Order: 6, Name: "test_gone", Fired: len(gone) > 0, Detail: fmt.Sprintf("%d tests passed on base and are absent or skipped on head (per-test mode only)", len(gone))},
 		{Order: 7, Name: "new_red_exit", Fired: exitRed, Detail: "verify exited zero on base and non-zero on head, with no test found by rules 5 and 6"},
@@ -67,9 +80,17 @@ func Decide(in Input) Evidence {
 	e.NewRed, e.NewRedTotal = capList(newRed)
 	e.TestGone, e.TestGoneTotal = capList(gone)
 	e.ProtectedChanged, e.ProtectedChangedTotal = capList(protected)
+	e.BaseRed, e.BaseRedTotal = capList(sharedRed(baseEff, headEff, in.Head != nil))
 	e.Notes = notes(in, perTest, baseEff, headEff)
 	e.Headline = headline(e)
 	return e
+}
+
+func withProblem(detail, problem string) string {
+	if problem == "" {
+		return detail
+	}
+	return detail + ": " + oneLine(problem, maxStringRunes)
 }
 
 func stale(in Input) bool {
@@ -126,24 +147,22 @@ func allZero(l *Leg) bool {
 	return len(l.Launches) > 0
 }
 
-// effective folds a leg's launches into one outcome per test. A test counts as
-// failed only if every launch of the leg has it failed (then its worst
-// outcome); otherwise it takes the mildest outcome among the launches that
-// ran it without failing, or pass when it only failed in a launch while
-// another launch did not run it.
+// effective folds a leg's launches into one outcome per test. Absence from a
+// launch carries no information, so only the launches that ran the test count:
+// it is failed when it failed in every launch that ran it (its worst outcome
+// then), else it takes the mildest outcome among the launches where it did not
+// fail.
 func effective(l *Leg) Tests {
 	out := Tests{}
 	if l == nil {
 		return out
 	}
-	ids := map[string]bool{}
 	for _, la := range l.Launches {
 		for id := range la.Tests {
-			ids[id] = true
+			if _, done := out[id]; !done {
+				out[id] = foldLaunches(l.Launches, id)
+			}
 		}
-	}
-	for id := range ids {
-		out[id] = foldLaunches(l.Launches, id)
 	}
 	return out
 }
@@ -152,24 +171,25 @@ func foldLaunches(launches []Launch, id string) Outcome {
 	allFailed, worst := true, Pass
 	mildest, haveMild := Fail, false
 	for _, la := range launches {
-		o, ok := la.Tests[id]
-		if !ok || !o.Failed() {
-			allFailed = false
+		o, ran := la.Tests[id]
+		if !ran {
+			continue
 		}
-		if ok && o > worst {
+		if o > worst {
 			worst = o
 		}
-		if ok && !o.Failed() && o < mildest {
+		if o.Failed() {
+			continue
+		}
+		allFailed = false
+		if o < mildest {
 			mildest, haveMild = o, true
 		}
 	}
-	switch {
-	case allFailed:
+	if allFailed || !haveMild {
 		return worst
-	case haveMild:
-		return mildest
 	}
-	return Pass
+	return mildest
 }
 
 func newlyRed(base, head Tests) []string {
@@ -209,4 +229,19 @@ func capList(items []string) ([]string, int) {
 		out[i] = oneLine(s, maxStringRunes)
 	}
 	return out, total
+}
+
+// sharedRed is the tests that fail on the base and on the head.
+func sharedRed(base, head Tests, haveHead bool) []string {
+	var out []string
+	if !haveHead {
+		return out
+	}
+	for id, o := range base {
+		if o.Failed() && head[id].Failed() {
+			out = append(out, id)
+		}
+	}
+	sort.Strings(out)
+	return out
 }

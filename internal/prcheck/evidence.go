@@ -31,17 +31,31 @@ type Rule struct {
 // LegSummary is what the record keeps of one leg. Its strings came from the
 // leg and are cleaned to one line.
 type LegSummary struct {
-	Present   bool   `json:"present"`
-	Exits     []int  `json:"exits,omitempty"`
-	Passed    int    `json:"passed"`
-	Failed    int    `json:"failed"`
-	Skipped   int    `json:"skipped"`
-	Verify    string `json:"verify,omitempty"`
-	RunnerOS  string `json:"runner_os,omitempty"`
-	MergeSHA  string `json:"merge_sha,omitempty"`
-	BaseSHA   string `json:"base_sha,omitempty"`
-	HeadSHA   string `json:"head_sha,omitempty"`
-	Truncated bool   `json:"truncated,omitempty"`
+	Present   bool           `json:"present"`
+	Runs      []LaunchRecord `json:"runs,omitempty"`
+	Passed    int            `json:"passed"`
+	Failed    int            `json:"failed"`
+	Skipped   int            `json:"skipped"`
+	Verify    string         `json:"verify,omitempty"`
+	RunnerOS  string         `json:"runner_os,omitempty"`
+	MergeSHA  string         `json:"merge_sha,omitempty"`
+	BaseSHA   string         `json:"base_sha,omitempty"`
+	HeadSHA   string         `json:"head_sha,omitempty"`
+	Truncated bool           `json:"truncated,omitempty"`
+}
+
+// LaunchRecord is one launch of a leg as recorded: its exit, seconds and the
+// sha256 of every report file it read.
+type LaunchRecord struct {
+	Exit    int          `json:"exit"`
+	Seconds float64      `json:"seconds"`
+	Reports []ReportHash `json:"reports"`
+}
+
+// ReportHash is one report file of a launch and the sha256 of its bytes.
+type ReportHash struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
 }
 
 // Note is something worth a reviewer's eye that never changes the conclusion.
@@ -63,10 +77,16 @@ type Evidence struct {
 	PR                    int        `json:"pr"`
 	OpenPRs               int        `json:"open_prs"`
 	RunURL                string     `json:"run_url,omitempty"`
+	Repo                  string     `json:"repo,omitempty"`
+	RunID                 string     `json:"run_id,omitempty"`
+	ActionSHA             string     `json:"action_sha,omitempty"`
+	Time                  string     `json:"time,omitempty"`
 	Mode                  string     `json:"mode"`
 	Rules                 []Rule     `json:"rules"`
 	Base                  LegSummary `json:"base"`
 	Head                  LegSummary `json:"head"`
+	BaseRed               []string   `json:"base_red"`
+	BaseRedTotal          int        `json:"base_red_total"`
 	NewRed                []string   `json:"new_red"`
 	NewRedTotal           int        `json:"new_red_total"`
 	TestGone              []string   `json:"test_gone"`
@@ -132,7 +152,11 @@ func summarize(l *Leg) LegSummary {
 		MergeSHA: oneLine(l.Meta.MergeSHA, 64), BaseSHA: oneLine(l.Meta.BaseSHA, 64), HeadSHA: oneLine(l.Meta.HeadSHA, 64),
 		Truncated: l.Meta.Truncated}
 	for _, la := range l.Launches {
-		s.Exits = append(s.Exits, la.Exit)
+		rec := LaunchRecord{Exit: la.Exit, Seconds: la.Seconds, Reports: []ReportHash{}}
+		for _, f := range la.Reports {
+			rec.Reports = append(rec.Reports, ReportHash{Path: oneLine(f.Path, maxStringRunes), SHA256: oneLine(f.SHA256, 64)})
+		}
+		s.Runs = append(s.Runs, rec)
 	}
 	for _, o := range effective(l) {
 		switch {
@@ -203,7 +227,11 @@ func (e Evidence) Description() string {
 	return string(d)
 }
 
-func exitsText(exits []int) string {
+func exitsText(runs []LaunchRecord) string {
+	var exits []int
+	for _, r := range runs {
+		exits = append(exits, r.Exit)
+	}
 	switch {
 	case len(exits) == 1:
 		return fmt.Sprintf("exit %d", exits[0])
@@ -220,9 +248,9 @@ func legText(s LegSummary) string {
 		return "no result"
 	}
 	if s.Passed+s.Failed+s.Skipped == 0 {
-		return exitsText(s.Exits) + " · no per-test report"
+		return exitsText(s.Runs) + " · no per-test report"
 	}
-	return fmt.Sprintf("%s · %d passed · %d failed · %d skipped", exitsText(s.Exits), s.Passed, s.Failed, s.Skipped)
+	return fmt.Sprintf("%s · %d passed · %d failed · %d skipped", exitsText(s.Runs), s.Passed, s.Failed, s.Skipped)
 }
 
 func shortSHA(s string) string {
@@ -374,13 +402,7 @@ func legNotes(in Input, perTest bool, baseEff, headEff Tests) []Note {
 		return out
 	}
 	if perTest && in.Head != nil {
-		var both []string
-		for id, o := range baseEff {
-			if o.Failed() && headEff[id].Failed() {
-				both = append(both, id)
-			}
-		}
-		if len(both) > 0 {
+		if both := sharedRed(baseEff, headEff, true); len(both) > 0 {
 			out = append(out, Note{Kind: "base_red", Text: fmt.Sprintf("base red: %s fail on base and on head", plural(len(both), "test"))})
 		}
 	}

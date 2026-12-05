@@ -1,6 +1,8 @@
 package prcheck
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -8,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -157,7 +160,8 @@ func TestDecideNeedsTwoRedHeadLaunches(t *testing.T) {
 	}{
 		{"failed in both launches", leg("head", []int{1, 1}, failA, failA), "failure", []string{"new_red"}},
 		{"failed once, passed once", leg("head", []int{1, 0}, failA, green), "success", []string{"pass"}},
-		{"failed once, second launch did not run it", leg("head", []int{1, 0}, failA, tests("b", Pass, "c", Skipped)), "success", []string{"pass"}},
+		{"failed where run, second launch did not run it", leg("head", []int{1, 0}, failA, tests("b", Pass, "c", Skipped)), "failure", []string{"new_red"}},
+		{"second launch unparseable", leg("head", []int{1, 1}, failA, Tests{}), "failure", []string{"new_red"}},
 		{"error in one, failure in the other counts as red", leg("head", []int{1, 1}, tests("a", Error, "b", Pass, "c", Skipped), failA), "failure", []string{"new_red"}},
 		{"exit non-zero once only", leg("head", []int{1, 0}, green, green), "success", []string{"pass"}},
 		{"exit non-zero twice", leg("head", []int{1, 1}, green, green), "failure", []string{"new_red_exit"}},
@@ -511,6 +515,10 @@ func TestReadLegReadsMetaAndBothLaunches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sum := sha256.Sum256([]byte(`{"Action":"fail","Package":"p","Test":"A"}`))
+	if got := l.Launches[0].Reports; len(got) != 1 || got[0].Path != "go.json" || got[0].SHA256 != hex.EncodeToString(sum[:]) || l.Launches[1].Seconds != 2 {
+		t.Errorf("reports = %+v", got)
+	}
 	if len(l.Launches) != 2 || l.Launches[0].Exit != 1 || l.Launches[0].Tests["p/A"] != Fail || l.Launches[1].Tests["p/A"] != Pass || l.Meta.HeadSHA != "h" {
 		t.Errorf("leg = %+v", l)
 	}
@@ -547,5 +555,125 @@ func TestLostTestLinesAndDependencyFiles(t *testing.T) {
 	}
 	if got, want := DependencyFiles(changes), []string{"pom.xml", "sub/yarn.lock", "x.csproj"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("deps = %v, want %v", got, want)
+	}
+}
+
+func TestDecideDoesNotPassARedHeadWhoseSecondReportIsMissing(t *testing.T) {
+	base := leg("base", []int{1}, tests("r", Fail, "t", Pass))
+	head := leg("head", []int{1, 1}, tests("r", Fail, "t", Fail), Tests{})
+	e := Decide(input(base, head))
+	if e.Conclusion != "failure" || !reflect.DeepEqual(firedNames(e), []string{"new_red"}) || !reflect.DeepEqual(e.NewRed, []string{"t"}) {
+		t.Errorf("conclusion %q fired %v new red %v", e.Conclusion, firedNames(e), e.NewRed)
+	}
+}
+
+func TestParseProtectedRefusesPatternsThatWouldProtectNothing(t *testing.T) {
+	for _, bad := range []string{"tests/**", "/tests/", "["} {
+		if _, err := ParseProtected("docs/\n" + bad + "\n"); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	got, err := ParseProtected("\n tests \ndocs/\n*.lock\n\n")
+	if err != nil || !reflect.DeepEqual(got, []string{"tests", "docs/", "*.lock"}) {
+		t.Errorf("ParseProtected = %q, %v", got, err)
+	}
+}
+
+func TestPlainOwnerPatternProtectsThePathAndEverythingUnderIt(t *testing.T) {
+	changes := []Change{{'M', "tests"}, {'M', "tests/a/b_test.go"}, {'M', "testsuite/x.go"}, {'M', "src/tests/x.go"}, {'A', "a.lock"}}
+	got := ProtectedChanged(changes, []string{"tests", "*.lock"})
+	if want := []string{"a.lock", "tests", "tests/a/b_test.go"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("protected = %q, want %q", got, want)
+	}
+}
+
+func TestReadLegRefusesALegOverALimit(t *testing.T) {
+	meta := func(side string, runs int) string {
+		return `{"schema":1,"side":"` + side + `","runs":[` + strings.TrimSuffix(strings.Repeat(`{"exit":0},`, runs), ",") + `]}`
+	}
+	rep := func(ids ...string) string {
+		var b strings.Builder
+		for _, id := range ids {
+			b.WriteString(`{"Action":"pass","Package":"p","Test":"` + id + `"}` + "\n")
+		}
+		return b.String()
+	}
+	lim := Limits{FilesPerLaunch: 2, TotalBytes: 1000, TestIDs: 3}
+	cases := map[string]map[string]string{
+		"too many files":  {"reports/a.json": rep("A"), "reports/b.json": rep("B"), "reports/c.json": rep("C")},
+		"too many bytes":  {"reports/a.json": strings.Repeat(" ", 1001)},
+		"too many IDs":    {"reports/a.json": rep("A", "B", "C", "D")},
+		"IDs across runs": {"reports/a.json": rep("A", "B"), "reports.2/a.json": rep("C", "D")},
+	}
+	for name, files := range cases {
+		d := t.TempDir()
+		writeLeg(t, d, meta("head", 2), files)
+		if l, err := ReadLegLimits(d, "head", lim); err == nil || l != nil {
+			t.Errorf("%s: leg read (%v)", name, err)
+		}
+	}
+	d := t.TempDir()
+	writeLeg(t, d, meta("head", 2), map[string]string{"reports/a.json": rep("A", "B"), "reports.2/a.json": rep("A", "B", "C")})
+	if _, err := ReadLegLimits(d, "head", lim); err != nil {
+		t.Errorf("a leg at the limits: %v", err)
+	}
+	// Bytes are drawn across both launches of a leg.
+	d = t.TempDir()
+	writeLeg(t, d, meta("head", 2), map[string]string{"reports/a.json": strings.Repeat(" ", 600), "reports.2/a.json": strings.Repeat(" ", 600)})
+	if _, err := ReadLegLimits(d, "head", lim); err == nil {
+		t.Error("bytes not summed across launches")
+	}
+	// A base leg has exactly one run.
+	d = t.TempDir()
+	writeLeg(t, d, meta("base", 2), nil)
+	if _, err := ReadLeg(d, "base"); err == nil {
+		t.Error("base leg with two runs read")
+	}
+	writeLeg(t, d, meta("base", 1), nil)
+	if _, err := ReadLeg(d, "base"); err != nil {
+		t.Errorf("base leg with one run: %v", err)
+	}
+}
+
+func TestUnreadableLegFailsClosedWithItsCause(t *testing.T) {
+	in := input(baseOK, nil)
+	in.HeadProblem = "more than 200 report files"
+	e := Decide(in)
+	if e.Conclusion != "failure" || !strings.Contains(e.Rules[3].Detail, "more than 200 report files") {
+		t.Errorf("head: %q %q", e.Conclusion, e.Rules[3].Detail)
+	}
+	in = input(nil, headOK)
+	in.BaseProblem = "more than 200000 distinct test IDs"
+	e = Decide(in)
+	if e.Conclusion != "error" || !strings.Contains(e.Rules[4].Detail, "200000 distinct") {
+		t.Errorf("base: %q %q", e.Conclusion, e.Rules[4].Detail)
+	}
+}
+
+func TestRecordHoldsRunsHashesTimeAndBaseRed(t *testing.T) {
+	head := leg("head", []int{1, 1}, tests("r", Fail, "a", Pass), tests("r", Fail, "a", Pass))
+	head.Launches[0].Seconds, head.Launches[1].Seconds = 2.5, 3
+	head.Launches[0].Reports = []ReportFile{{Path: "go.json", SHA256: "aa"}}
+	in := input(leg("base", []int{1}, tests("r", Fail, "a", Pass)), head)
+	in.Repo, in.RunID, in.ActionSHA = "o/r", "99", "deadbeef"
+	in.Now = time.Date(2026, 12, 5, 10, 0, 0, 0, time.FixedZone("x", 3600))
+	e := Decide(in)
+	b, _ := e.JSON()
+	var rec map[string]any
+	if err := json.Unmarshal(b, &rec); err != nil {
+		t.Fatal(err)
+	}
+	for k, want := range map[string]any{"repo": "o/r", "run_id": "99", "action_sha": "deadbeef", "time": "2026-12-05T09:00:00Z", "base_red_total": float64(1)} {
+		if rec[k] != want {
+			t.Errorf("%s = %v, want %v", k, rec[k], want)
+		}
+	}
+	if !reflect.DeepEqual(rec["base_red"], []any{"r"}) {
+		t.Errorf("base_red = %v", rec["base_red"])
+	}
+	runs := rec["head"].(map[string]any)["runs"].([]any)
+	first := runs[0].(map[string]any)
+	if len(runs) != 2 || first["exit"] != float64(1) || first["seconds"] != 2.5 || first["reports"].([]any)[0].(map[string]any)["sha256"] != "aa" {
+		t.Errorf("head runs = %v", runs)
 	}
 }

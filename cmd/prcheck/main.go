@@ -12,7 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
+	"time"
 
 	"buildgate/internal/prcheck"
 )
@@ -20,8 +20,8 @@ import (
 func main() { os.Exit(run(os.Args[1:], os.Stderr)) }
 
 type options struct {
-	in, raw, numstat, protected, head, runURL, out, attest string
-	pr, openPRs                                            int
+	in, raw, numstat, protected, head, runURL, out, attest, repo, runID, actionSHA string
+	pr, openPRs                                                                    int
 }
 
 func parseFlags(args []string, stderr io.Writer) (options, error) {
@@ -37,6 +37,9 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	fs.IntVar(&o.openPRs, "open-prs", 1, "open pull requests that share the head commit")
 	fs.StringVar(&o.runURL, "run-url", "", "URL of the run, for the record line")
 	fs.StringVar(&o.attest, "attest-note", "", "why the record is not attested, if it is not")
+	fs.StringVar(&o.repo, "repo", "", "the repository, owner/name, for the record")
+	fs.StringVar(&o.runID, "run-id", "", "ID of the run job's workflow run, for the record")
+	fs.StringVar(&o.actionSHA, "action-sha", "", "commit of the check's actions, for the record")
 	fs.StringVar(&o.out, "out", "", "directory to write the four result files to")
 	if err := fs.Parse(args); err != nil {
 		return o, err
@@ -60,6 +63,7 @@ func run(args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "prcheck:", err)
 		return 2
 	}
+	in.Now = time.Now().UTC()
 	if err := write(o.out, prcheck.Decide(in)); err != nil {
 		fmt.Fprintln(stderr, "prcheck:", err)
 		return 2
@@ -70,9 +74,21 @@ func run(args []string, stderr io.Writer) int {
 // buildInput reads the legs (a missing or unreadable one is nil) and the diff
 // files. An unreadable diff is a usage error: nothing can be judged without it.
 func buildInput(o options) (prcheck.Input, error) {
-	in := prcheck.Input{HeadSHA: o.head, PR: o.pr, OpenPRs: o.openPRs, RunURL: o.runURL, AttestNote: o.attest}
-	in.Base, _ = prcheck.ReadLeg(filepath.Join(o.in, "bg-result-base"), "base")
-	in.Head, _ = prcheck.ReadLeg(filepath.Join(o.in, "bg-result-head"), "head")
+	in := prcheck.Input{HeadSHA: o.head, PR: o.pr, OpenPRs: o.openPRs, RunURL: o.runURL, AttestNote: o.attest,
+		Repo: o.repo, RunID: o.runID, ActionSHA: o.actionSHA}
+	var err error
+	if in.Protected, err = prcheck.ParseProtected(o.protected); err != nil {
+		return in, err
+	}
+	var baseErr, headErr error
+	in.Base, baseErr = prcheck.ReadLeg(filepath.Join(o.in, "bg-result-base"), "base")
+	in.Head, headErr = prcheck.ReadLeg(filepath.Join(o.in, "bg-result-head"), "head")
+	if baseErr != nil {
+		in.BaseProblem = baseErr.Error()
+	}
+	if headErr != nil {
+		in.HeadProblem = headErr.Error()
+	}
 	raw, err := os.ReadFile(o.raw)
 	if err != nil {
 		return in, err
@@ -86,11 +102,6 @@ func buildInput(o options) (prcheck.Input, error) {
 	}
 	if in.Stats, err = prcheck.ParseNumstat(num); err != nil {
 		return in, err
-	}
-	for _, line := range strings.Split(o.protected, "\n") {
-		if p := strings.TrimSpace(line); p != "" {
-			in.Protected = append(in.Protected, p)
-		}
 	}
 	return in, nil
 }

@@ -9,10 +9,13 @@ package prcheck
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -65,11 +68,20 @@ type Meta struct {
 	Truncated bool   `json:"truncated"`
 }
 
-// Launch is one launch of a leg: its exit status and the tests its reports
-// held.
+// ReportFile is one report file of a launch: its path under the launch's
+// report directory and the sha256 of its bytes.
+type ReportFile struct {
+	Path   string
+	SHA256 string
+}
+
+// Launch is one launch of a leg: its exit status, its seconds, the report
+// files read and the tests they held.
 type Launch struct {
-	Exit  int
-	Tests Tests
+	Exit    int
+	Seconds float64
+	Reports []ReportFile
+	Tests   Tests
 }
 
 // Leg is one side's result: its meta and one Launch per recorded run (the
@@ -79,47 +91,76 @@ type Leg struct {
 	Launches []Launch
 }
 
-const (
-	maxReportBytes = 64 << 20
-	maxReportFiles = 1000
-	maxRuns        = 2
-)
+// Limits bound what one leg may make the verdict job read. A leg over any of
+// them is unreadable, which fails closed (no_result on the head, no_base on
+// the base).
+type Limits struct {
+	FilesPerLaunch int
+	TotalBytes     int64
+	TestIDs        int
+}
+
+// DefaultLimits are the limits ReadLeg applies: 200 report files per launch,
+// 64 MiB of reports per leg and 200,000 distinct test IDs per leg.
+var DefaultLimits = Limits{FilesPerLaunch: 200, TotalBytes: 64 << 20, TestIDs: 200000}
+
+const maxRuns = 2
 
 // ReadLeg reads the leg directory dir that must hold the leg of the named
-// side: meta.json, reports/ and, for a second launch, reports.2/. A leg whose
-// meta.json is missing, not a regular file, not schema 1, of another side or
-// without one or two runs is an error, which the caller treats as a missing
-// leg. Symbolic links and other non-regular files are never followed.
-func ReadLeg(dir, side string) (*Leg, error) {
-	raw, err := readRegular(filepath.Join(dir, "meta.json"))
+// side under DefaultLimits.
+func ReadLeg(dir, side string) (*Leg, error) { return ReadLegLimits(dir, side, DefaultLimits) }
+
+// ReadLegLimits reads the leg directory dir: meta.json, reports/ and, for a
+// second launch, reports.2/. A leg whose meta.json is missing, not a regular
+// file, not schema 1, of another side, without one or two runs (a base leg
+// has exactly one), or over a limit is an error, which the caller treats as a
+// missing leg. Symbolic links and other non-regular files are never followed.
+func ReadLegLimits(dir, side string, lim Limits) (*Leg, error) {
+	raw, err := readRegular(filepath.Join(dir, "meta.json"), 1<<20)
 	if err != nil {
 		return nil, err
 	}
 	var m Meta
 	if err := json.Unmarshal(raw, &m); err != nil {
-		return nil, fmt.Errorf("meta.json: %w", err)
+		return nil, errors.New("meta.json is not valid JSON")
 	}
-	if m.Schema != 1 || m.Side != side || len(m.Runs) == 0 || len(m.Runs) > maxRuns {
-		return nil, fmt.Errorf("meta.json is not a schema 1 %s leg with one or two runs", side)
+	maxN := maxRuns
+	if side == "base" {
+		maxN = 1
+	}
+	if m.Schema != 1 || m.Side != side || len(m.Runs) == 0 || len(m.Runs) > maxN {
+		return nil, fmt.Errorf("meta.json is not a schema 1 %s leg with 1 to %d runs", side, maxN)
 	}
 	leg := &Leg{Meta: m}
+	budget := lim.TotalBytes
+	ids := map[string]bool{}
 	for i, r := range m.Runs {
 		name := "reports"
 		if i > 0 {
 			name = fmt.Sprintf("reports.%d", i+1)
 		}
-		leg.Launches = append(leg.Launches, Launch{Exit: r.Exit, Tests: readReports(filepath.Join(dir, name))})
+		files, tests, err := readReports(filepath.Join(dir, name), lim, &budget)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		for id := range tests {
+			ids[id] = true
+		}
+		if len(ids) > lim.TestIDs {
+			return nil, fmt.Errorf("the leg holds more than %d distinct test IDs", lim.TestIDs)
+		}
+		leg.Launches = append(leg.Launches, Launch{Exit: r.Exit, Seconds: r.Seconds, Reports: files, Tests: tests})
 	}
 	return leg, nil
 }
 
-// readRegular reads a regular file of bounded size and nothing else.
-func readRegular(path string) ([]byte, error) {
+// readRegular reads a regular file of at most limit bytes and nothing else.
+func readRegular(path string, limit int64) ([]byte, error) {
 	fi, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
 	}
-	if !fi.Mode().IsRegular() || fi.Size() > maxReportBytes {
+	if !fi.Mode().IsRegular() || fi.Size() > limit {
 		return nil, errors.New(filepath.Base(path) + " is not a regular file of a readable size")
 	}
 	f, err := os.Open(path)
@@ -127,29 +168,47 @@ func readRegular(path string) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-	return io.ReadAll(io.LimitReader(f, maxReportBytes))
+	return io.ReadAll(io.LimitReader(f, limit))
 }
 
-// readReports parses every regular file under dir (in path order, at most
-// maxReportFiles) and merges their tests. A missing directory holds no tests.
-func readReports(dir string) Tests {
-	tests := Tests{}
-	var files []string
-	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
-		if err == nil && d.Type().IsRegular() && len(files) < maxReportFiles {
-			files = append(files, p)
+// readReports parses every regular file under dir (in path order) and merges
+// their tests, drawing the bytes it reads from budget. A missing directory
+// holds no tests; more files than the limit, or bytes than the budget, is an
+// error and stops the walk.
+func readReports(dir string, lim Limits, budget *int64) ([]ReportFile, Tests, error) {
+	var names []string
+	var tooMany error
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return nil
 		}
+		if len(names) >= lim.FilesPerLaunch {
+			tooMany = fmt.Errorf("more than %d report files", lim.FilesPerLaunch)
+			return fs.SkipAll
+		}
+		names = append(names, p)
 		return nil
 	})
-	sort.Strings(files)
-	for _, p := range files {
-		if raw, err := readRegular(p); err == nil {
-			for id, o := range ParseReport(raw) {
-				tests.add(id, o)
-			}
+	if tooMany != nil {
+		return nil, nil, tooMany
+	}
+	sort.Strings(names)
+	tests := Tests{}
+	var files []ReportFile
+	for _, p := range names {
+		raw, err := readRegular(p, *budget)
+		if err != nil {
+			return nil, nil, fmt.Errorf("a report file is unreadable or over the %d byte limit of the leg", lim.TotalBytes)
+		}
+		*budget -= int64(len(raw))
+		sum := sha256.Sum256(raw)
+		rel, _ := filepath.Rel(dir, p)
+		files = append(files, ReportFile{Path: filepath.ToSlash(rel), SHA256: hex.EncodeToString(sum[:])})
+		for id, o := range ParseReport(raw) {
+			tests.add(id, o)
 		}
 	}
-	return tests
+	return files, tests, nil
 }
 
 // ParseReport reads one report file by its first non-space byte: "<" is JUnit

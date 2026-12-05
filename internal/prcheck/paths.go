@@ -3,6 +3,7 @@ package prcheck
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"path"
 	"sort"
 	"strconv"
@@ -94,7 +95,40 @@ func isProtected(p string, owner []string) bool {
 	case first == ".factory" || first == ".buildgate":
 		return true
 	}
-	return len(owner) > 0 && pathrule.PathAllowed(p, owner)
+	for _, pat := range owner {
+		if !strings.ContainsAny(pat, "*?[\\") && !strings.HasSuffix(pat, "/") {
+			// A plain name protects that path and everything under it.
+			if p == pat || strings.HasPrefix(p, pat+"/") {
+				return true
+			}
+			continue
+		}
+		if pathrule.PathAllowed(p, []string{pat}) {
+			return true
+		}
+	}
+	return false
+}
+
+// ParseProtected reads the owner's protected-path patterns, one per line.
+// A pattern with "**", one starting with "/" or one path.Match reports as
+// malformed would match nothing and so protect nothing: it is an error.
+func ParseProtected(text string) ([]string, error) {
+	var out []string
+	for _, line := range strings.Split(text, "\n") {
+		p := strings.TrimSpace(line)
+		if p == "" {
+			continue
+		}
+		if strings.Contains(p, "**") || strings.HasPrefix(p, "/") {
+			return nil, fmt.Errorf("protected pattern %q: \"**\" and a leading \"/\" are not supported", p)
+		}
+		if _, err := path.Match(p, ""); err != nil {
+			return nil, fmt.Errorf("protected pattern %q is malformed", p)
+		}
+		out = append(out, p)
+	}
+	return out, nil
 }
 
 func sortedSet(m map[string]bool) []string {

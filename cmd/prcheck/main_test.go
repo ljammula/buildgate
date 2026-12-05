@@ -114,9 +114,10 @@ func TestRunWritesNoneForAStaleResult(t *testing.T) {
 func TestRunExitsNonZeroOnlyOnAUsageError(t *testing.T) {
 	_, args := setup(t, true, passA)
 	cases := map[string][]string{
-		"no flags":      nil,
-		"unknown flag":  append(append([]string{}, args...), "-nope"),
-		"missing -head": {"-in", "x", "-raw", "x", "-numstat", "x", "-out", "x"},
+		"no flags":                    nil,
+		"unknown flag":                append(append([]string{}, args...), "-nope"),
+		"malformed protected pattern": append(append([]string{}, args...), "-protected", "tests/**"),
+		"missing -head":               {"-in", "x", "-raw", "x", "-numstat", "x", "-out", "x"},
 	}
 	bad := append([]string{}, args...)
 	for i, a := range bad {
@@ -129,5 +130,30 @@ func TestRunExitsNonZeroOnlyOnAUsageError(t *testing.T) {
 		if code := run(a, new(bytes.Buffer)); code != 2 {
 			t.Errorf("%s: exit %d, want 2", name, code)
 		}
+	}
+}
+
+func TestRunRecordsTheRunsOrigin(t *testing.T) {
+	dir, args := setup(t, true, failA)
+	args = append(args, "-repo", "o/r", "-run-id", "42", "-action-sha", "cafe", "-protected", "src")
+	if code := run(args, new(bytes.Buffer)); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	var rec struct {
+		Repo       string `json:"repo"`
+		RunID      string `json:"run_id"`
+		ActionSHA  string `json:"action_sha"`
+		Time       string `json:"time"`
+		Conclusion string `json:"conclusion"`
+	}
+	b := []byte(read(t, dir, "evidence.json"))
+	if err := json.Unmarshal(b, &rec); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Repo != "o/r" || rec.RunID != "42" || rec.ActionSHA != "cafe" || !strings.HasSuffix(rec.Time, "Z") || rec.Conclusion != "failure" {
+		t.Errorf("record = %+v", rec)
+	}
+	if !strings.Contains(read(t, dir, "comment.md"), "protected paths changed: 1") {
+		t.Error("the plain pattern src did not protect src/a.go")
 	}
 }
