@@ -2237,7 +2237,7 @@ pull_request                                workflow_run (default branch's file)
 | `cmd/prcheck` flag | Meaning |
 |---|---|
 | `-in`, `-raw`, `-numstat`, `-head`, `-pr`, `-open-prs`, `-protected`, `-out` | The two legs' directory, the diff files, the head commit, the pull request, how many open pull requests share the head, the owner's patterns and the output directory. A pattern it cannot honour is a usage error (exit 2) and the verdict action posts status `error` |
-| `-run-url`, `-repo`, `-run-id`, `-action-sha` | Recorded in `evidence.json` |
+| `-run-url`, `-repo`, `-action-sha` and the run job's run ID | Four values recorded in `evidence.json` |
 | `-render`, `-attest-note`, `-attestation-url` | Reread `<out>/evidence.json` and rewrite only `comment.md` and `description` with the attestation outcome, leaving the record's bytes unchanged |
 
 The decision, in order: a stale result posts nothing; a head shared by two open
