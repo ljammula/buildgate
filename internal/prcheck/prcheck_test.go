@@ -722,3 +722,31 @@ func TestReadLegRefusesEntriesItCannotRead(t *testing.T) {
 		t.Errorf("no reports: %v", err)
 	}
 }
+
+func TestStableIDReadsALongNumberAsOnePlaceholder(t *testing.T) {
+	for in, want := range map[string]string{
+		"pkg/TestRecord/tmp/TestRecordMissingFixture4133435912/001/new.json": "pkg/TestRecord/tmp/TestRecordMissingFixture#/001/new.json",
+		"tests.test_x::test_case[2024]":                                      "tests.test_x::test_case[2024]",
+		"a::b_12345":                                                         "a::b_12345",
+		"a::b_123456":                                                        "a::b_#",
+		"a::1234567x7654321":                                                 "a::#x#",
+		"":                                                                   "",
+	} {
+		if got := StableID(in); got != want {
+			t.Errorf("StableID(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestATestNamedForATemporaryDirectoryIsTheSameTestOnBothLegs(t *testing.T) {
+	base := ParseReport([]byte(`{"Action":"pass","Package":"p","Test":"TestRecord/dir_TestRecord111111111/001"}`))
+	head := ParseReport([]byte(`{"Action":"pass","Package":"p","Test":"TestRecord/dir_TestRecord222222222/001"}`))
+	if len(base) != 1 || len(head) != 1 {
+		t.Fatalf("base %v head %v, want one test each", base, head)
+	}
+	for id := range base {
+		if _, ok := head[id]; !ok {
+			t.Errorf("base test %q is absent from the head %v", id, head)
+		}
+	}
+}

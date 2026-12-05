@@ -312,9 +312,14 @@ runs:
         if [ -n "$PRIOR" ]; then
           id=$(gh api -X PATCH "repos/$REPO/issues/comments/$PRIOR" -F "body=@$body" --jq .id 2>/dev/null || true)
         fi
-        if [ -z "$id" ]; then
-          id=$(gh api "repos/$REPO/issues/$PR/comments" -F "body=@$body" --jq .id)
-        fi
+        # A forge error on the post is tried twice more before the status is
+        # error.
+        for wait in 0 10 30; do
+          [ -z "$id" ] || break
+          sleep "$wait"
+          id=$(gh api "repos/$REPO/issues/$PR/comments" -F "body=@$body" --jq .id || true)
+        done
+        [ -n "$id" ]
         mkdir -p "$RUNNER_TEMP/bg-comment"
         echo "$id" >"$RUNNER_TEMP/bg-comment/comment-id"
         echo "id=$id" >>"$GITHUB_OUTPUT"

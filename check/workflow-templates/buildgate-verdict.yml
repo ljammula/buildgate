@@ -14,11 +14,12 @@ jobs:
       group: buildgate-verdict-${{ github.event.workflow_run.head_sha }}
       cancel-in-progress: false
     # workflows: matches by name, and a pull request can add a workflow with
-    # that name, so the file's path is checked too.
+    # that name, so the file's path is checked too. A cancelled or timed-out
+    # run is judged as well: a leg it left without a result is a missing leg,
+    # and a run cancelled by a newer push is for a head that has moved on.
     if: >-
       github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.path == '.github/workflows/buildgate-check.yml' &&
-      github.event.workflow_run.conclusion != 'cancelled'
+      github.event.workflow_run.path == '.github/workflows/buildgate-check.yml'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

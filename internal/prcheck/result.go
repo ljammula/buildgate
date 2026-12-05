@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"buildgate/internal/junitxml"
 )
@@ -41,11 +42,40 @@ func (o Outcome) Failed() bool { return o == Error || o == Fail }
 // Tests maps a test ID to its outcome in one launch of the verify command.
 type Tests map[string]Outcome
 
-// add records one outcome for id, keeping the worst.
+// add records one outcome for id, keeping the worst. The ID is stored as
+// StableID gives it, so two IDs that differ only in a long number are one test.
 func (t Tests) add(id string, o Outcome) {
+	id = StableID(id)
 	if old, ok := t[id]; !ok || o > old {
 		t[id] = o
 	}
+}
+
+// StableID replaces each run of six or more ASCII digits in a test ID with
+// "#". Such a run is most often a value made fresh on every run (a temporary
+// directory's suffix, a timestamp, a random seed), which would otherwise make
+// the base's test absent from the head.
+func StableID(id string) string {
+	var b strings.Builder
+	run := 0
+	flush := func(end int) {
+		if run >= 6 {
+			b.WriteByte('#')
+		} else {
+			b.WriteString(id[end-run : end])
+		}
+		run = 0
+	}
+	for i := 0; i < len(id); i++ {
+		if id[i] >= '0' && id[i] <= '9' {
+			run++
+			continue
+		}
+		flush(i)
+		b.WriteByte(id[i])
+	}
+	flush(len(id))
+	return b.String()
 }
 
 // Run is one launch of the verify command, as meta.json records it.

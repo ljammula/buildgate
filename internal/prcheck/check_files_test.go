@@ -245,6 +245,9 @@ func TestVerdictTemplateRunsOnlyForTheCheckFileByPath(t *testing.T) {
 			t.Errorf("the verdict job's condition lacks %q: %s", want, cond)
 		}
 	}
+	if strings.Contains(cond, "cancelled") {
+		t.Errorf("the verdict job skips a cancelled run, which then gets no status: %s", cond)
+	}
 	if len(w.Permissions) != 0 {
 		t.Errorf("workflow-level permissions = %v, want none", w.Permissions)
 	}
