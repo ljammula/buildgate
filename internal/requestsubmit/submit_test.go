@@ -422,6 +422,35 @@ func TestSubmitAcceptsAnOperatorShapedSpecWithAndWithoutPlan(t *testing.T) {
 	}
 }
 
+func TestSubmitAcceptsAProseSpecWithNoList(t *testing.T) {
+	t.Parallel()
+	workspace := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workspace, ".factory.yml"), []byte("verify_command: \"make verify\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	spec, err := os.ReadFile("../request/testdata/expr-3-prose-bug-report.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := Params{
+		WorkspaceArg: workspace, DataDir: t.TempDir(), RequestText: "timezone bug",
+		Source:       request.Source{Kind: request.SourceText},
+		ImportedSpec: string(spec),
+	}
+	testfixture.CommitAgentsFile(t, workspace)
+	result, err := Submit(params)
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	req, err := request.Load(params.DataDir, result.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !req.SpecImported || req.BuildInput != request.BuildInputApprovedSpec {
+		t.Fatalf("SpecImported = %v, BuildInput %q", req.SpecImported, req.BuildInput)
+	}
+}
+
 func TestSubmitRefusesAnOversizedHandedOverSpecBeforeRecordingIt(t *testing.T) {
 	workspace := t.TempDir()
 	if err := os.WriteFile(filepath.Join(workspace, ".factory.yml"), []byte("verify_command: \"make verify\"\n"), 0o644); err != nil {
