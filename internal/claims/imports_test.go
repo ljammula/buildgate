@@ -455,6 +455,38 @@ func TestReproductionImportsOnlyItsAllowList(t *testing.T) {
 	}
 }
 
+// TestPrcheckImportsOnlyItsAllowList keeps the pull request check's verdict
+// binary buildable in a CI job with no module download (SC-023): each package
+// imports the standard library and the allow-listed leaf packages only, no
+// third-party module and no other buildgate package.
+func TestPrcheckImportsOnlyItsAllowList(t *testing.T) {
+	t.Parallel()
+	g := buildModuleImportGraph(t, findRepoRoot(t))
+	rows := []struct {
+		pkg     string
+		allowed map[string]bool
+	}{
+		{"buildgate/internal/prcheck", map[string]bool{
+			"buildgate/internal/pathrule":        true,
+			"buildgate/internal/junitxml":        true,
+			"buildgate/internal/languageprofile": true,
+		}},
+		{"buildgate/cmd/prcheck", map[string]bool{"buildgate/internal/prcheck": true}},
+	}
+	for _, row := range rows {
+		requirePackage(t, g, row.pkg)
+		for imp := range g[row.pkg] {
+			if strings.HasPrefix(imp, modulePath) {
+				if !row.allowed[imp] {
+					t.Errorf("%s directly imports only the standard library and its allow-list: it imports %s", row.pkg, imp)
+				}
+			} else if first, _, _ := strings.Cut(imp, "/"); strings.Contains(first, ".") {
+				t.Errorf("%s imports the standard library only outside the module: it imports %s", row.pkg, imp)
+			}
+		}
+	}
+}
+
 func sortedKeys(m map[string]bool) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {

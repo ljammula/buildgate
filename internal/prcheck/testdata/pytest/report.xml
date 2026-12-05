@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="1" tests="4" time="0.021" timestamp="2026-12-05T09:22:15.016604-06:00"><testcase classname="test_m" name="test_ok" time="0.000" /><testcase classname="test_m" name="test_bad" time="0.000"><failure message="assert (1 + 1) == 3">&gt;   def test_bad(): assert 1+1==3
+E   assert (1 + 1) == 3
+
+test_m.py:3: AssertionError</failure></testcase><testcase classname="test_m" name="test_err" time="0.000"><failure message="RuntimeError: boom">def test_err():
+&gt;       raise RuntimeError("boom")
+E       RuntimeError: boom
+
+test_m.py:5: RuntimeError</failure></testcase><testcase classname="test_m" name="test_skipped" time="0.000"><skipped type="pytest.skip" message="no">test_m.py:6: no</skipped></testcase></testsuite></testsuites>
