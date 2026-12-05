@@ -203,7 +203,9 @@ func newOnboarding(dp *deps, cfg onboardingConfig, p *quickstartPrompter, w io.W
 func (o *onboarding) candidateDir() string { return filepath.Join(o.dir, "candidate") }
 func (o *onboarding) worktreeDir() string  { return filepath.Join(o.dir, "worktree") }
 
-// onboardingMissing is each of the two files that HEAD of repo does not hold.
+// onboardingMissing is each of the two files that HEAD of repo does not hold
+// and the working tree has no file for: an untracked or ignored file of the
+// operator's is kept, never drafted over, and said so in one line.
 func (o *onboarding) missing(ctx context.Context) ([]string, error) {
 	head, err := o.dp.host.headCommit(ctx, o.repo)
 	if err != nil {
@@ -218,9 +220,16 @@ func (o *onboarding) missing(ctx context.Context) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read %s at HEAD of %s: %w", path, o.repo, err)
 		}
-		if !found {
-			out = append(out, path)
+		if found {
+			continue
 		}
+		if _, statErr := os.Lstat(filepath.Join(o.repo, path)); statErr == nil {
+			if o.w != nil {
+				fmt.Fprintf(o.w, "Keeping your untracked or ignored %s; onboarding does not draft it.\n", path)
+			}
+			continue
+		}
+		out = append(out, path)
 	}
 	return out, nil
 }
@@ -662,7 +671,9 @@ func (o *onboarding) commitFiles(ctx context.Context, wt string, files []onboard
 		}
 		paths = append(paths, f.Path)
 	}
-	if _, err := o.git(ctx, wt, append([]string{"add", "--"}, paths...)...); err != nil {
+	// -f: a repository's own .gitignore may list a file onboarding writes
+	// (AGENTS.md); exactly these paths are staged, never a pattern.
+	if _, err := o.git(ctx, wt, append([]string{"add", "-f", "--"}, paths...)...); err != nil {
 		return "", err
 	}
 	if _, err := o.git(ctx, wt, "-c", "user.name="+name, "-c", "user.email="+email, "-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", onboardingPRTitle); err != nil {

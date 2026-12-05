@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"buildgate/internal/languageprofile"
 )
 
 // detectJava reads a root pom.xml: it declares a JDK and Maven. The JDK's
@@ -185,27 +187,48 @@ func pomRelease(path string) (string, error) {
 	return "", nil
 }
 
-// detectRuby reads a root Gemfile: it declares Ruby and Bundler. Ruby's
+// detectRuby reads a root Gemfile, or with no Gemfile a root *.gemspec when
+// no other profile matches the root: it declares Ruby and Bundler. Ruby's
 // version is .ruby-version (a "ruby-" prefix stripped), else the Gemfile's
-// `ruby "x.y[.z]"` line; an image's Ruby satisfies it when it matches the
+// `ruby "x.y[.z]"` line (with no Gemfile only .ruby-version pins it; a
+// gemspec's required_ruby_version is not read); an image's Ruby satisfies it when it matches the
 // numbers stated. With neither, any Ruby satisfies it.
 func detectRuby(dir string) ([]Requirement, error) {
 	gemfile, err := readLines(filepath.Join(dir, "Gemfile"))
-	if err != nil || gemfile == nil {
+	if err != nil {
 		return nil, err
+	}
+	source := "Gemfile"
+	if gemfile == nil {
+		if source = rubyRootMarker(dir); source == "" {
+			return nil, nil
+		}
 	}
 	pin, err := rubyPin(dir, gemfile)
 	if err != nil {
 		return nil, err
 	}
-	ruby := Requirement{Tool: Ruby, Source: "Gemfile", Spec: "ruby", Install: DefaultRuby,
+	ruby := Requirement{Tool: Ruby, Source: source, Spec: "ruby", Install: DefaultRuby,
 		satisfied: func(Version) bool { return true }}
 	if pin != nil {
 		ruby = *pin
 	}
-	bundler := Requirement{Tool: Bundler, Source: "Gemfile", Spec: "bundle", Install: ruby.Install,
+	bundler := Requirement{Tool: Bundler, Source: source, Spec: "bundle", Install: ruby.Install,
 		satisfied: func(Version) bool { return true }}
 	return []Requirement{ruby, bundler}, nil
+}
+
+// rubyRootMarker is the root file other than the Gemfile that declares Ruby
+// (the Ruby profile's marker, a gem's *.gemspec), "" when the root has none
+// or is also another ecosystem's (a gemspec beside a package.json).
+// Bundler is still declared: it ships with Ruby, so it costs the image nothing,
+// and the build can use it once the gem adds a Gemfile; without one the setup
+// agent installs the gem's dependencies with `gem install`.
+func rubyRootMarker(dir string) string {
+	if markers := languageprofile.SoleMatch(dir, "ruby"); len(markers) > 0 {
+		return markers[0]
+	}
+	return ""
 }
 
 var gemfileRubyLine = regexp.MustCompile(`^\s*ruby\s*\(?\s*["'](\d+(?:\.\d+){0,2})["']`)

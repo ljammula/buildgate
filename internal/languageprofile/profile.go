@@ -87,7 +87,7 @@ var profiles = []Profile{
 	{ID: "python", Name: "Python", Markers: []string{"pyproject.toml", "requirements.txt", "setup.py"}, RequiredBinaries: []string{"python3"}, VersionSources: []string{".python-version", "pyproject.toml"}, ToolchainProvisioning: ToolchainAutomatic, InstallCommand: "python3 -m venv --copies .venv && .venv/bin/pip install -r requirements.txt", CachePaths: []string{".venv"}, InstallRequires: "requirements.txt", DependencyManifests: []string{"pyproject.toml", "requirements.txt", "poetry.lock", "uv.lock"}, Lockfiles: []string{"poetry.lock", "uv.lock"}, ProjectImageManifests: []string{"requirements.txt"}, RegistryProxyEcosystems: []string{"PyPI"}, TestPatterns: []string{"test_*.py", "*_test.py"}, BaselineFailureFormat: BaselinePytest},
 	{ID: "node", Name: "Node.js", Markers: []string{"package.json"}, RequiredBinaries: []string{"node", "npm"}, VersionSources: []string{".nvmrc", ".node-version", "package.json"}, ToolchainProvisioning: ToolchainConfiguredImage, InstallCommand: "npm ci", CachePaths: []string{"node_modules"}, InstallRequires: "package-lock.json", WorkspacesKey: "workspaces", VerifyCommand: "npm test", VerifyScript: "test", DependencyManifests: []string{"package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml"}, Lockfiles: []string{"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml"}, ProjectImageManifests: []string{"package.json", "package-lock.json"}, RegistryProxyEcosystems: []string{"npm"}, TestPatterns: []string{"*.test.js", "*.test.ts", "*.test.tsx", "*.spec.js", "*.spec.ts", "*.spec.tsx", "__tests__/"}, TestDirectories: []string{"__tests__", "test", "tests", "spec"}, BaselineFailureFormat: BaselineUnparsed},
 	{ID: "rust", Name: "Rust", Markers: []string{"Cargo.toml"}, RequiredBinaries: []string{"cargo", "rustc"}, VersionSources: []string{"rust-toolchain", "rust-toolchain.toml"}, ToolchainProvisioning: ToolchainImageOnly, DependencyManifests: []string{"Cargo.toml", "Cargo.lock"}, Lockfiles: []string{"Cargo.lock"}, VerifyCommand: "cargo test --workspace", FullSuiteCommand: "cargo test --workspace", TestCommand: "cargo test --workspace", LintCommand: "cargo clippy --workspace --all-targets -- -D warnings", TestPatterns: []string{"*_test.rs"}, BaselineFailureFormat: BaselineUnparsed},
-	{ID: "ruby", Name: "Ruby", Markers: []string{"Gemfile"}, RequiredBinaries: []string{"ruby", "bundle"}, VersionSources: []string{".ruby-version", "Gemfile"}, ToolchainProvisioning: ToolchainAutomatic, DependencyManifests: []string{"Gemfile", "Gemfile.lock"}, Lockfiles: []string{"Gemfile.lock"}, ProjectImageManifests: []string{"Gemfile", "Gemfile.lock"}, RegistryProxyEcosystems: []string{"RubyGems"}, TestPatterns: []string{"*_spec.rb", "*_test.rb"}, TestDirectories: []string{"test", "spec"}, BaselineFailureFormat: BaselineUnparsed},
+	{ID: "ruby", Name: "Ruby", Markers: []string{"Gemfile", "*.gemspec"}, RequiredBinaries: []string{"ruby", "bundle"}, VersionSources: []string{".ruby-version", "Gemfile"}, ToolchainProvisioning: ToolchainAutomatic, DependencyManifests: []string{"Gemfile", "Gemfile.lock"}, Lockfiles: []string{"Gemfile.lock"}, ProjectImageManifests: []string{"Gemfile", "Gemfile.lock"}, RegistryProxyEcosystems: []string{"RubyGems"}, TestPatterns: []string{"*_spec.rb", "*_test.rb"}, TestDirectories: []string{"test", "spec"}, BaselineFailureFormat: BaselineUnparsed},
 	{ID: "php-composer", Name: "PHP / Composer", Markers: []string{"composer.json"}, RequiredBinaries: []string{"php", "composer"}, VersionSources: []string{".php-version", "composer.json"}, ToolchainProvisioning: ToolchainImageOnly, DependencyManifests: []string{"composer.json", "composer.lock"}, Lockfiles: []string{"composer.lock"}, TestPatterns: []string{"test_*.php", "*Test.php"}, BaselineFailureFormat: BaselineUnparsed},
 	{ID: "java-maven", Name: "Java / Maven", Markers: []string{"pom.xml"}, RequiredBinaries: []string{"java", "mvn"}, VersionSources: []string{".java-version", ".sdkmanrc", "pom.xml"}, ToolchainProvisioning: ToolchainAutomatic, DependencyManifests: []string{"pom.xml"}, ProjectImageManifests: []string{"pom.xml"}, RegistryProxyEcosystems: []string{"Maven Central"}, VerifyCommand: "mvn test", FullSuiteCommand: "mvn test", TestCommand: "mvn test", TestPatterns: []string{"*Test.java"}, BaselineFailureFormat: BaselineUnparsed},
 	{ID: "java-gradle", Name: "Java / Gradle", Markers: []string{"build.gradle", "build.gradle.kts"}, RequiredBinaries: []string{"java", "gradle"}, VersionSources: []string{"gradle/wrapper/gradle-wrapper.properties", "build.gradle", "build.gradle.kts", ".java-version"}, ToolchainProvisioning: ToolchainImageOnly, DependencyManifests: []string{"build.gradle", "build.gradle.kts", "gradle.lockfile"}, Lockfiles: []string{"gradle.lockfile"}, TestPatterns: []string{"*Test.java"}, BaselineFailureFormat: BaselineUnparsed},
@@ -280,4 +280,39 @@ func (p Profile) UsesWorkspaces(root string) bool {
 		Packages []json.RawMessage `json:"packages"`
 	}
 	return json.Unmarshal(manifest[p.WorkspacesKey], &object) == nil && len(object.Packages) > 0
+}
+
+// SoleMatch returns the root markers of profile id found as regular files in
+// root, and only when no other profile has a marker there: a repository that
+// is also another ecosystem's (a gemspec beside a package.json) is not id's.
+// Unlike Detect it never errors on a marker that is a symlink or not a regular
+// file; it skips it, so one profile's odd marker cannot fail another's lookup.
+func SoleMatch(root, id string) []string {
+	var own []string
+	for _, profile := range profiles {
+		var found []string
+		for _, marker := range profile.Markers {
+			if marker[0] == '*' {
+				entries, _ := os.ReadDir(root)
+				for _, entry := range entries {
+					if ok, _ := filepath.Match(marker, entry.Name()); ok && entry.Type().IsRegular() {
+						found = append(found, entry.Name())
+					}
+				}
+				continue
+			}
+			if info, err := os.Lstat(filepath.Join(root, marker)); err == nil && info.Mode().IsRegular() {
+				found = append(found, marker)
+			}
+		}
+		if len(found) == 0 {
+			continue
+		}
+		if profile.ID != id {
+			return nil
+		}
+		sort.Strings(found)
+		own = found
+	}
+	return own
 }

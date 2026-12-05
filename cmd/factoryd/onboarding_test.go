@@ -256,13 +256,13 @@ func TestOnboardingMissingFilesNamesWhatHEADLacks(t *testing.T) {
 	if got, err := onboardingMissingFiles(f.dp, f.repo); err != nil || strings.Join(got, ",") != ".factory.yml" {
 		t.Errorf("missing = %v, %v; want only .factory.yml", got, err)
 	}
-	// An AGENTS.md that is only in the working tree is not at HEAD.
+	// An AGENTS.md that is only in the working tree is the operator's: kept, not drafted.
 	f = newOnboardingFixture(t, goRepoFiles)
 	if err := os.WriteFile(filepath.Join(f.repo, "AGENTS.md"), []byte("uncommitted\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := onboardingMissingFiles(f.dp, f.repo); strings.Join(got, ",") != ".factory.yml,AGENTS.md" {
-		t.Errorf("missing = %v, want both", got)
+	if got, _ := onboardingMissingFiles(f.dp, f.repo); strings.Join(got, ",") != ".factory.yml" {
+		t.Errorf("missing = %v, want only .factory.yml", got)
 	}
 }
 
@@ -355,7 +355,13 @@ func TestDoctorApproveOnboardingIsItsOwnFlag(t *testing.T) {
 // onboarding commit, the hash and HEAD.
 func approvedOnboarding(t *testing.T) (f *onboardingFixture, sha, hash, head string) {
 	t.Helper()
-	f = newOnboardingFixture(t, goRepoFiles)
+	return approvedOnboardingIn(t, goRepoFiles)
+}
+
+// approvedOnboardingIn is approvedOnboarding on a repository of files.
+func approvedOnboardingIn(t *testing.T, files map[string]string) (f *onboardingFixture, sha, hash, head string) {
+	t.Helper()
+	f = newOnboardingFixture(t, files)
 	setTestRouteKey(t, "REQUEST_JOB_ROLE_TEST_KEY", "sk-test")
 	writerDone := writeAgentsDraftAfterLaunch(t, f.runtime, onboardingTestAgents)
 	head = f.git("rev-parse", "HEAD")
@@ -384,6 +390,20 @@ func approvedOnboarding(t *testing.T) (f *onboardingFixture, sha, hash, head str
 		t.Fatalf("onboarding commit %q is not a child of HEAD %s", out.Commit, head)
 	}
 	return f, out.Commit, hash, head
+}
+
+// A repository whose own .gitignore lists AGENTS.md still gets the file the
+// operator approved committed.
+func TestOnboardingCommitsAnAgentsFileTheRepositoryIgnores(t *testing.T) {
+	files := map[string]string{".gitignore": "AGENTS.md\n"}
+	for name, body := range goRepoFiles {
+		files[name] = body
+	}
+	f, sha, _, head := approvedOnboardingIn(t, files)
+	changes := f.git("diff-tree", "-r", "--no-renames", "--name-status", head, sha)
+	if changes != "A\t.factory.yml\nA\tAGENTS.md" {
+		t.Errorf("the commit's tree changes:\n%s\nwant both candidate files added", changes)
+	}
 }
 
 func TestOnboardingCommitsExactlyTheApprovedFiles(t *testing.T) {
