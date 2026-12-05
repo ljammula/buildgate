@@ -2,10 +2,13 @@ package prcheck
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -59,6 +62,10 @@ type action struct {
 }
 
 type job struct {
+	Concurrency struct {
+		Group  string `yaml:"group"`
+		Cancel bool   `yaml:"cancel-in-progress"`
+	} `yaml:"concurrency"`
 	If          string            `yaml:"if"`
 	Permissions map[string]string `yaml:"permissions"`
 	Steps       []step            `yaml:"steps"`
@@ -153,6 +160,27 @@ func TestCheckTemplateRunJobHasAReadOnlyTokenAndNoSecret(t *testing.T) {
 	}
 }
 
+// cacheProblem says why a step can write a cache, or "". setup-go caches by
+// default and needs cache: false; the other setup actions cache only when a
+// cache input is set.
+func cacheProblem(s step) string {
+	u := strings.SplitN(s.Uses, "@", 2)[0]
+	cache, set := s.With["cache"]
+	switch {
+	case strings.HasPrefix(u, "actions/cache") && u != "actions/cache/restore":
+		return u + " can write a cache"
+	case u == "actions/setup-go":
+		if !set || (cache != false && cache != "false") {
+			return "actions/setup-go caches unless cache: false"
+		}
+	case strings.HasPrefix(u, "actions/setup-"):
+		if set && cache != false && cache != "false" {
+			return u + " enables a cache"
+		}
+	}
+	return ""
+}
+
 func TestCheckTemplateWritesNoCache(t *testing.T) {
 	for _, rel := range []string{"workflow-templates/buildgate-check.yml", "checkout/action.yml", "run/action.yml"} {
 		var steps []step
@@ -162,12 +190,31 @@ func TestCheckTemplateWritesNoCache(t *testing.T) {
 			steps = loadAction(t, rel).Runs.Steps
 		}
 		for _, s := range steps {
-			if u := strings.SplitN(s.Uses, "@", 2)[0]; strings.HasPrefix(u, "actions/cache") && u != "actions/cache/restore" {
-				t.Errorf("%s: step %q uses %s, which can write a cache", rel, s.Name, u)
+			if p := cacheProblem(s); p != "" {
+				t.Errorf("%s: step %q: %s", rel, s.Name, p)
 			}
-			if v, ok := s.With["cache"]; ok && v != false && v != "false" {
-				t.Errorf("%s: step %q enables a cache: %v", rel, s.Name, v)
-			}
+		}
+	}
+	bad := []step{
+		{Uses: "actions/setup-go@x"},
+		{Uses: "actions/setup-go@x", With: map[string]any{"cache": true}},
+		{Uses: "actions/setup-node@x", With: map[string]any{"cache": "npm"}},
+		{Uses: "actions/setup-python@x", With: map[string]any{"cache": "pip"}},
+		{Uses: "actions/setup-java@x", With: map[string]any{"cache": "gradle"}},
+		{Uses: "actions/cache@x"},
+	}
+	for _, b := range bad {
+		if cacheProblem(b) == "" {
+			t.Errorf("%s with %v passes the no-cache check", b.Uses, b.With)
+		}
+	}
+	for _, ok := range []step{
+		{Uses: "actions/setup-go@x", With: map[string]any{"cache": false}},
+		{Uses: "actions/setup-node@x"},
+		{Uses: "actions/cache/restore@x"},
+	} {
+		if p := cacheProblem(ok); p != "" {
+			t.Errorf("%s with %v refused: %s", ok.Uses, ok.With, p)
 		}
 	}
 }
@@ -283,28 +330,138 @@ func TestVerdictActionChecksOutNoPullRequestRef(t *testing.T) {
 	}
 }
 
-var gitCall = regexp.MustCompile(`(?m)(?:^|[\s;&|(])git\s+((?:-c[\s\\]+(?:"[^"]*"|\S+)[\s\\]+)*)([a-z][a-z-]*)`)
+type gitInvocation struct {
+	Sub  string
+	Args []string
+}
 
-func TestVerdictActionRunsGitOnlyToFetchAndDiff(t *testing.T) {
-	allowed := map[string]bool{"fetch": true, "diff": true, "rev-parse": true} // rev-parse names the fetched head
-	used := map[string]bool{}
-	for _, s := range verdictSteps(t) {
-		for _, m := range gitCall.FindAllStringSubmatch(codeLines(s.Run), -1) {
-			used[m[2]] = true
-			if !allowed[m[2]] {
-				t.Errorf("step %q runs git %s", s.Name, m[2])
-			}
+var gitWord = regexp.MustCompile(`(?:^|[\s;&|(/])git(?:\s|$)`)
+
+// shellWords reads the words of one simple command from the start of s: it
+// stops at an unescaped newline or at ; | & < > ) outside quotes, joins a
+// backslash-newline, and drops quotes.
+func shellWords(s string) []string {
+	var words []string
+	var cur strings.Builder
+	in, quote := false, byte(0)
+	flush := func() {
+		if in {
+			words = append(words, cur.String())
+			cur.Reset()
+			in = false
 		}
-		if strings.Contains(s.Run, "git diff") {
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			} else {
+				cur.WriteByte(c)
+			}
+		case c == '\\' && i+1 < len(s):
+			i++
+			if s[i] != '\n' {
+				cur.WriteByte(s[i])
+				in = true
+			}
+		case c == '"' || c == '\'':
+			quote, in = c, true
+		case c == ' ' || c == '\t':
+			flush()
+		case strings.IndexByte("\n;|&<>)", c) >= 0:
+			flush()
+			return words
+		default:
+			cur.WriteByte(c)
+			in = true
+		}
+	}
+	flush()
+	return words
+}
+
+// parseGitCalls finds every git invocation in text, skipping its global
+// options (-c k=v, -C dir, anything starting with a dash) to the subcommand.
+// A call it cannot parse is an error.
+func parseGitCalls(text string) ([]gitInvocation, error) {
+	var out []gitInvocation
+	for _, loc := range gitWord.FindAllStringIndex(text, -1) {
+		if text[loc[1]-1] == '\n' || loc[1] >= len(text) {
+			return out, errors.New("a git call whose subcommand is not on its line")
+		}
+		w := shellWords(text[loc[1]-1:])
+		i := 0
+		for i < len(w) && strings.HasPrefix(w[i], "-") {
+			if w[i] == "-c" || w[i] == "-C" {
+				i++
+			}
+			i++
+		}
+		if i >= len(w) || strings.ContainsAny(w[i], "$`(") {
+			return out, fmt.Errorf("a git call it cannot parse: %q", strings.TrimSpace(text[loc[0]:min(len(text), loc[1]+60)]))
+		}
+		out = append(out, gitInvocation{Sub: w[i], Args: w[i+1:]})
+	}
+	return out, nil
+}
+
+// gitProblems lists what is wrong with the git calls in text: a subcommand
+// outside fetch, diff and rev-parse, a diff without its safety flags, a call
+// it cannot parse.
+func gitProblems(text string) []string {
+	var problems []string
+	calls, err := parseGitCalls(codeLines(text))
+	if err != nil {
+		problems = append(problems, err.Error())
+	}
+	for _, c := range calls {
+		switch c.Sub {
+		case "fetch", "rev-parse":
+		case "diff":
 			for _, flag := range []string{"--no-ext-diff", "--no-textconv", "--no-renames", "-z"} {
-				if !strings.Contains(s.Run, flag) {
-					t.Errorf("step %q: git diff lacks %s", s.Name, flag)
+				if !slices.Contains(c.Args, flag) {
+					problems = append(problems, "git diff lacks "+flag)
 				}
 			}
+		default:
+			problems = append(problems, "git "+c.Sub)
+		}
+	}
+	return problems
+}
+
+func TestVerdictActionRunsGitOnlyToFetchAndDiff(t *testing.T) {
+	used := map[string]bool{}
+	for _, s := range verdictSteps(t) {
+		for _, p := range gitProblems(s.Run) {
+			t.Errorf("step %q: %s", s.Name, p)
+		}
+		calls, _ := parseGitCalls(codeLines(s.Run))
+		for _, c := range calls {
+			used[c.Sub] = true
 		}
 	}
 	if !used["fetch"] || !used["diff"] {
 		t.Errorf("git used: %v, want fetch and diff", used)
+	}
+	for _, bad := range []string{
+		"git -C . checkout x",
+		"git --no-pager switch x",
+		"git -c a=b -C d worktree add x",
+		"git --git-dir=x merge y",
+		"git\n",
+		"git $CMD x",
+		"git diff --raw a b",
+		"x && git show HEAD:f",
+	} {
+		if len(gitProblems(bad)) == 0 {
+			t.Errorf("%q passes the git check", bad)
+		}
+	}
+	if p := gitProblems("git -c 'k=v w' --no-pager fetch --no-tags origin x\ngit diff --raw -z --no-renames --no-ext-diff --no-textconv a...b > out"); len(p) != 0 {
+		t.Errorf("good calls refused: %v", p)
 	}
 }
 
@@ -513,5 +670,132 @@ func TestRunScriptCapsTheReportsItCopies(t *testing.T) {
 	}
 	if _, err := ReadLeg(out, "base"); err != nil {
 		t.Errorf("a capped leg must stay readable: %v", err)
+	}
+}
+
+func TestVerdictActionFindsAForkPullRequestAndPostsNothingOutsideTheDefaultBranch(t *testing.T) {
+	var pre step
+	for _, s := range verdictSteps(t) {
+		if s.ID == "pre" {
+			pre = s
+		}
+	}
+	if !strings.Contains(pre.Run, `repos/$REPO/pulls?state=open`) || strings.Contains(pre.Run, "commits/") {
+		t.Errorf("the pull request is not found from the open pull requests of the repository:\n%s", pre.Run)
+	}
+	for _, want := range []string{
+		`.head.sha == $sha and .base.repo.full_name == $repo`, // every match counts toward open_prs
+		`select(.base.ref == $b)`,                             // the one judged is into the default branch
+		`--arg b "$DEFAULT_BRANCH"`,
+		`echo "proceed=false"`, // none into the default branch: nothing is posted
+	} {
+		if !strings.Contains(pre.Run, want) {
+			t.Errorf("the lookup lacks %q", want)
+		}
+	}
+	if pre.Env["DEFAULT_BRANCH"] != "${{ github.event.repository.default_branch }}" {
+		t.Errorf("the default branch is %q", pre.Env["DEFAULT_BRANCH"])
+	}
+}
+
+func TestVerdictActionTakesTheHeadCommitFromTheEventOnly(t *testing.T) {
+	n := 0
+	for _, s := range verdictSteps(t) {
+		if v, ok := s.Env["HEAD_SHA"]; ok {
+			n++
+			if v != "${{ github.event.workflow_run.head_sha }}" {
+				t.Errorf("step %q sets HEAD_SHA to %q", s.Name, v)
+			}
+		}
+		if regexp.MustCompile(`\bHEAD_SHA=`).MatchString(s.Run) {
+			t.Errorf("step %q assigns HEAD_SHA", s.Name)
+		}
+	}
+	if n < 5 {
+		t.Errorf("only %d steps take HEAD_SHA from the event", n)
+	}
+}
+
+func TestVerdictActionDownloadsALegOnlyWhenItsSizeCheckPassed(t *testing.T) {
+	steps := verdictSteps(t)
+	for _, s := range steps {
+		if s.ID != "pre" {
+			continue
+		}
+		for _, want := range []string{`.expired == false and .size_in_bytes <= 62914560`, `base_ok=$(ok bg-result-base)`, `head_ok=$(ok bg-result-head)`} {
+			if !strings.Contains(s.Run, want) {
+				t.Errorf("the size check lacks %q", want)
+			}
+		}
+	}
+	for _, s := range steps {
+		if !strings.HasPrefix(s.Uses, "actions/download-artifact@") {
+			continue
+		}
+		leg := strings.TrimPrefix(s.With["name"].(string), "bg-result-")
+		if !strings.Contains(s.If, "steps.pre.outputs."+leg+"_ok == 'true'") || !strings.Contains(s.If, "steps.pre.outputs.proceed == 'true'") {
+			t.Errorf("download of %s is not conditioned on its size check: %q", leg, s.If)
+		}
+	}
+}
+
+func TestVerdictActionPostsNothingForAMovedHeadAndErrorsWhenItsLookupFails(t *testing.T) {
+	steps := verdictSteps(t)
+	last := steps[len(steps)-1]
+	for _, want := range []string{"steps.pre.outcome == 'failure'", "steps.still.outputs.current != 'false'"} {
+		if !strings.Contains(last.If, want) {
+			t.Errorf("the status condition lacks %q: %s", want, last.If)
+		}
+	}
+	stillAt, commentAt := -1, -1
+	for i, s := range steps {
+		switch s.ID {
+		case "still":
+			stillAt = i
+			if !strings.Contains(s.Run, `.head.sha`) {
+				t.Error("the head check does not read the pull request's head")
+			}
+		case "comment", "prior":
+			if commentAt < 0 {
+				commentAt = i
+			}
+			if !strings.Contains(s.If, "steps.still.outputs.current == 'true'") {
+				t.Errorf("step %q is not conditioned on the head being current", s.Name)
+			}
+		}
+	}
+	if stillAt < 0 || stillAt > commentAt {
+		t.Error("the head is not re-checked before the comment")
+	}
+	g := loadWorkflow(t, "workflow-templates/buildgate-verdict.yml").Jobs["verdict"]
+	if g.Concurrency.Group != "buildgate-verdict-${{ github.event.workflow_run.head_sha }}" || g.Concurrency.Cancel {
+		t.Errorf("verdict concurrency = %+v", g.Concurrency)
+	}
+}
+
+func TestRunScriptSharesOneByteBudgetAcrossLaunchesAndBoundsTheLog(t *testing.T) {
+	count := filepath.Join(t.TempDir(), "count")
+	verify := `echo x >> "$BG_COUNT"
+for i in 1 2 3; do head -c 400 /dev/zero > "$BG_REPORT_DIR/r$i.bin"; done
+head -c 2000000 /dev/zero | tr '\0' x
+exit 1`
+	out := runScript(t, t.TempDir(), "head", verify, "", "BG_COUNT="+count, "BG_MAX_BYTES=1000")
+	total := 0
+	for _, d := range []string{"reports", "reports.2"} {
+		entries, _ := os.ReadDir(filepath.Join(out, d))
+		for _, e := range entries {
+			fi, _ := e.Info()
+			total += int(fi.Size())
+		}
+	}
+	var meta Meta
+	if err := json.Unmarshal([]byte(readFile(t, filepath.Join(out, "meta.json"))), &meta); err != nil {
+		t.Fatal(err)
+	}
+	if total > 1000 || total < 800 || !meta.Truncated {
+		t.Errorf("%d report bytes copied across both launches, truncated=%v; want at most 1000 and true", total, meta.Truncated)
+	}
+	if fi, err := os.Stat(filepath.Join(out, "log.tail")); err != nil || fi.Size() > 1<<20 {
+		t.Errorf("log.tail: %v, %v", fi, err)
 	}
 }

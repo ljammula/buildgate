@@ -39,7 +39,9 @@ record with `gh attestation verify evidence.json -R <owner>/<repo>`.
    command. It runs with `bash -e -o pipefail -c`, with `BG_REPORT_DIR` set to
    an empty directory outside the workspace. Write JUnit XML or
    `go test -json` reports there (or name more report globs in `reports`).
-   Give the run job no secret and no cache write.
+   Give the run job no secret and no cache write: `actions/setup-go` caches
+   by default, so set `cache: false` on it, and leave `cache` unset on the
+   other `setup-*` actions.
 4. If your default branch is not `main`, change `branches: [main]`.
 5. Add `protected-paths` to the verdict step for the paths a pull request may
    never change: one pattern per line; a name such as `tests/acceptance/`

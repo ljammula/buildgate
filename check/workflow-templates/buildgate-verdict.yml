@@ -10,6 +10,9 @@ on:
 permissions: {}
 jobs:
   verdict:
+    concurrency:
+      group: buildgate-verdict-${{ github.event.workflow_run.head_sha }}
+      cancel-in-progress: false
     # workflows: matches by name, and a pull request can add a workflow with
     # that name, so the file's path is checked too.
     if: >-

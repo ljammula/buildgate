@@ -19,7 +19,8 @@ set +e
 set -u
 
 MAX_FILES=200
-MAX_BYTES=$((50 * 1024 * 1024))
+MAX_BYTES=${BG_MAX_BYTES:-$((48 * 1024 * 1024))} # one budget for both launches of a leg
+MAX_LOG_BYTES=$((1024 * 1024))
 MAX_LOG_LINES=200
 
 side=${BG_SIDE:-}
@@ -58,7 +59,6 @@ copy_file() {
 collect() {
   local src=$1 dest=$2 f rel pat
   files=0
-  bytes=0
   mkdir -p "$dest"
   while IFS= read -r -d '' f; do
     copy_file "$f" "$dest/${f#"$src"/}"
@@ -109,7 +109,7 @@ if [ "$side" = head ] && [ "$exit_code" -ne 0 ]; then
   launch 2
 fi
 
-tail -n "$MAX_LOG_LINES" "$last_log" >"$out/log.tail" 2>/dev/null
+tail -n "$MAX_LOG_LINES" "$last_log" 2>/dev/null | tail -c "$MAX_LOG_BYTES" >"$out/log.tail"
 
 jq -n \
   --arg side "$side" --arg merge "$merge_sha" --arg base "$base_sha" --arg head "$head_sha" \

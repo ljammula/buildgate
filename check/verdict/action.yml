@@ -52,9 +52,11 @@ runs:
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       run: |
         set -euo pipefail
-        prs=$(gh api --paginate "repos/$REPO/commits/$HEAD_SHA/pulls" |
+        # The open pull requests of this repository, filtered on their head.
+        # (A lookup by head commit finds none for a pull request from a fork.)
+        prs=$(gh api --paginate "repos/$REPO/pulls?state=open&per_page=100" |
           jq -s --arg sha "$HEAD_SHA" --arg repo "$REPO" \
-            '[.[][] | select(.state == "open" and .head.sha == $sha and .base.repo.full_name == $repo)]')
+            '[.[][] | select(.head.sha == $sha and .base.repo.full_name == $repo)]')
         open=$(jq 'length' <<<"$prs")
         pr=$(jq -r --arg b "$DEFAULT_BRANCH" '[.[] | select(.base.ref == $b) | .number] | min // empty' <<<"$prs")
         if [ -z "$pr" ]; then
@@ -160,9 +162,16 @@ runs:
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         REPO: ${{ github.repository }}
         RUN_ID: ${{ github.event.workflow_run.id }}
-        ACTION_SHA: ${{ github.action_ref }}
+        ACTION_REF: ${{ github.action_ref }}
       run: |
         set -euo pipefail
+        # The commit the action was fetched at: the directory this action's
+        # tarball unpacked to, which a pinned use names by its commit.
+        ACTION_SHA=$(basename "$(cd "$GITHUB_ACTION_PATH/../.." && pwd)")
+        if ! [[ "$ACTION_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+          ACTION_SHA=$ACTION_REF
+          [[ "$ACTION_SHA" =~ ^[0-9a-f]{40}$ ]] || ACTION_SHA=unknown
+        fi
         "$RUNNER_TEMP/prcheck" \
           -in "$RUNNER_TEMP/bg-in" \
           -raw "$RUNNER_TEMP/bg-diff/diff.raw" -numstat "$RUNNER_TEMP/bg-diff/diff.numstat" \
@@ -231,6 +240,27 @@ runs:
         "$RUNNER_TEMP/prcheck" "${args[@]}"
         echo "attested=$attested" >>"$GITHUB_OUTPUT"
 
+    # Just before writing anything, the pull request's head must still be the
+    # one judged: a newer push has its own run, and this one posts nothing.
+    - name: Check the head is current
+      id: still
+      if: steps.render.outcome == 'success'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        PR: ${{ steps.pre.outputs.pr }}
+        HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      run: |
+        set -euo pipefail
+        now=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
+        if [ "$now" = "$HEAD_SHA" ]; then
+          echo "current=true" >>"$GITHUB_OUTPUT"
+        else
+          echo "The pull request head is now $now, not $HEAD_SHA: a newer run posts."
+          echo "current=false" >>"$GITHUB_OUTPUT"
+        fi
+
     # 8. The comment. Its ID is kept as the artifact buildgate-comment-pr<n> of
     # this workflow's own runs; an ID is taken only from a run of the verdict
     # file started by workflow_run, which a pull request cannot start. The
@@ -238,19 +268,20 @@ runs:
     # plant the marker.
     - name: Find the earlier comment
       id: prior
-      if: inputs.comment == 'true' && steps.render.outcome == 'success'
+      if: inputs.comment == 'true' && steps.still.outputs.current == 'true'
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
         REPO: ${{ github.repository }}
         PR: ${{ steps.pre.outputs.pr }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
       run: |
         set -euo pipefail
         id=
         while read -r art run; do
           [ -n "$art" ] || continue
-          meta=$(gh api "repos/$REPO/actions/runs/$run" --jq '[.path, .event] | @tsv' 2>/dev/null || true)
-          [ "$meta" = $'.github/workflows/buildgate-verdict.yml\tworkflow_run' ] || continue
+          meta=$(gh api "repos/$REPO/actions/runs/$run" --jq '[.path, .event, .head_branch] | @tsv' 2>/dev/null || true)
+          [ "$meta" = $'.github/workflows/buildgate-verdict.yml\tworkflow_run\t'"$DEFAULT_BRANCH" ] || continue
           dir=$(mktemp -d "$RUNNER_TEMP/bg-prior.XXXXXX")
           if gh api "repos/$REPO/actions/artifacts/$art/zip" >"$dir/a.zip" 2>/dev/null &&
             unzip -q -o "$dir/a.zip" -d "$dir/x" 2>/dev/null; then
@@ -267,7 +298,7 @@ runs:
 
     - name: Post or update the comment
       id: comment
-      if: inputs.comment == 'true' && steps.render.outcome == 'success'
+      if: inputs.comment == 'true' && steps.still.outputs.current == 'true'
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
@@ -297,10 +328,11 @@ runs:
         retention-days: 90
 
     # 9. The status, last: a status never exists without its record. A failed
-    # earlier step, or a usage error of prcheck, posts error. A stale result,
-    # and a pull request that is not into the default branch, post nothing.
+    # earlier step (the lookup of the pull request included), or a usage error
+    # of prcheck, posts error. A stale result, a head that moved on, a missing
+    # pull request and a pull request not into the default branch post nothing.
     - name: Post the status
-      if: always() && steps.pre.outputs.proceed == 'true' && steps.fetch.outputs.fresh != 'false' && steps.prcheck.outputs.conclusion != 'none'
+      if: always() && (steps.pre.outputs.proceed == 'true' || steps.pre.outcome == 'failure') && steps.fetch.outputs.fresh != 'false' && steps.still.outputs.current != 'false' && steps.prcheck.outputs.conclusion != 'none'
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.status-token }}
