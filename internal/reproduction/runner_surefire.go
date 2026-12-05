@@ -1,6 +1,7 @@
 package reproduction
 
 import (
+	"buildgate/internal/junitxml"
 	"fmt"
 	"path"
 	"regexp"
@@ -157,7 +158,7 @@ func (surefireXML) Command(inv Invocation) Command {
 // (surefireBuildExit) included, is missing. A case's
 // name is its method, with any "(...)" or "[...]" suffix dropped.
 func (surefireXML) Classify(_ string, report []byte, exit int, ids []string) (map[string]Kind, Outcome) {
-	cases, ok := readJUnit(report)
+	cases, ok := junitxml.Read(report)
 	if !ok {
 		if report == nil && exit == surefireCompileExit {
 			return allKind(ids, KindCompile), OutcomeCompile
@@ -175,13 +176,13 @@ func (surefireXML) Classify(_ string, report []byte, exit int, ids []string) (ma
 
 // surefireProblemKind: a Java timeout exception in a failure or an error is
 // a timeout; otherwise the outcome stands.
-func surefireProblemKind(p *junitProblem, outcome Kind) Kind {
+func surefireProblemKind(p *junitxml.Problem, outcome Kind) Kind {
 	if isJavaTimeout(p) {
 		return KindTimeout
 	}
 	return outcome
 }
 
-func isJavaTimeout(p *junitProblem) bool {
+func isJavaTimeout(p *junitxml.Problem) bool {
 	return strings.Contains(p.Type, "TimeoutException") || strings.Contains(p.Message, "timed out after")
 }

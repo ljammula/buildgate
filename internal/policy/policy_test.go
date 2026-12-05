@@ -1120,31 +1120,6 @@ func TestEvaluateRunCarriesANamedGatesBaseCheckWithoutJudgingByIt(t *testing.T) 
 	}
 }
 
-func TestIsTestFile(t *testing.T) {
-	cases := []struct {
-		file     string
-		patterns []string
-		want     bool
-	}{
-		{"__tests__/patch.js", []string{"__tests__/"}, true},
-		{"src/a/__tests__/x.ts", []string{"__tests__/"}, true},
-		{"my__tests__/x.js", []string{"__tests__/"}, false},
-		{"__tests__x.js", []string{"__tests__/"}, false},
-		{"src/__tests__", []string{"__tests__/"}, false},
-		{"internal/foo/bar_test.go", []string{"*_test.go"}, true},
-		{"internal/foo/bar_test.go", []string{"internal/*/bar_test.go"}, true},
-		{"internal/foo/bar.go", []string{"*_test.go"}, false},
-		{"a_test.go", []string{"[", "*_test.go"}, true},
-		{"a_test.go", []string{"["}, false},
-		{"/x/a.js", []string{"/x/"}, false},
-	}
-	for _, c := range cases {
-		if got := IsTestFile(c.file, c.patterns); got != c.want {
-			t.Errorf("IsTestFile(%q, %v) = %v, want %v", c.file, c.patterns, got, c.want)
-		}
-	}
-}
-
 func TestTestFilesAcceptsATestDirectoryPattern(t *testing.T) {
 	immer := []string{"*.test.js", "*.spec.ts", "__tests__/"}
 	if got := TestFiles([]string{"src/patch.ts", "__tests__/patch.js"}, immer); !slices.Equal(got, []string{"__tests__/patch.js"}) {

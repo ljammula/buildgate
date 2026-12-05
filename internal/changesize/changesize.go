@@ -2,6 +2,7 @@
 package changesize
 
 import (
+	"buildgate/internal/pathrule"
 	"context"
 	"fmt"
 	"path"
@@ -64,7 +65,7 @@ func Measure(ctx context.Context, git Git, base, result string, testPatterns []s
 }
 
 func excluded(name string, tests []string) bool {
-	if policy.IsTestFile(name, tests) || len(evidence.DependencyLockfilesTouched([]string{name})) > 0 {
+	if pathrule.IsTestFile(name, tests) || len(evidence.DependencyLockfilesTouched([]string{name})) > 0 {
 		return true
 	}
 	lower := strings.ToLower(name)

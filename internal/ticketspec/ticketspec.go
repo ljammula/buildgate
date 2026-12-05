@@ -471,7 +471,7 @@ func isValidWorkspaceRelativePath(p string) bool {
 	// codex review round 3, 2026-08-28): path.Clean("foo/../bar") is
 	// "bar", which contains no ".." segment and so would wrongly pass —
 	// but factoryd stores and matches the *raw* declared string (see
-	// parseFileListKeyLine and internal/policy.matchesAllowed), which
+	// parseFileListKeyLine and internal/pathrule.CoveredByAllowed), which
 	// compares "foo/../bar" against git's own canonical "bar" and can
 	// never match. Cleaning here would validate a pattern this preflight
 	// exists specifically to reject: one that can never be satisfied,
@@ -483,7 +483,7 @@ func isValidWorkspaceRelativePath(p string) bool {
 	// against git's canonical "a.go"/"dir/a.go" as a ".." segment is, and
 	// for the identical reason -- the raw string is what gets compared. A
 	// single trailing "/" is deliberately still allowed: that's the
-	// directory-prefix pattern internal/policy.matchesAllowed itself
+	// directory-prefix pattern internal/pathrule.CoveredByAllowed itself
 	// understands (e.g. "app/l10n/"), so an empty segment is only
 	// rejected when it is NOT the last one -- a legitimate single
 	// trailing slash produces exactly one empty final segment, while

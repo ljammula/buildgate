@@ -1,6 +1,7 @@
 package main
 
 import (
+	"buildgate/internal/pathrule"
 	"fmt"
 	"io/fs"
 	"path"
@@ -9,7 +10,6 @@ import (
 	"strings"
 
 	"buildgate/internal/languageprofile"
-	"buildgate/internal/policy"
 	"buildgate/internal/projectconfig"
 )
 
@@ -59,7 +59,7 @@ func deriveTestPatterns(root string, profilePatterns, testDirs []string) []strin
 			return nil
 		}
 		rel = filepath.ToSlash(rel)
-		if policy.IsTestFile(rel, profilePatterns) {
+		if pathrule.IsTestFile(rel, profilePatterns) {
 			return nil
 		}
 		for _, seg := range strings.Split(path.Dir(rel), "/") {

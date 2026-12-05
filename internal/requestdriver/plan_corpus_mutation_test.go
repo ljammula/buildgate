@@ -1,6 +1,7 @@
 package requestdriver_test
 
 import (
+	"buildgate/internal/pathrule"
 	"context"
 	"fmt"
 	"os"
@@ -11,7 +12,6 @@ import (
 	"testing"
 	"unicode"
 
-	"buildgate/internal/policy"
 	"buildgate/internal/request"
 	"buildgate/internal/requestdriver"
 	"buildgate/internal/requestdriver/requestdrivertest"
@@ -277,7 +277,7 @@ func mutationProbes(files, allowed []string) (existing, created string) {
 // coveredUnderAnyRoot reports whether allowed covers file as the check
 // reads it: as written, or under a module root.
 func coveredUnderAnyRoot(file string, allowed []string) bool {
-	if policy.PathCoveredByAllowed(file, allowed) {
+	if pathrule.CoveredByAllowed(file, allowed) {
 		return true
 	}
 	for _, entry := range allowed {

@@ -7,6 +7,7 @@
 package prorder
 
 import (
+	"buildgate/internal/pathrule"
 	"fmt"
 	"sort"
 	"strings"
@@ -21,7 +22,7 @@ type Order [][]string
 // pattern, or len(o) for a file no group matches.
 func (o Order) Index(file string) int {
 	for i, patterns := range o {
-		if policy.PathAllowed(file, patterns) {
+		if pathrule.PathAllowed(file, patterns) {
 			return i
 		}
 	}

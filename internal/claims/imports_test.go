@@ -150,6 +150,7 @@ func findForbiddenImportChain(g importGraph, pkg string, forbidden map[string]bo
 var policyBuildgateImports = map[string]bool{
 	"buildgate/internal/run":             true,
 	"buildgate/internal/languageprofile": true,
+	"buildgate/internal/pathrule":        true,
 }
 
 // TestLanguageProfileIsALeaf keeps the one home of ecosystem facts a leaf:
@@ -163,6 +164,21 @@ func TestLanguageProfileIsALeaf(t *testing.T) {
 	for imp := range g[pkg] {
 		if strings.HasPrefix(imp, modulePath) {
 			t.Errorf("languageprofile imports no buildgate package: it imports %s", imp)
+		}
+	}
+}
+
+// TestPathruleAndJunitxmlAreLeaves keeps the two standard-library-only leaves
+// importable by a small binary without pulling the module in.
+func TestPathruleAndJunitxmlAreLeaves(t *testing.T) {
+	t.Parallel()
+	g := buildModuleImportGraph(t, findRepoRoot(t))
+	for _, pkg := range []string{"buildgate/internal/pathrule", "buildgate/internal/junitxml"} {
+		requirePackage(t, g, pkg)
+		for imp := range g[pkg] {
+			if strings.HasPrefix(imp, modulePath) {
+				t.Errorf("%s imports no buildgate package: it imports %s", pkg, imp)
+			}
 		}
 	}
 }
@@ -215,7 +231,7 @@ func TestPackageBoundaryRules(t *testing.T) {
 				continue
 			}
 			if strings.HasPrefix(imp, modulePath) {
-				t.Errorf("policy directly imports only its stdlib allow-list, run and languageprofile: %s imports %s, only buildgate/internal/run and buildgate/internal/languageprofile are allowed among buildgate/... packages", pkg, imp)
+				t.Errorf("policy directly imports only its stdlib allow-list, run and languageprofile: %s imports %s, only buildgate/internal/run, languageprofile and pathrule are allowed among buildgate/... packages", pkg, imp)
 				continue
 			}
 			if !allowedStdlib[imp] {
@@ -366,6 +382,7 @@ func TestPackageBoundaryRules(t *testing.T) {
 			"buildgate/internal/forge":         true,
 			"buildgate/internal/handoff":       true,
 			"buildgate/internal/notify":        true,
+			"buildgate/internal/pathrule":      true,
 			"buildgate/internal/policy":        true,
 			"buildgate/internal/projectconfig": true,
 			"buildgate/internal/prorder":       true,
@@ -411,7 +428,7 @@ func TestPackageBoundaryRules(t *testing.T) {
 // TestReproductionImportsOnlyItsAllowList keeps internal/reproduction the
 // pure decision over a reviewer's reproduction (SC-022): shape rules, runner
 // commands and report classifiers, and the verdict. It reads the test
-// patterns (policy), the instruction-path table and fold (sandbox) and the
+// patterns (policy), the JUnit reader (junitxml), the instruction-path table and fold (sandbox) and the
 // runners' profile markers and patterns (languageprofile, a leaf); the
 // workflow launches every run, so it never starts a process or reads a file.
 func TestReproductionImportsOnlyItsAllowList(t *testing.T) {
@@ -423,10 +440,12 @@ func TestReproductionImportsOnlyItsAllowList(t *testing.T) {
 		"buildgate/internal/policy":          true,
 		"buildgate/internal/sandbox":         true,
 		"buildgate/internal/languageprofile": true,
+		"buildgate/internal/junitxml":        true,
+		"buildgate/internal/pathrule":        true,
 	}
 	for imp := range buildgateImports(g, pkg) {
 		if !allowed[imp] {
-			t.Errorf("reproduction directly imports only policy, sandbox and languageprofile: %s imports %s", pkg, imp)
+			t.Errorf("reproduction directly imports only policy, sandbox, languageprofile, junitxml and pathrule: %s imports %s", pkg, imp)
 		}
 	}
 	for _, forbidden := range []string{"os", "os/exec", "net", "net/http", "syscall"} {

@@ -1,7 +1,7 @@
 package release
 
 import (
-	"buildgate/internal/policy"
+	"buildgate/internal/pathrule"
 	"buildgate/internal/projectconfig"
 	"buildgate/internal/run"
 	"strings"
@@ -19,39 +19,6 @@ const buildgateDir = ".buildgate"
 func inFactoryDir(c string) bool {
 	first, _, _ := strings.Cut(c, "/")
 	return strings.EqualFold(first, projectconfig.DirName)
-}
-
-// ciDefinitionDirs and ciDefinitionFiles are the CI definition paths
-// (safety-contract.md, "The CI definition paths are built-in protected
-// paths"): the files that define the checks judging a pull request. A
-// directory entry protects everything under it, a file entry that path
-// alone, both at the repository root and in any letter case. No config
-// exempts them.
-var (
-	ciDefinitionDirs = []string{
-		".github/workflows", ".github/actions", ".gitlab", ".circleci",
-		".buildkite", ".azure-pipelines", ".woodpecker",
-	}
-	ciDefinitionFiles = []string{
-		".gitlab-ci.yml", ".travis.yml", "azure-pipelines.yml",
-		"bitbucket-pipelines.yml", "jenkinsfile", ".drone.yml", ".woodpecker.yml",
-	}
-)
-
-// isCIDefinitionPath reports whether c is a CI definition path.
-func isCIDefinitionPath(c string) bool {
-	l := strings.ToLower(strings.TrimPrefix(c, "./"))
-	for _, f := range ciDefinitionFiles {
-		if l == f {
-			return true
-		}
-	}
-	for _, d := range ciDefinitionDirs {
-		if strings.HasPrefix(l, d+"/") {
-			return true
-		}
-	}
-	return false
 }
 
 // ProtectedFilesTouched returns the subset of changed that is protected --
@@ -77,7 +44,7 @@ func (cfg MergePolicy) ProtectedFilesTouched(changed []string) []string {
 		// Case-insensitive worktrees (macOS) let an agent commit
 		// ".BuildGate/..." past an exact-case match, so fold case for the
 		// factory's own directory.
-		if first, _, _ := strings.Cut(c, "/"); strings.EqualFold(first, buildgateDir) || inFactoryDir(c) || isCIDefinitionPath(c) || len(matchProtected([]string{c}, protectedPaths)) > 0 {
+		if first, _, _ := strings.Cut(c, "/"); strings.EqualFold(first, buildgateDir) || inFactoryDir(c) || pathrule.IsCIDefinition(c) || len(matchProtected([]string{c}, protectedPaths)) > 0 {
 			touched = append(touched, c)
 		}
 	}
@@ -93,10 +60,7 @@ func (cfg MergePolicy) ProtectedFilesTouchedByRun(r run.Run) []string {
 func matchProtected(changed, protectedPaths []string) []string {
 	var touched []string
 	for _, c := range changed {
-		// DiffScope is the repository's canonical exact path-list matcher.
-		// A one-file scope passes precisely when that file is protected.
-		gate, _ := policy.DiffScope([]string{c}, protectedPaths)
-		if gate.Passed {
+		if pathrule.CoveredByAllowed(c, protectedPaths) {
 			touched = append(touched, c)
 		}
 	}

@@ -1528,7 +1528,7 @@ func TestAdvancePlanningNotesACriterionListedUnderOneOfItsTickets(t *testing.T) 
 // TestAdvancePlanningLeavesNoNoteWhenEveryOwningTicketListsTheCriterion: the
 // same plan with criterion 1 listed under all three tickets, with the
 // insights ticket naming its file or the directory that holds it
-// (policy.PathCoveredByAllowed's directory form), has nothing to note.
+// (pathrule.CoveredByAllowed's directory form), has nothing to note.
 func TestAdvancePlanningLeavesNoNoteWhenEveryOwningTicketListsTheCriterion(t *testing.T) {
 	for _, insights := range []string{"backend/internal/habit/insights.go", "backend/internal/habit/"} {
 		dp := newFakeDeps(t)
