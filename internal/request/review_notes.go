@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"buildgate/internal/evidence"
+	"buildgate/internal/pathrule"
 	"buildgate/internal/policy"
 	"buildgate/internal/sanitize"
 	"buildgate/internal/ticketspec"
@@ -359,11 +360,11 @@ func earlierTestsNotes(tickets []PlanTicket, patterns []string) []string {
 			found := false
 			earlierFiles := allowedFileSet(earlier.Allowed)
 			for t := range earlierFiles {
-				if !policy.IsTestFile(t, patterns) || files[t] || policy.PathCoveredByAllowed(t, later.Allowed) {
+				if !pathrule.IsTestFile(t, patterns) || files[t] || pathrule.CoveredByAllowed(t, later.Allowed) {
 					continue
 				}
 				for f := range files {
-					if earlierFiles[f] && !policy.IsTestFile(f, patterns) && !docExtensions[strings.ToLower(path.Ext(f))] && testBesideShared(t, f) {
+					if earlierFiles[f] && !pathrule.IsTestFile(f, patterns) && !docExtensions[strings.ToLower(path.Ext(f))] && testBesideShared(t, f) {
 						shared[f], tests[t], found = true, true, true
 					}
 				}
@@ -537,7 +538,7 @@ func (pl criterionPlan) otherOwner(name string, lists map[int]bool) (ticket, ent
 // counted because that file exists) is the file without its leading slash.
 func criterionPathCovered(p string, allowed []string) bool {
 	p = strings.TrimPrefix(p, "/")
-	if policy.PathCoveredByAllowed(p, allowed) {
+	if pathrule.CoveredByAllowed(p, allowed) {
 		return true
 	}
 	for _, a := range allowed {

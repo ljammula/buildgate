@@ -22,8 +22,8 @@ import (
 
 	"buildgate/internal/codereview"
 	"buildgate/internal/evidence"
+	"buildgate/internal/pathrule"
 	"buildgate/internal/pincommit"
-	"buildgate/internal/policy"
 	"buildgate/internal/reproduction"
 	"buildgate/internal/run"
 	"buildgate/internal/runner"
@@ -182,7 +182,7 @@ func challengeSubjectReason(label string, subject []string, malformed bool, trac
 		switch {
 		case !slices.Contains(tracked, s):
 			return fmt.Sprintf("subject %s is not a tracked file of the result", cleanNoteName(s)), false
-		case !policy.PathCoveredByAllowed(s, allowed):
+		case !pathrule.CoveredByAllowed(s, allowed):
 			return fmt.Sprintf("subject %s is outside this ticket's Allowed-Files", cleanNoteName(s)), true
 		}
 	}

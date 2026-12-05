@@ -153,7 +153,7 @@ func TestParseAllowedFilesRejectsNoncanonicalSegments(t *testing.T) {
 
 // TestParseAllowedFilesAcceptsGlobAndDirectoryPatterns confirms the
 // preflight check doesn't reject the two new pattern forms
-// internal/policy.matchesAllowed understands (a directory prefix ending
+// internal/pathrule.CoveredByAllowed understands (a directory prefix ending
 // in "/", and a shell glob) -- only absolute/escaping paths are rejected.
 func TestParseAllowedFilesAcceptsGlobAndDirectoryPatterns(t *testing.T) {
 	path := writeSpec(t, "Allowed-Files: app/lib/l10n/, app/lib/l10n/app_localizations*.dart\n")

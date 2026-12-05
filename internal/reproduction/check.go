@@ -5,6 +5,7 @@ import (
 	"path"
 	"strings"
 
+	"buildgate/internal/pathrule"
 	"buildgate/internal/policy"
 	"buildgate/internal/sandbox"
 )
@@ -56,7 +57,7 @@ func CheckPath(p string, j Judged) error {
 	if len(patterns) == 0 {
 		patterns = policy.DefaultTestPatterns
 	}
-	if !policy.IsTestFile(p, patterns) {
+	if !pathrule.IsTestFile(p, patterns) {
 		return errNotTest
 	}
 	fold := sandbox.FoldPath(p)
@@ -112,14 +113,14 @@ func reserved(fold string) bool {
 // protected matches the release protected paths as the release check does,
 // and again case-folded (over-matching is safe).
 func protected(p string, prot []string) bool {
-	if policy.PathCoveredByAllowed(p, prot) {
+	if pathrule.CoveredByAllowed(p, prot) {
 		return true
 	}
 	lower := make([]string, len(prot))
 	for i, s := range prot {
 		lower[i] = strings.ToLower(s)
 	}
-	return policy.PathCoveredByAllowed(strings.ToLower(p), lower)
+	return pathrule.CoveredByAllowed(strings.ToLower(p), lower)
 }
 
 // trackedAt reports whether the folded path, or a directory above it, is a

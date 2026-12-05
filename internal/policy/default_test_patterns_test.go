@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"buildgate/internal/pathrule"
 	"slices"
 	"testing"
 )
@@ -33,8 +34,8 @@ func TestDefaultTestPatternsKeepEveryPatternTheGateHad(t *testing.T) {
 		}
 	}
 	for _, file := range []string{"src/Foo/BarTest.php", "lib/parser_test.dart", "web/App.spec.tsx", "pkg/x_test.go"} {
-		if !IsTestFile(file, DefaultTestPatterns) {
-			t.Errorf("IsTestFile(%q) under the default = false, want true", file)
+		if !pathrule.IsTestFile(file, DefaultTestPatterns) {
+			t.Errorf("pathrule.IsTestFile(%q) under the default = false, want true", file)
 		}
 	}
 }

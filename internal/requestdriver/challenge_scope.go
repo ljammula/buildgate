@@ -1,14 +1,14 @@
 package requestdriver
 
 import (
+	"buildgate/internal/request"
 	"fmt"
 	"os"
 	"slices"
 	"strings"
 
 	"buildgate/internal/handoff"
-	"buildgate/internal/policy"
-	"buildgate/internal/request"
+	"buildgate/internal/pathrule"
 	"buildgate/internal/run"
 	"buildgate/internal/ticketspec"
 )
@@ -56,7 +56,7 @@ func challengeScopeBlocks(r *request.Request, ticket request.Ticket) string {
 		if e.Ticket >= ticket.Index || len(e.Files) == 0 || len(lines) == maxRaisedListed {
 			continue
 		}
-		if !slices.ContainsFunc(e.Files, func(f string) bool { return !policy.PathCoveredByAllowed(f, allowed) }) {
+		if !slices.ContainsFunc(e.Files, func(f string) bool { return !pathrule.CoveredByAllowed(f, allowed) }) {
 			line := fmt.Sprintf("- %s: %s", handoff.CleanWord(e.Criterion), handoff.CleanSentence(strings.Join(e.Files, ", ")))
 			if !slices.Contains(lines, line) {
 				lines = append(lines, line)
@@ -99,7 +99,7 @@ func recordSubjectOutOfScope(r *request.Request, ticket *request.Ticket, runReco
 func outsideAllowed(paths, allowed []string) []string {
 	var out []string
 	for _, p := range paths {
-		if !policy.PathCoveredByAllowed(p, allowed) && !slices.Contains(out, p) && len(out) < maxRaisedListed {
+		if !pathrule.CoveredByAllowed(p, allowed) && !slices.Contains(out, p) && len(out) < maxRaisedListed {
 			out = append(out, p)
 		}
 	}
