@@ -19,3 +19,30 @@ func TestReadRefusesEmptyAndMalformed(t *testing.T) {
 		}
 	}
 }
+
+// A Jest title ending in a NUL byte (recorded from jest-junit on a real pull
+// request) and a byte that is not UTF-8 cost only themselves: every case is
+// read, the bad characters as U+FFFD.
+func TestReadReplacesCharactersXMLDoesNotAllow(t *testing.T) {
+	report := "<testsuites><testsuite>" +
+		"<testcase classname=\"duration rounding reports the original unsupported unit ms\x00\" name=\"unit ms\x00\"/>" +
+		"<testcase classname=\"b\xff\" name=\"p\"><failure message=\"m\x01\"/></testcase>" +
+		"<testcase classname=\"tab\tok\" name=\"t\"/>" +
+		"</testsuite></testsuites>"
+	cases, ok := Read([]byte(report))
+	if !ok || len(cases) != 3 {
+		t.Fatalf("got %d cases, ok %v; want 3, true", len(cases), ok)
+	}
+	if got, want := cases[0].Name, "unit ms�"; got != want {
+		t.Errorf("name = %q, want %q", got, want)
+	}
+	if got, want := cases[1].ClassName, "b�"; got != want {
+		t.Errorf("classname = %q, want %q", got, want)
+	}
+	if cases[1].Failure == nil || cases[1].Failure.Message != "m�" {
+		t.Errorf("failure = %+v, want message %q", cases[1].Failure, "m�")
+	}
+	if got := cases[2].ClassName; got != "tab ok" && got != "tab\tok" {
+		t.Errorf("classname = %q, want the tab kept", got)
+	}
+}
