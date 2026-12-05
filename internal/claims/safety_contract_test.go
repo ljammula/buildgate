@@ -39,7 +39,7 @@ func TestSafetyContractContainsRequiredControls(t *testing.T) {
 		}
 	}
 
-	for i := 1; i <= 22; i++ {
+	for i := 1; i <= 23; i++ {
 		id := regexp.QuoteMeta(fmtInvariantID(i))
 		if !regexp.MustCompile(`(?m)^- \*\*` + id + ` —`).MatchString(contract) {
 			t.Errorf("safety contract is missing required invariant SC-%03d", i)
