@@ -42,7 +42,37 @@ func TestReadReplacesCharactersXMLDoesNotAllow(t *testing.T) {
 	if cases[1].Failure == nil || cases[1].Failure.Message != "m�" {
 		t.Errorf("failure = %+v, want message %q", cases[1].Failure, "m�")
 	}
-	if got := cases[2].ClassName; got != "tab ok" && got != "tab\tok" {
-		t.Errorf("classname = %q, want the tab kept", got)
+	if got := cases[2].ClassName; got != "tab\tok" {
+		t.Errorf("classname = %q, want %q (the tab kept)", got, "tab\tok")
+	}
+}
+
+func TestReplaceDisallowedKeepsWhatXMLAllows(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"plain", "plain"},
+		{"del \x7f and next line \xc2\x85", "del \x7f and next line \u0085"},
+		{"already \uFFFD", "already \uFFFD"},
+		{"nul \x00", "nul \uFFFD"},
+		{"surrogate \xed\xa0\x80", "surrogate \uFFFD\uFFFD\uFFFD"},
+		{"nonchar \xef\xbf\xbe \xef\xbf\xbf", "nonchar \uFFFD \uFFFD"},
+		{"truncated \xe2\x82", "truncated \uFFFD\uFFFD"},
+	} {
+		if got := string(replaceDisallowed([]byte(c.in))); got != c.want {
+			t.Errorf("replaceDisallowed(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+	clean := []byte("<a/>")
+	if got := replaceDisallowed(clean); &got[0] != &clean[0] {
+		t.Error("a clean report was copied, want it returned as is")
+	}
+}
+
+func TestReadKeepsABadCharacterInAFailureBodyAndRefusesOneInATagName(t *testing.T) {
+	cases, ok := Read([]byte("<testsuite><testcase name=\"f\"><failure>boom\x00</failure></testcase></testsuite>"))
+	if !ok || len(cases) != 1 || cases[0].Failure == nil || cases[0].Failure.Body != "boom\uFFFD" {
+		t.Fatalf("got %+v, %v; want one failure with body %q", cases, ok, "boom\uFFFD")
+	}
+	if _, ok := Read([]byte("<testsuite><test\x00case name=\"x\"/></testsuite>")); ok {
+		t.Error("a bad character in a tag name read as well-formed, want ok false")
 	}
 }
