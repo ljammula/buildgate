@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"buildgate/internal/junitxml"
 )
@@ -46,6 +47,33 @@ func (t Tests) add(id string, o Outcome) {
 	if old, ok := t[id]; !ok || o > old {
 		t[id] = o
 	}
+}
+
+// StableID replaces each run of six or more ASCII digits in a test ID with
+// "#". Such a run is most often a value made fresh on every run (a temporary
+// directory's suffix, a timestamp, a random seed). Decide uses it only to pair
+// one unmatched base test with one unmatched head test (alignToBase).
+func StableID(id string) string {
+	var b strings.Builder
+	run := 0
+	flush := func(end int) {
+		if run >= 6 {
+			b.WriteByte('#')
+		} else {
+			b.WriteString(id[end-run : end])
+		}
+		run = 0
+	}
+	for i := 0; i < len(id); i++ {
+		if id[i] >= '0' && id[i] <= '9' {
+			run++
+			continue
+		}
+		flush(i)
+		b.WriteByte(id[i])
+	}
+	flush(len(id))
+	return b.String()
 }
 
 // Run is one launch of the verify command, as meta.json records it.

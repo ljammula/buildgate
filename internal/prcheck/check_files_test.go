@@ -245,6 +245,9 @@ func TestVerdictTemplateRunsOnlyForTheCheckFileByPath(t *testing.T) {
 			t.Errorf("the verdict job's condition lacks %q: %s", want, cond)
 		}
 	}
+	if strings.Contains(cond, "cancelled") {
+		t.Errorf("the verdict job skips a cancelled run, which then gets no status: %s", cond)
+	}
 	if len(w.Permissions) != 0 {
 		t.Errorf("workflow-level permissions = %v, want none", w.Permissions)
 	}
@@ -797,5 +800,26 @@ exit 1`
 	}
 	if fi, err := os.Stat(filepath.Join(out, "log.tail")); err != nil || fi.Size() > 1<<20 {
 		t.Errorf("log.tail: %v, %v", fi, err)
+	}
+}
+
+func TestVerdictActionErrorsOnACancelledRun(t *testing.T) {
+	steps := verdictSteps(t)
+	for _, s := range steps {
+		if s.ID == "prcheck" && (!strings.Contains(s.If, "github.event.workflow_run.conclusion != 'cancelled'") ||
+			!strings.Contains(s.If, "github.event.workflow_run.conclusion != 'timed_out'")) {
+			t.Errorf("Decide runs on a cancelled or timed-out run, whose legs may be partial: if %q", s.If)
+		}
+		if s.ID == "still" && !strings.Contains(s.If, "github.event.workflow_run.conclusion == 'timed_out'") {
+			t.Errorf("a cancelled run's status is posted without checking the head is current: if %q", s.If)
+		}
+	}
+	last := steps[len(steps)-1]
+	if last.Env["RUN_CONCLUSION"] != "${{ github.event.workflow_run.conclusion }}" || !strings.Contains(last.Run, `"$RUN_CONCLUSION" = cancelled`) ||
+		!strings.Contains(last.Run, `"$RUN_CONCLUSION" = timed_out`) {
+		t.Errorf("the status step does not say a cancelled run is the cause: env %v", last.Env)
+	}
+	if strings.Contains(last.If, "cancelled") {
+		t.Errorf("the status step is skipped for a cancelled run: %s", last.If)
 	}
 }
