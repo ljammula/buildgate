@@ -115,8 +115,6 @@ func decideCases() []decideCase {
 			conclusion: "success", fired: []string{"pass"}, notes: []string{"base_red", "exit_report_disagree"}},
 		{name: "note truncated", in: input(baseOK, func() *Leg { l := leg("head", []int{0}, green); l.Meta.Truncated = true; return l }()),
 			conclusion: "success", fired: []string{"pass"}, notes: []string{"truncated"}},
-		{name: "note not attested", in: with(input(baseOK, headOK), func(i *Input) { i.AttestNote = "not available for this repository" }),
-			conclusion: "success", fired: []string{"pass"}, notes: []string{"not_attested"}},
 		{name: "notes size dependency and test lines", in: with(input(baseOK, headOK), func(i *Input) {
 			i.Changes = []Change{{'M', "go.mod"}, {'M', "pkg/a_test.go"}, {'M', "pkg/a.go"}}
 			i.Stats = []Stat{{Added: 3, Deleted: 1, Path: "go.mod"}, {Added: 1, Deleted: 9, Path: "pkg/a_test.go"}, {Added: 10, Deleted: 0, Path: "pkg/a.go"}}
@@ -280,14 +278,13 @@ func TestNotesNeverChangeTheConclusion(t *testing.T) {
 		leg("base", []int{0}, tests("a", Pass, "b", Pass, "c", Skipped, "red", Fail)),
 		leg("head", []int{1, 0}, tests("a", Pass, "b", Pass, "c", Skipped, "red", Fail, "fl", Fail), tests("a", Pass, "b", Pass, "c", Skipped, "red", Fail, "fl", Pass)))
 	in.Base.Meta.Truncated = true
-	in.AttestNote = "not available"
 	in.Changes = []Change{{'M', "go.mod"}, {'D', "x_test.go"}}
 	in.Stats = []Stat{{Added: 1, Deleted: 1, Path: "go.mod"}, {Deleted: 40, Path: "x_test.go"}}
 	e := Decide(in)
 	if plain.Conclusion != "success" || e.Conclusion != "success" {
 		t.Fatalf("conclusions %q and %q, want success", plain.Conclusion, e.Conclusion)
 	}
-	want := []string{"size", "dependency_files", "test_lines_lost", "base_red", "flaky", "exit_report_disagree", "truncated", "not_attested"}
+	want := []string{"size", "dependency_files", "test_lines_lost", "base_red", "flaky", "exit_report_disagree", "truncated"}
 	if got := noteKinds(e); !reflect.DeepEqual(got, want) {
 		t.Errorf("notes = %v, want %v", got, want)
 	}
@@ -319,7 +316,7 @@ func TestEveryConclusionCarriesItsRecord(t *testing.T) {
 		if d := e.Description(); d == "" || utf8.RuneCountInString(d) > 140 {
 			t.Errorf("%s: description %q", c.name, d)
 		}
-		if !strings.Contains(e.Comment(strings.Repeat("0", 64)), "sha256 `"+strings.Repeat("0", 64)+"`") {
+		if !strings.Contains(e.Comment(strings.Repeat("0", 64), ""), "sha256 `"+strings.Repeat("0", 64)+"`") {
 			t.Errorf("%s: the comment names no record hash", c.name)
 		}
 	}
@@ -355,7 +352,6 @@ func worstCase() Evidence {
 	}
 	in := input(leg("base", []int{0}, base), leg("head", []int{1, 1}, head1, head2))
 	in.Base.Meta.Truncated = true
-	in.AttestNote = "not available for this repository"
 	in.RunURL = "https://example.test/run/1"
 	for i := 0; i < 30; i++ {
 		in.Changes = append(in.Changes, Change{'M', ".github/workflows/w" + strconv.Itoa(i) + ".yml"})
@@ -370,10 +366,10 @@ func TestCommentIsAtMostFortyLines(t *testing.T) {
 	if e.Conclusion != "failure" || e.NewRedTotal != 2500 || e.TestGoneTotal != 2500 || len(e.NewRed) != 2000 || len(e.TestGone) != 2000 {
 		t.Fatalf("worst case is not the worst case: %s, %d new red (%d kept), %d gone (%d kept)", e.Conclusion, e.NewRedTotal, len(e.NewRed), e.TestGoneTotal, len(e.TestGone))
 	}
-	if got := len(noteKinds(e)); got != 8 {
-		t.Fatalf("worst case has %d notes, want 8: %v", got, noteKinds(e))
+	if got := len(noteKinds(e)); got != 7 {
+		t.Fatalf("worst case has %d notes, want 7: %v", got, noteKinds(e))
 	}
-	c := e.Comment(strings.Repeat("a", 64))
+	c := e.Comment(strings.Repeat("a", 64), "no (not available for this repository)")
 	lines := strings.Split(strings.TrimSuffix(c, "\n"), "\n")
 	if len(lines) > 40 {
 		t.Errorf("comment has %d lines:\n%s", len(lines), c)
@@ -385,7 +381,7 @@ func TestCommentIsAtMostFortyLines(t *testing.T) {
 	}
 	// A short budget cuts the notes, never the rest.
 	notes := e.notesLines(5)
-	if len(notes) != 5 || notes[len(notes)-1] != "- and 6 more notes in evidence.json" {
+	if len(notes) != 5 || notes[len(notes)-1] != "- and 5 more notes in evidence.json" {
 		t.Errorf("notes in 5 lines: %q", notes)
 	}
 	if e.notesLines(2) != nil {
@@ -401,7 +397,7 @@ func TestCommentIsAtMostFortyLines(t *testing.T) {
 func TestCommentStatesTheLimits(t *testing.T) {
 	const want = "Limits: pull request code produced both legs' results and could have forged them. A status of this name can be posted by any workflow here whose token writes statuses. This is not evidence for an unattended merge."
 	for _, c := range decideCases() {
-		lines := strings.Split(strings.TrimSuffix(Decide(c.in).Comment("ab"), "\n"), "\n")
+		lines := strings.Split(strings.TrimSuffix(Decide(c.in).Comment("ab", ""), "\n"), "\n")
 		if lines[len(lines)-1] != want {
 			t.Errorf("%s: last line %q", c.name, lines[len(lines)-1])
 		}
@@ -416,7 +412,7 @@ func TestCommentQuotesLegStringsAsData(t *testing.T) {
 	head := leg("head", []int{1, 1}, tests("a", Pass, "b", Pass, "c", Skipped, hostile, Fail, strings.Repeat("a", 300), Fail), tests(hostile, Fail, strings.Repeat("a", 300), Fail))
 	head.Meta.Verify = "echo `id`\n| rm -rf /\u2028# heading"
 	e := Decide(input(baseOK, head))
-	c := e.Comment(strings.Repeat("c", 64))
+	c := e.Comment(strings.Repeat("c", 64), "")
 	for _, want := range []string{
 		"- `pkg/TestFoo bar|x@octocat </details>`",
 		"- `" + strings.Repeat("a", 119) + "…`",

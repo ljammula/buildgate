@@ -70,6 +70,7 @@ security boundary, not a bug.
 | `internal/` | Go orchestration: run state machine, policy gates, sandbox launcher, Temporal workflows, evidence, release/kill-switch, request pipeline |
 | `agent/pi/` | Vendored build-loop scripts (Python) that `factoryd` shells out to, for every harness: each job passes its role's `--harness pi\|codex\|copilot`, which selects the adapter in `scripts/harness_adapters.py`. Has its own `README.md` and test suite |
 | `console/` | React + TypeScript operator console (Vite; Node 20+ and npm). Its own `README.md` is the module map and conventions |
+| `check/` | The pull request check's GitHub Actions (SC-023): composite actions `checkout`, `run` (with `run.sh`) and `verdict`, the two workflow templates a repository copies, and `README.md`. Its tests are in `internal/prcheck` (`check_files_test.go`), which read these files; every `uses:` here is pinned to a full commit SHA |
 | `internal/operatorskill/buildgate/SKILL.md` | The `buildgate` agent skill operators install with `factoryd install-skill`: an allowlist of `factoryd` commands their Copilot/Claude Code/Codex may run. Embedded in the binary, so it must match the CLI of the same commit |
 | `doc/designs/` | Living design docs for shipped subsystems (e.g. the progress contract) |
 | `scripts/` | What the `Makefile` targets run: the sharded test runner, install steps, and the live checks (`live-smoke.sh`, `live_round.py`). Their own tests are `scripts/tests/` (the `*-test` make targets). `scripts/validation/` has its own `README.md` |

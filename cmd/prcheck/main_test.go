@@ -157,3 +157,48 @@ func TestRunRecordsTheRunsOrigin(t *testing.T) {
 		t.Error("the plain pattern src did not protect src/a.go")
 	}
 }
+
+func TestRenderRewritesOnlyTheCommentAndTheDescription(t *testing.T) {
+	dir, args := setup(t, true, failA)
+	if code := run(args, new(bytes.Buffer)); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	before := map[string]string{}
+	for _, n := range []string{"evidence.json", "conclusion", "description", "comment.md"} {
+		before[n] = read(t, dir, n)
+	}
+	if strings.Contains(before["evidence.json"], "attest") {
+		t.Error("evidence.json holds an attest outcome")
+	}
+	if !strings.Contains(before["comment.md"], " · attested: no\n") {
+		t.Errorf("first comment: %s", before["comment.md"])
+	}
+	out := filepath.Join(dir, "out")
+	for _, c := range []struct {
+		flags []string
+		want  string
+	}{
+		{[]string{"-attest-note", "not available for this repository"}, "attested: no (not available for this repository)"},
+		{[]string{"-attestation-url", "https://example.test/att/1"}, "attested: yes (https://example.test/att/1)"},
+	} {
+		if code := run(append([]string{"-render", "-out", out}, c.flags...), new(bytes.Buffer)); code != 0 {
+			t.Fatalf("render exit %d", code)
+		}
+		for _, n := range []string{"evidence.json", "conclusion"} {
+			if got := read(t, dir, n); got != before[n] {
+				t.Errorf("render changed %s", n)
+			}
+		}
+		sum := sha256.Sum256([]byte(before["evidence.json"]))
+		comment := read(t, dir, "comment.md")
+		if !strings.Contains(comment, c.want) || !strings.Contains(comment, hex.EncodeToString(sum[:])) {
+			t.Errorf("comment lacks %q or the unchanged record hash:\n%s", c.want, comment)
+		}
+		if got := read(t, dir, "description"); got != before["description"] {
+			t.Errorf("description %q", got)
+		}
+	}
+	if code := run([]string{"-render", "-out", t.TempDir()}, new(bytes.Buffer)); code != 2 {
+		t.Errorf("render without a record: exit %d, want 2", code)
+	}
+}

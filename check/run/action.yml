@@ -1,0 +1,39 @@
+name: buildgate check run
+description: >-
+  Run the repository's verify command in the run job, record its exit status
+  and reports as data and upload them as the artifact bg-result-<side>. The
+  step always succeeds: it records a result, it does not judge one.
+inputs:
+  side:
+    description: base or head. Names the artifact.
+    required: true
+  verify:
+    description: >-
+      One shell command, run with bash -e -o pipefail -c in the workspace. It
+      sees BG_REPORT_DIR, an empty directory outside the workspace, for its
+      report files (JUnit XML or go test -json).
+    required: true
+  reports:
+    description: Extra report globs relative to the workspace, one per line, copied after verify.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Run verify and record the result
+      shell: bash
+      env:
+        BG_SIDE: ${{ inputs.side }}
+        BG_VERIFY: ${{ inputs.verify }}
+        BG_REPORTS: ${{ inputs.reports }}
+        BG_OUT: ${{ runner.temp }}/bg-result-${{ inputs.side }}
+      run: bash "$GITHUB_ACTION_PATH/run.sh"
+    - name: Upload the result
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: bg-result-${{ inputs.side }}
+        path: ${{ runner.temp }}/bg-result-${{ inputs.side }}
+        retention-days: 14
+        if-no-files-found: warn
+        include-hidden-files: true
