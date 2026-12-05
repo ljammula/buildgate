@@ -1,0 +1,33 @@
+# The run job of the pull request check. Copy this file to
+# .github/workflows/buildgate-check.yml, add your own setup steps and verify
+# command, and see check/README.md. Replace <sha> with a full commit SHA of
+# ljammula/buildgate, and main with your default branch.
+name: buildgate-check
+on:
+  pull_request:
+    branches: [main]
+permissions: {}
+concurrency:
+  group: buildgate-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [base, head]
+    steps:
+      - uses: ljammula/buildgate/check/checkout@<sha>
+        with:
+          side: ${{ matrix.side }}
+      # Your own setup steps go here (toolchain, dependency install).
+      # No secret, and no cache write: setup-go needs cache: false, and the
+      # other setup actions need no cache input. Restore-only caches at most.
+      - uses: ljammula/buildgate/check/run@<sha>
+        with:
+          side: ${{ matrix.side }}
+          verify: go test -json ./... > "$BG_REPORT_DIR/gotest.json"

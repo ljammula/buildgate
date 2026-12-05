@@ -1,0 +1,369 @@
+name: buildgate check verdict
+description: >-
+  Judge a pull request from the results of the run job's two legs, read as
+  data, and post one comment and the commit status buildgate/check. Runs in a
+  workflow_run job of the default branch, never in the pull request's own run.
+inputs:
+  protected-paths:
+    description: >-
+      Paths a pull request may not change, one pattern per line. A name with a
+      trailing slash or no glob character protects everything under it; a
+      pattern with a glob character matches within one directory level. "**"
+      is not supported.
+    required: false
+    default: ''
+  status-token:
+    description: >-
+      The token that posts the status. A GitHub App installation token with
+      statuses: write is the stronger setup.
+    required: false
+    default: ${{ github.token }}
+  attest:
+    description: >-
+      auto attests evidence.json when the job may and the forge accepts it, and
+      records why not otherwise; off never attests; required makes a passing
+      verdict an error when the attestation fails.
+    required: false
+    default: auto
+  comment:
+    description: false posts the status and the record only.
+    required: false
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    # 1. The default branch's own checkout: a git directory to fetch into, and
+    # no pull request code. No ref input; no credential is kept.
+    - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+
+    # 2. The preconditions, from the event and the forge only. Nothing here is
+    # read from an artifact.
+    - name: Find the pull request
+      id: pre
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        RUN_ID: ${{ github.event.workflow_run.id }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: |
+        set -euo pipefail
+        # The open pull requests of this repository, filtered on their head.
+        # (A lookup by head commit finds none for a pull request from a fork.)
+        prs=$(gh api --paginate "repos/$REPO/pulls?state=open&per_page=100" |
+          jq -s --arg sha "$HEAD_SHA" --arg repo "$REPO" \
+            '[.[][] | select(.head.sha == $sha and .base.repo.full_name == $repo)]')
+        open=$(jq 'length' <<<"$prs")
+        pr=$(jq -r --arg b "$DEFAULT_BRANCH" '[.[] | select(.base.ref == $b) | .number] | min // empty' <<<"$prs")
+        if [ -z "$pr" ]; then
+          echo "No open pull request of $REPO into $DEFAULT_BRANCH has head $HEAD_SHA: nothing to post."
+          echo "proceed=false" >>"$GITHUB_OUTPUT"
+          exit 0
+        fi
+        # 3. The legs' uploads, only when each is at most 60 MiB. An absent,
+        # expired or oversized one is a missing leg.
+        listing=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/artifacts" | jq -s '[.[].artifacts[]]')
+        ok() {
+          jq -r --arg n "$1" '[.[] | select(.name == $n and .expired == false and .size_in_bytes <= 62914560)] | length > 0' <<<"$listing"
+        }
+        {
+          echo "proceed=true"
+          echo "pr=$pr"
+          echo "open_prs=$open"
+          echo "base_ok=$(ok bg-result-base)"
+          echo "head_ok=$(ok bg-result-head)"
+        } >>"$GITHUB_OUTPUT"
+
+    - name: Download the base leg
+      if: steps.pre.outputs.proceed == 'true' && steps.pre.outputs.base_ok == 'true'
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      with:
+        name: bg-result-base
+        path: ${{ runner.temp }}/bg-in/bg-result-base
+        run-id: ${{ github.event.workflow_run.id }}
+        github-token: ${{ github.token }}
+        repository: ${{ github.repository }}
+
+    - name: Download the head leg
+      if: steps.pre.outputs.proceed == 'true' && steps.pre.outputs.head_ok == 'true'
+      uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      with:
+        name: bg-result-head
+        path: ${{ runner.temp }}/bg-in/bg-result-head
+        run-id: ${{ github.event.workflow_run.id }}
+        github-token: ${{ github.token }}
+        repository: ${{ github.repository }}
+
+    # 4. Fetch the pull request's head as objects and list the changed paths.
+    # Nothing is checked out, no blob is read and no hook can run. The checkout
+    # kept no credential, so the fetch carries the job's token in a header.
+    - name: Fetch the pull request head and list the changed paths
+      id: fetch
+      if: steps.pre.outputs.proceed == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        PR: ${{ steps.pre.outputs.pr }}
+      run: |
+        set -euo pipefail
+        auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+        echo "::add-mask::$auth"
+        git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+          fetch --no-tags origin \
+          "+refs/heads/$DEFAULT_BRANCH:refs/remotes/origin/$DEFAULT_BRANCH" \
+          "+refs/pull/$PR/head:refs/bg/pr-head"
+        got=$(git rev-parse refs/bg/pr-head)
+        if [ "$got" != "$HEAD_SHA" ]; then
+          echo "The pull request head is now $got, not $HEAD_SHA: a newer run judges it."
+          echo "fresh=false" >>"$GITHUB_OUTPUT"
+          exit 0
+        fi
+        mkdir -p "$RUNNER_TEMP/bg-diff"
+        git diff --raw -z --no-renames --no-ext-diff --no-textconv \
+          "origin/$DEFAULT_BRANCH...$HEAD_SHA" >"$RUNNER_TEMP/bg-diff/diff.raw"
+        git diff --numstat -z --no-renames --no-ext-diff --no-textconv \
+          "origin/$DEFAULT_BRANCH...$HEAD_SHA" >"$RUNNER_TEMP/bg-diff/diff.numstat"
+        echo "fresh=true" >>"$GITHUB_OUTPUT"
+
+    # 5. Build the verdict binary from this action's own checkout. GOPROXY=off
+    # proves no module is downloaded.
+    - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+      if: steps.pre.outputs.proceed == 'true' && steps.fetch.outputs.fresh == 'true'
+      with:
+        go-version-file: ${{ github.action_path }}/../../go.mod
+        cache: false
+
+    - name: Build prcheck
+      if: steps.pre.outputs.proceed == 'true' && steps.fetch.outputs.fresh == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        cd "$GITHUB_ACTION_PATH/../.."
+        GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOPROXY=off go build -o "$RUNNER_TEMP/prcheck" ./cmd/prcheck
+
+    # 6. The decision. prcheck exits non-zero only on a usage error (for
+    # example a protected pattern it cannot honour); the status step then
+    # posts error.
+    - name: Decide
+      id: prcheck
+      if: steps.pre.outputs.proceed == 'true' && steps.fetch.outputs.fresh == 'true'
+      shell: bash
+      env:
+        PROTECTED: ${{ inputs.protected-paths }}
+        HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        PR: ${{ steps.pre.outputs.pr }}
+        OPEN_PRS: ${{ steps.pre.outputs.open_prs }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        REPO: ${{ github.repository }}
+        RUN_ID: ${{ github.event.workflow_run.id }}
+        ACTION_REF: ${{ github.action_ref }}
+      run: |
+        set -euo pipefail
+        # The commit the action was fetched at: the directory this action's
+        # tarball unpacked to, which a pinned use names by its commit.
+        ACTION_SHA=$(basename "$(cd "$GITHUB_ACTION_PATH/../.." && pwd)")
+        if ! [[ "$ACTION_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+          ACTION_SHA=$ACTION_REF
+          [[ "$ACTION_SHA" =~ ^[0-9a-f]{40}$ ]] || ACTION_SHA=unknown
+        fi
+        "$RUNNER_TEMP/prcheck" \
+          -in "$RUNNER_TEMP/bg-in" \
+          -raw "$RUNNER_TEMP/bg-diff/diff.raw" -numstat "$RUNNER_TEMP/bg-diff/diff.numstat" \
+          -protected "$PROTECTED" -head "$HEAD_SHA" -pr "$PR" -open-prs "$OPEN_PRS" \
+          -run-url "$RUN_URL" -repo "$REPO" -run-id "$RUN_ID" -action-sha "$ACTION_SHA" \
+          -out "$RUNNER_TEMP/bg-out"
+        echo "conclusion=$(cat "$RUNNER_TEMP/bg-out/conclusion")" >>"$GITHUB_OUTPUT"
+
+    # 7. The record, and its attestation where the forge allows one.
+    - name: Upload the evidence record
+      if: steps.prcheck.outcome == 'success' && steps.prcheck.outputs.conclusion != 'none'
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: buildgate-evidence
+        path: ${{ runner.temp }}/bg-out/evidence.json
+        retention-days: 90
+
+    - name: Check that an attestation can be made
+      id: canattest
+      if: steps.prcheck.outcome == 'success' && steps.prcheck.outputs.conclusion != 'none'
+      shell: bash
+      env:
+        ATTEST: ${{ inputs.attest }}
+      run: |
+        if [ "$ATTEST" = off ]; then
+          echo "try=false" >>"$GITHUB_OUTPUT"
+          echo "reason=attestation is switched off" >>"$GITHUB_OUTPUT"
+        elif [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+          echo "try=false" >>"$GITHUB_OUTPUT"
+          echo "reason=the verdict job has no id-token: write permission" >>"$GITHUB_OUTPUT"
+        else
+          echo "try=true" >>"$GITHUB_OUTPUT"
+        fi
+
+    - name: Attest the evidence record
+      id: attest
+      if: steps.canattest.outputs.try == 'true'
+      continue-on-error: true
+      uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+      with:
+        subject-path: ${{ runner.temp }}/bg-out/evidence.json
+
+    # The attestation is made over evidence.json, so its outcome is known only
+    # now. Render rewrites the comment and the description and leaves the
+    # evidence bytes alone.
+    - name: Render the comment with the attestation outcome
+      id: render
+      if: steps.prcheck.outcome == 'success' && steps.prcheck.outputs.conclusion != 'none'
+      shell: bash
+      env:
+        ATTEST_OUTCOME: ${{ steps.attest.outcome }}
+        ATTEST_URL: ${{ steps.attest.outputs.attestation-url }}
+        CANNOT_REASON: ${{ steps.canattest.outputs.reason }}
+      run: |
+        set -euo pipefail
+        args=(-render -out "$RUNNER_TEMP/bg-out")
+        attested=false
+        if [ "$ATTEST_OUTCOME" = success ] && [ -n "$ATTEST_URL" ]; then
+          args+=(-attestation-url "$ATTEST_URL")
+          attested=true
+        elif [ -n "$CANNOT_REASON" ]; then
+          args+=(-attest-note "$CANNOT_REASON")
+        else
+          args+=(-attest-note "the forge refused it, as it does for a user-owned private repository; see this run's attest step")
+        fi
+        "$RUNNER_TEMP/prcheck" "${args[@]}"
+        echo "attested=$attested" >>"$GITHUB_OUTPUT"
+
+    # Just before writing anything, the pull request's head must still be the
+    # one judged: a newer push has its own run, and this one posts nothing.
+    - name: Check the head is current
+      id: still
+      if: steps.render.outcome == 'success'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        PR: ${{ steps.pre.outputs.pr }}
+        HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      run: |
+        set -euo pipefail
+        now=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)
+        if [ "$now" = "$HEAD_SHA" ]; then
+          echo "current=true" >>"$GITHUB_OUTPUT"
+        else
+          echo "The pull request head is now $now, not $HEAD_SHA: a newer run posts."
+          echo "current=false" >>"$GITHUB_OUTPUT"
+        fi
+
+    # 8. The comment. Its ID is kept as the artifact buildgate-comment-pr<n> of
+    # this workflow's own runs; an ID is taken only from a run of the verdict
+    # file started by workflow_run, which a pull request cannot start. The
+    # comment is never found by its text: any workflow that can comment could
+    # plant the marker.
+    - name: Find the earlier comment
+      id: prior
+      if: inputs.comment == 'true' && steps.still.outputs.current == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        PR: ${{ steps.pre.outputs.pr }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: |
+        set -euo pipefail
+        id=
+        while read -r art run; do
+          [ -n "$art" ] || continue
+          meta=$(gh api "repos/$REPO/actions/runs/$run" --jq '[.path, .event, .head_branch] | @tsv' 2>/dev/null || true)
+          [ "$meta" = $'.github/workflows/buildgate-verdict.yml\tworkflow_run\t'"$DEFAULT_BRANCH" ] || continue
+          dir=$(mktemp -d "$RUNNER_TEMP/bg-prior.XXXXXX")
+          if gh api "repos/$REPO/actions/artifacts/$art/zip" >"$dir/a.zip" 2>/dev/null &&
+            unzip -q -o "$dir/a.zip" -d "$dir/x" 2>/dev/null; then
+            cand=$(tr -dc '0-9' <"$dir/x/comment-id" 2>/dev/null | head -c 20)
+            if [ -n "$cand" ] &&
+              gh api "repos/$REPO/issues/comments/$cand" --jq '.issue_url' 2>/dev/null | grep -q "/issues/$PR\$"; then
+              id=$cand
+              break
+            fi
+          fi
+        done < <(gh api "repos/$REPO/actions/artifacts?name=buildgate-comment-pr$PR&per_page=100" \
+          --jq '.artifacts | sort_by(.created_at) | reverse | .[] | select(.expired == false) | "\(.id) \(.workflow_run.id)"')
+        echo "id=$id" >>"$GITHUB_OUTPUT"
+
+    - name: Post or update the comment
+      id: comment
+      if: inputs.comment == 'true' && steps.still.outputs.current == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        PR: ${{ steps.pre.outputs.pr }}
+        PRIOR: ${{ steps.prior.outputs.id }}
+      run: |
+        set -euo pipefail
+        body="$RUNNER_TEMP/bg-out/comment.md"
+        id=
+        if [ -n "$PRIOR" ]; then
+          id=$(gh api -X PATCH "repos/$REPO/issues/comments/$PRIOR" -F "body=@$body" --jq .id 2>/dev/null || true)
+        fi
+        if [ -z "$id" ]; then
+          id=$(gh api "repos/$REPO/issues/$PR/comments" -F "body=@$body" --jq .id)
+        fi
+        mkdir -p "$RUNNER_TEMP/bg-comment"
+        echo "$id" >"$RUNNER_TEMP/bg-comment/comment-id"
+        echo "id=$id" >>"$GITHUB_OUTPUT"
+
+    - name: Keep the comment ID
+      if: steps.comment.outcome == 'success'
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: buildgate-comment-pr${{ steps.pre.outputs.pr }}
+        path: ${{ runner.temp }}/bg-comment/comment-id
+        retention-days: 90
+
+    # 9. The status, last: a status never exists without its record. A failed
+    # earlier step (the lookup of the pull request included), or a usage error
+    # of prcheck, posts error. A stale result, a head that moved on, a missing
+    # pull request and a pull request not into the default branch post nothing.
+    - name: Post the status
+      if: always() && (steps.pre.outputs.proceed == 'true' || steps.pre.outcome == 'failure') && steps.fetch.outputs.fresh != 'false' && steps.still.outputs.current != 'false' && steps.prcheck.outputs.conclusion != 'none'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.status-token }}
+        REPO: ${{ github.repository }}
+        HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        PRCHECK_OUTCOME: ${{ steps.prcheck.outcome }}
+        RENDER_OUTCOME: ${{ steps.render.outcome }}
+        COMMENT_OUTCOME: ${{ steps.comment.outcome }}
+        WANT_COMMENT: ${{ inputs.comment }}
+        COMMENT_ID: ${{ steps.comment.outputs.id }}
+        PR_NUMBER: ${{ steps.pre.outputs.pr }}
+        ATTEST: ${{ inputs.attest }}
+        ATTESTED: ${{ steps.render.outputs.attested }}
+      run: |
+        set -uo pipefail
+        out="$RUNNER_TEMP/bg-out"
+        state=error
+        desc="buildgate check: ERROR (the check could not run; see the verdict run)"
+        url=$RUN_URL
+        if [ "$PRCHECK_OUTCOME" = success ] && [ "$RENDER_OUTCOME" = success ] &&
+          { [ "$WANT_COMMENT" != true ] || [ "$COMMENT_OUTCOME" = success ]; }; then
+          state=$(cat "$out/conclusion")
+          desc=$(cat "$out/description")
+          if [ "$state" = success ] && [ "$ATTEST" = required ] && [ "$ATTESTED" != true ]; then
+            state=error
+            desc="buildgate check: ERROR (attestation is required and was not made)"
+          fi
+          if [ -n "$COMMENT_ID" ]; then
+            url="${GITHUB_SERVER_URL}/${REPO}/pull/${PR_NUMBER:-}#issuecomment-$COMMENT_ID"
+          fi
+        fi
+        gh api "repos/$REPO/statuses/$HEAD_SHA" \
+          -f state="$state" -f context=buildgate/check -f description="$desc" -f target_url="$url"

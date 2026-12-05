@@ -94,7 +94,6 @@ type Evidence struct {
 	ProtectedChanged      []string   `json:"protected_changed"`
 	ProtectedChangedTotal int        `json:"protected_changed_total"`
 	Notes                 []Note     `json:"notes"`
-	AttestNote            string     `json:"attest_note,omitempty"`
 }
 
 // JSON is the record as written to evidence.json.
@@ -321,8 +320,11 @@ func (e Evidence) tableLines() []string {
 }
 
 // Comment renders the pull request comment: at most 40 lines. evidenceSHA is
-// the sha256 of the evidence.json bytes the comment's record line names.
-func (e Evidence) Comment(evidenceSHA string) string {
+// the sha256 of the evidence.json bytes the comment's record line names, and
+// attested is what the record line says of the attestation after "attested: "
+// (empty means "no"). The attestation is made over evidence.json, so its
+// outcome is known only after the record is written and never sits inside it.
+func (e Evidence) Comment(evidenceSHA, attested string) string {
 	lines := []string{"<!-- buildgate-check -->", "### buildgate check: " + e.title(), ""}
 	lines = append(lines, e.tableLines()...)
 	if e.NewRedTotal > 0 {
@@ -336,10 +338,10 @@ func (e Evidence) Comment(evidenceSHA string) string {
 	if e.RunURL != "" {
 		record += " · run " + e.RunURL
 	}
-	record += " · attested: no"
-	if e.AttestNote != "" {
-		record += " (" + e.AttestNote + ")"
+	if attested = oneLine(attested, maxStringRunes); attested == "" {
+		attested = "no"
 	}
+	record += " · attested: " + attested
 	lines = append(lines, "", record, limitsLine)
 	return strings.Join(lines, "\n") + "\n"
 }
@@ -362,7 +364,7 @@ func (e Evidence) notesLines(avail int) []string {
 	return out
 }
 
-// notes derives the never-red notes of the legs, the diff and the attest step.
+// notes derives the never-red notes of the legs and the diff.
 func notes(in Input, perTest bool, baseEff, headEff Tests) []Note {
 	var out []Note
 	add := func(n Note, ok bool) {
@@ -386,7 +388,6 @@ func notes(in Input, perTest bool, baseEff, headEff Tests) []Note {
 	for _, n := range legNotes(in, perTest, baseEff, headEff) {
 		add(n, true)
 	}
-	add(Note{Kind: "not_attested", Text: "not attested: " + oneLine(in.AttestNote, maxStringRunes)}, in.AttestNote != "")
 	return out
 }
 

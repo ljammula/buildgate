@@ -26,7 +26,6 @@ type Input struct {
 	Changes    []Change
 	Stats      []Stat
 	Protected  []string // the owner's protected-paths patterns
-	AttestNote string   // why the record is not attested, empty when nothing is to say
 
 	// BaseProblem and HeadProblem say why a leg is nil (unreadable or over a
 	// limit); they are recorded in the no_base and no_result details.

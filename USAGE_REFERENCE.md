@@ -2211,6 +2211,44 @@ with other projects.
 `prune_after` in the session config has the worker do the data-dir part on its
 own, at most once a day; absent, it does nothing.
 
+## The pull request check (`check/`)
+
+A GitHub Actions check for a repository's own pull requests, independent of
+`factoryd` and its sandbox: it runs in the repository's CI and calls no model.
+Install and limits: [`check/README.md`](check/README.md).
+
+```text
+pull_request                                workflow_run (default branch's file)
+  job run, matrix side = base | head          job verdict
+    check/checkout   merge commit or            check/verdict
+                     its first parent             pull request and head from the forge
+    your setup steps                              both legs downloaded as data
+    check/run        verify, exit, reports        git fetch + git diff only
+      -> artifact bg-result-<side>                cmd/prcheck -> evidence.json, comment.md
+                                                  comment, then status buildgate/check
+```
+
+| Piece | Input | Meaning |
+|---|---|---|
+| `check/checkout` | `side` | `head` is the merge commit, `base` its first parent; no credential is kept |
+| `check/run` | `side`, `verify`, `reports` | `verify` runs with `bash -e -o pipefail -c` and `BG_REPORT_DIR`, an empty directory outside the workspace; `reports` adds globs relative to the workspace. At most 200 files and 50 MiB are kept per launch. A red head runs verify a second time. The step always succeeds |
+| `check/verdict` | `protected-paths`, `status-token`, `attest`, `comment` | One pattern per line; the token that posts the status; `auto`, `off` or `required`; `false` posts the status and record only |
+
+| `cmd/prcheck` flag | Meaning |
+|---|---|
+| `-in`, `-raw`, `-numstat`, `-head`, `-pr`, `-open-prs`, `-protected`, `-out` | The two legs' directory, the diff files, the head commit, the pull request, how many open pull requests share the head, the owner's patterns and the output directory. A pattern it cannot honour is a usage error (exit 2) and the verdict action posts status `error` |
+| `-run-url`, `-repo`, `-action-sha` and the run job's run ID | Four values recorded in `evidence.json` |
+| `-render`, `-attest-note`, `-attestation-url` | Reread `<out>/evidence.json` and rewrite only `comment.md` and `description` with the attestation outcome, leaving the record's bytes unchanged |
+
+The decision, in order: a stale result posts nothing; a head shared by two open
+pull requests is `error`; a changed protected path, a missing head result, a
+test that failed in both head launches and not on the base, a base-passing test
+gone or skipped, or a head verify that exited non-zero twice where the base
+exited zero is `failure`; a missing base result is `error`; otherwise `success`.
+Notes (size, dependency files, test-file edits, flaky tests, shared failures)
+change nothing. Every conclusion is a field of `evidence.json`, whose sha256 the
+comment names.
+
 ## Is it getting better (`factoryd stats`)
 
 `factoryd stats` and `GET /projects/{project}/trend` (read token; query
