@@ -111,8 +111,11 @@ func isProtected(p string, owner []string) bool {
 }
 
 // ParseProtected reads the owner's protected-path patterns, one per line.
-// A pattern with "**", one starting with "/" or one path.Match reports as
-// malformed would match nothing and so protect nothing: it is an error.
+// A pattern with "**", one starting with "/" or "./", one with a glob
+// character and a trailing "/", or one path.Match reports as malformed would
+// match nothing and so protect nothing: it is an error. A glob matches within
+// one directory level ("config/*" does not cover "config/sub/x"), and a plain
+// name protects everything under it.
 func ParseProtected(text string) ([]string, error) {
 	var out []string
 	for _, line := range strings.Split(text, "\n") {
@@ -122,6 +125,9 @@ func ParseProtected(text string) ([]string, error) {
 		}
 		if strings.Contains(p, "**") || strings.HasPrefix(p, "/") {
 			return nil, fmt.Errorf("protected pattern %q: \"**\" and a leading \"/\" are not supported", p)
+		}
+		if strings.HasPrefix(p, "./") || (strings.HasSuffix(p, "/") && strings.ContainsAny(p, "*?[\\")) {
+			return nil, fmt.Errorf("protected pattern %q would match nothing", p)
 		}
 		if _, err := path.Match(p, ""); err != nil {
 			return nil, fmt.Errorf("protected pattern %q is malformed", p)

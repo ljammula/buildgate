@@ -31,7 +31,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	fs.StringVar(&o.in, "in", "", "directory holding bg-result-base and bg-result-head")
 	fs.StringVar(&o.raw, "raw", "", "file of git diff --raw -z --no-renames")
 	fs.StringVar(&o.numstat, "numstat", "", "file of git diff --numstat -z --no-renames")
-	fs.StringVar(&o.protected, "protected", "", "protected path patterns, one per line")
+	fs.StringVar(&o.protected, "protected", "", "protected path patterns, one per line; a glob matches one directory level, a plain name everything under it")
 	fs.StringVar(&o.head, "head", "", "the head commit the verdict job fetched")
 	fs.IntVar(&o.pr, "pr", 0, "the pull request number")
 	fs.IntVar(&o.openPRs, "open-prs", 1, "open pull requests that share the head commit")

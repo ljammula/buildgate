@@ -508,9 +508,6 @@ func TestReadLegReadsMetaAndBothLaunches(t *testing.T) {
 		"reports/go.json":   `{"Action":"fail","Package":"p","Test":"A"}`,
 		"reports.2/go.json": `{"Action":"pass","Package":"p","Test":"A"}`,
 	})
-	if err := os.Symlink("/etc/hosts", filepath.Join(dir, "reports", "link.xml")); err != nil {
-		t.Fatal(err)
-	}
 	l, err := ReadLeg(dir, "head")
 	if err != nil {
 		t.Fatal(err)
@@ -568,7 +565,7 @@ func TestDecideDoesNotPassARedHeadWhoseSecondReportIsMissing(t *testing.T) {
 }
 
 func TestParseProtectedRefusesPatternsThatWouldProtectNothing(t *testing.T) {
-	for _, bad := range []string{"tests/**", "/tests/", "["} {
+	for _, bad := range []string{"tests/**", "/tests/", "[", "src/*/", "./tests"} {
 		if _, err := ParseProtected("docs/\n" + bad + "\n"); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
@@ -598,7 +595,7 @@ func TestReadLegRefusesALegOverALimit(t *testing.T) {
 		}
 		return b.String()
 	}
-	lim := Limits{FilesPerLaunch: 2, TotalBytes: 1000, TestIDs: 3}
+	lim := Limits{FilesPerLaunch: 2, DirsPerLaunch: 10, TotalBytes: 1000, TestIDs: 3}
 	cases := map[string]map[string]string{
 		"too many files":  {"reports/a.json": rep("A"), "reports/b.json": rep("B"), "reports/c.json": rep("C")},
 		"too many bytes":  {"reports/a.json": strings.Repeat(" ", 1001)},
@@ -675,5 +672,57 @@ func TestRecordHoldsRunsHashesTimeAndBaseRed(t *testing.T) {
 	first := runs[0].(map[string]any)
 	if len(runs) != 2 || first["exit"] != float64(1) || first["seconds"] != 2.5 || first["reports"].([]any)[0].(map[string]any)["sha256"] != "aa" {
 		t.Errorf("head runs = %v", runs)
+	}
+}
+
+func TestReadLegRefusesEntriesItCannotRead(t *testing.T) {
+	meta := `{"schema":1,"side":"head","runs":[{"exit":1}]}`
+	fail := `{"Action":"fail","Package":"p","Test":"A"}` + "\n"
+	for _, name := range []string{"link to a file", "link to a directory", "dangling link"} {
+		d := t.TempDir()
+		writeLeg(t, d, meta, map[string]string{"reports/ok.json": fail, "outside/real.json": fail})
+		target := map[string]string{"link to a file": "outside/real.json", "link to a directory": "outside", "dangling link": "outside/none"}[name]
+		if err := os.Symlink(filepath.Join(d, target), filepath.Join(d, "reports", "l.json")); err != nil {
+			t.Fatal(err)
+		}
+		if l, err := ReadLeg(d, "head"); err == nil || l != nil {
+			t.Errorf("%s: leg read", name)
+		}
+	}
+	// The failure only a symlinked report holds is not silently dropped.
+	d := t.TempDir()
+	writeLeg(t, d, `{"schema":1,"side":"head","runs":[{"exit":1},{"exit":1}]}`, map[string]string{"real/f.json": fail})
+	if err := os.Symlink(filepath.Join(d, "real"), filepath.Join(d, "reports")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadLeg(d, "head"); err == nil {
+		t.Error("a symlinked reports directory was read")
+	}
+	// An unreadable directory.
+	d = t.TempDir()
+	writeLeg(t, d, meta, map[string]string{"reports/sub/a.json": fail})
+	if err := os.Chmod(filepath.Join(d, "reports", "sub"), 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(filepath.Join(d, "reports", "sub"), 0o755)
+	if os.Geteuid() != 0 {
+		if _, err := ReadLeg(d, "head"); err == nil {
+			t.Error("an unreadable directory was skipped")
+		}
+	}
+	// Too many directories.
+	d = t.TempDir()
+	writeLeg(t, d, meta, map[string]string{"reports/a/x.json": fail, "reports/b/x.json": fail, "reports/c/x.json": fail})
+	if _, err := ReadLegLimits(d, "head", Limits{FilesPerLaunch: 10, DirsPerLaunch: 3, TotalBytes: 1 << 20, TestIDs: 10}); err == nil {
+		t.Error("more directories than the limit were read")
+	}
+	if _, err := ReadLegLimits(d, "head", Limits{FilesPerLaunch: 10, DirsPerLaunch: 4, TotalBytes: 1 << 20, TestIDs: 10}); err != nil {
+		t.Errorf("directories at the limit: %v", err)
+	}
+	// A missing reports directory is still a leg with no tests.
+	d = t.TempDir()
+	writeLeg(t, d, meta, nil)
+	if l, err := ReadLeg(d, "head"); err != nil || len(l.Launches[0].Tests) != 0 {
+		t.Errorf("no reports: %v", err)
 	}
 }

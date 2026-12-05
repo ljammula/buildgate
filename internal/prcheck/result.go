@@ -96,13 +96,14 @@ type Leg struct {
 // the base).
 type Limits struct {
 	FilesPerLaunch int
+	DirsPerLaunch  int
 	TotalBytes     int64
 	TestIDs        int
 }
 
-// DefaultLimits are the limits ReadLeg applies: 200 report files per launch,
+// DefaultLimits are the limits ReadLeg applies: 200 report files and 1,000 directories per launch,
 // 64 MiB of reports per leg and 200,000 distinct test IDs per leg.
-var DefaultLimits = Limits{FilesPerLaunch: 200, TotalBytes: 64 << 20, TestIDs: 200000}
+var DefaultLimits = Limits{FilesPerLaunch: 200, DirsPerLaunch: 1000, TotalBytes: 64 << 20, TestIDs: 200000}
 
 const maxRuns = 2
 
@@ -171,26 +172,48 @@ func readRegular(path string, limit int64) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, limit))
 }
 
-// readReports parses every regular file under dir (in path order) and merges
-// their tests, drawing the bytes it reads from budget. A missing directory
-// holds no tests; more files than the limit, or bytes than the budget, is an
-// error and stops the walk.
-func readReports(dir string, lim Limits, budget *int64) ([]ReportFile, Tests, error) {
+// listReports lists the regular files under dir. A missing dir holds none.
+// Anything else the walk meets that is not a regular file or a directory (a
+// symbolic link, a device, a socket), a directory it cannot read, more files
+// than the limit, or more directories than the limit makes the launch
+// unreadable.
+func listReports(dir string, lim Limits) ([]string, error) {
 	var names []string
-	var tooMany error
+	var problem error
+	dirs := 0
 	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || !d.Type().IsRegular() {
+		switch {
+		case err != nil && p == dir && errors.Is(err, fs.ErrNotExist):
 			return nil
+		case err != nil:
+			problem = errors.New("a directory under the reports cannot be read")
+		case d.IsDir():
+			if dirs++; dirs > lim.DirsPerLaunch {
+				problem = fmt.Errorf("more than %d report directories", lim.DirsPerLaunch)
+			}
+		case !d.Type().IsRegular():
+			problem = errors.New("a report entry is not a regular file or directory (a symbolic link, device or socket)")
+		case len(names) >= lim.FilesPerLaunch:
+			problem = fmt.Errorf("more than %d report files", lim.FilesPerLaunch)
+		default:
+			names = append(names, p)
 		}
-		if len(names) >= lim.FilesPerLaunch {
-			tooMany = fmt.Errorf("more than %d report files", lim.FilesPerLaunch)
+		if problem != nil {
 			return fs.SkipAll
 		}
-		names = append(names, p)
 		return nil
 	})
-	if tooMany != nil {
-		return nil, nil, tooMany
+	return names, problem
+}
+
+// readReports parses every regular file under dir (in path order) and merges
+// their tests, drawing the bytes it reads from budget. A missing directory
+// holds no tests; an entry listReports refuses, or more bytes than the
+// budget, is an error.
+func readReports(dir string, lim Limits, budget *int64) ([]ReportFile, Tests, error) {
+	names, err := listReports(dir, lim)
+	if err != nil {
+		return nil, nil, err
 	}
 	sort.Strings(names)
 	tests := Tests{}
