@@ -152,7 +152,7 @@ runs:
     # posts error.
     - name: Decide
       id: prcheck
-      if: steps.pre.outputs.proceed == 'true' && steps.fetch.outputs.fresh == 'true' && github.event.workflow_run.conclusion != 'cancelled'
+      if: steps.pre.outputs.proceed == 'true' && steps.fetch.outputs.fresh == 'true' && github.event.workflow_run.conclusion != 'cancelled' && github.event.workflow_run.conclusion != 'timed_out'
       shell: bash
       env:
         PROTECTED: ${{ inputs.protected-paths }}
@@ -244,7 +244,10 @@ runs:
     # one judged: a newer push has its own run, and this one posts nothing.
     - name: Check the head is current
       id: still
-      if: steps.render.outcome == 'success'
+      if: >-
+        steps.render.outcome == 'success' ||
+        (steps.fetch.outputs.fresh == 'true' &&
+        (github.event.workflow_run.conclusion == 'cancelled' || github.event.workflow_run.conclusion == 'timed_out'))
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
@@ -362,7 +365,7 @@ runs:
         out="$RUNNER_TEMP/bg-out"
         state=error
         desc="buildgate check: ERROR (the check could not run; see the verdict run)"
-        if [ "$RUN_CONCLUSION" = cancelled ]; then
+        if [ "$RUN_CONCLUSION" = cancelled ] || [ "$RUN_CONCLUSION" = timed_out ]; then
           desc="buildgate check: ERROR (the run job was cancelled or timed out; re-run it)"
         fi
         url=$RUN_URL

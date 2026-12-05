@@ -806,12 +806,17 @@ exit 1`
 func TestVerdictActionErrorsOnACancelledRun(t *testing.T) {
 	steps := verdictSteps(t)
 	for _, s := range steps {
-		if s.ID == "prcheck" && !strings.Contains(s.If, "github.event.workflow_run.conclusion != 'cancelled'") {
-			t.Errorf("Decide runs on a cancelled run, whose legs may be partial: if %q", s.If)
+		if s.ID == "prcheck" && (!strings.Contains(s.If, "github.event.workflow_run.conclusion != 'cancelled'") ||
+			!strings.Contains(s.If, "github.event.workflow_run.conclusion != 'timed_out'")) {
+			t.Errorf("Decide runs on a cancelled or timed-out run, whose legs may be partial: if %q", s.If)
+		}
+		if s.ID == "still" && !strings.Contains(s.If, "github.event.workflow_run.conclusion == 'timed_out'") {
+			t.Errorf("a cancelled run's status is posted without checking the head is current: if %q", s.If)
 		}
 	}
 	last := steps[len(steps)-1]
-	if last.Env["RUN_CONCLUSION"] != "${{ github.event.workflow_run.conclusion }}" || !strings.Contains(last.Run, `"$RUN_CONCLUSION" = cancelled`) {
+	if last.Env["RUN_CONCLUSION"] != "${{ github.event.workflow_run.conclusion }}" || !strings.Contains(last.Run, `"$RUN_CONCLUSION" = cancelled`) ||
+		!strings.Contains(last.Run, `"$RUN_CONCLUSION" = timed_out`) {
 		t.Errorf("the status step does not say a cancelled run is the cause: env %v", last.Env)
 	}
 	if strings.Contains(last.If, "cancelled") {

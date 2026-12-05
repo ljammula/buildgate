@@ -19,7 +19,8 @@ The status is `failure` when:
 Tests are compared by ID. A base test the head lacks is paired with the one
 head test the base lacks whose ID differs only in runs of six or more digits,
 when each side has exactly one such test, so a test whose name carries a
-temporary directory or a timestamp is the same test on both legs.
+temporary directory or a timestamp is the same test on both legs. A removed
+test and a new one whose IDs differ only there count as one test.
 
 It is `error`, never `success`, when the run job was cancelled or timed out,
 when the base leg left no result, when more
