@@ -839,8 +839,8 @@ const (
 // refused it (Refused, and nothing is held) or the host copy (HostPath, its
 // SHA-256 taken when it was written), the cited spec line, the test IDs and
 // runner the factory chose, and whether the content holds a backticked
-// literal of the cited line that no tracked file of the base commit holds
-// (reproduction.NewLiteral). Never the content.
+// literal of the cited line that no tracked file of the base commit holds.
+// Never the content.
 type HeldReproduction struct {
 	Finding  int      `json:"finding"`
 	Path     string   `json:"path"`

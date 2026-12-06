@@ -79,8 +79,8 @@ func unheld(format string, args ...any) error {
 }
 
 // holdOne writes one accepted reproduction's content to
-// dir/<finding>/<path>, exclusively and read-only; holdsLiteral is
-// reproduction.NewLiteral's answer for it. A copy an earlier attempt
+// dir/<finding>/<path>, exclusively and read-only; holdsLiteral says
+// whether it holds such a literal. A copy an earlier attempt
 // of the same review already wrote with the same bytes is kept; any other
 // file there is a failure to hold.
 func holdOne(dir string, finding int, acc reproduction.Accepted, content []byte, holdsLiteral bool) (run.HeldReproduction, error) {
