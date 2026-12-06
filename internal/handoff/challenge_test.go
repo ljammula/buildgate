@@ -101,3 +101,8 @@ func TestReviewBriefCarriesTheCriterionText(t *testing.T) {
 		t.Errorf("the brief names a skipped file:\n%s", md)
 	}
 }
+
+// challenge builds the record of r with no view; see challengeDocument.
+func Challenge(r *run.Run) Document {
+	return challengeDocument(r, ChallengeView{})
+}

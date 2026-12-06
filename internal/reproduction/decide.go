@@ -1,8 +1,6 @@
 package reproduction
 
 import (
-	"bytes"
-	"regexp"
 	"sort"
 )
 
@@ -18,8 +16,7 @@ const (
 )
 
 // Evidence is what Decide reads: whether the reproduction holds a literal
-// the cited line states that the base commit does not (HoldsLiteral, from
-// NewLiteral, taken by the caller when it held the content, so the content
+// the cited line states that the base commit does not (HoldsLiteral, taken by the caller when it held the content, so the content
 // never travels with the verdict), and the factory's launches of it. A nil
 // launch did not run (the second head launch runs only after a failed first,
 // the base only after two; a run whose base commit is unknown has no base
@@ -44,7 +41,7 @@ func advice(reason string) Decision { return Decision{Verdict: VerdictAdvice, Re
 // test IDs failed on both head launches and, on the base, it does not
 // compile or they do not all fail the same way (same ID, same kind); when
 // they do, it blocks only when the reproduction holds a backticked literal of
-// the cited line that no tracked file of the base holds (NewLiteral). A base launch with no report is advice, and
+// the cited line that no tracked file of the base holds (HoldsLiteral). A base launch with no report is advice, and
 // so is a base pass that could not be staged ("base not checked").
 func Decide(e Evidence) Decision {
 	if e.Head1 == nil || e.Head2 == nil {
@@ -100,27 +97,6 @@ func sameOnBase(failing []string, e Evidence) bool {
 		}
 	}
 	return true
-}
-
-var backticked = regexp.MustCompile("`([^`]+)`")
-
-// NewLiteral reports whether a backticked literal of the cited line appears
-// byte-for-byte in the content and in no tracked file of the base commit:
-// a value the spec states, not an identifier the base already has (an API
-// name the reproduction calls appears in the base, so it never counts).
-// inBase reports whether the literal appears, case-sensitive and
-// byte-exact, in any tracked file of the base; nil (the base is unknown)
-// counts no literal.
-func NewLiteral(line string, content []byte, inBase func(literal string) bool) bool {
-	if inBase == nil {
-		return false
-	}
-	for _, m := range backticked.FindAllStringSubmatch(line, -1) {
-		if bytes.Contains(content, []byte(m[1])) && !inBase(m[1]) {
-			return true
-		}
-	}
-	return false
 }
 
 // Recheck is the verdict on the factory's copy run once on a corrective

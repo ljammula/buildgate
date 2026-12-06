@@ -90,7 +90,7 @@ func newReproFixture(t *testing.T) *reproFixture {
 // held holds one valid test file with holdOne and returns it.
 func (f *reproFixture) held() run.HeldReproduction {
 	f.t.Helper()
-	dir := run.ReviewReproductionDir(f.acts.logDirFor(f.input))
+	dir := filepath.Join(f.acts.logDirFor(f.input), run.ReviewReproductionDirName)
 	h, err := holdOne(dir, 0, reproduction.Accepted{Path: "p/repro_test.go", Runner: "go-test-json", TestIDs: []string{"TestRepro"}}, []byte(reproContent), true)
 	if err != nil {
 		f.t.Fatalf("holdOne: %v", err)

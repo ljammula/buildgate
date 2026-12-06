@@ -147,14 +147,14 @@ func TestRequestWorkflowIDsDifferPerDataDir(t *testing.T) {
 	}
 }
 
-// tickLoop runs retryOnTicks over n ticks and returns once they are consumed.
+// tickLoop runs retryOnTicksWhenAwake over n ticks and returns once they are consumed.
 func tickLoop(t *testing.T, c requestWorkflowStarter, dataDir string, n int) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	ticks := make(chan time.Time)
 	done := make(chan struct{})
 	go func() {
-		retryOnTicks(ctx, c, ticks, dataDir, "qid", "jobs-q", "light-q")
+		retryOnTicksWhenAwake(ctx, c, ticks, func(context.Context) bool { return true }, dataDir, "qid", "jobs-q", "light-q")
 		close(done)
 	}()
 	for range n {

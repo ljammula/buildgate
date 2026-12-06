@@ -57,14 +57,3 @@ func TestCheckPathTestPatternsAreTheRepositorysOrTheDefaults(t *testing.T) {
 		t.Errorf("directory pattern refused: %v", err)
 	}
 }
-
-func TestIsCleanRelative(t *testing.T) {
-	for p, want := range map[string]bool{
-		"a/b_test.go": true, "": false, "/a/b_test.go": false, "a/../b_test.go": false, "./a_test.go": false,
-		"a//b_test.go": false, "-a_test.go": false, `a\b_test.go`: false, "a/\x01b_test.go": false,
-	} {
-		if got := IsCleanRelative(p); got != want {
-			t.Errorf("IsCleanRelative(%q) = %v, want %v", p, got, want)
-		}
-	}
-}

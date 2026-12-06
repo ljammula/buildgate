@@ -833,3 +833,9 @@ func TestChallengeSubjectReason(t *testing.T) {
 		}
 	}
 }
+
+// challengeHeaderOf is the criterion label of content's header, "" when there is none.
+func challengeHeaderOf(content []byte, criteria int) string {
+	label, _, _ := challengeHeaderParts(content, criteria)
+	return label
+}

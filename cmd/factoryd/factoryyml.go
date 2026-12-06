@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"buildgate/internal/languageprofile"
@@ -50,51 +49,6 @@ func detectedLintCommand(repoRoot string) string {
 // suggest for repoRoot, and its source: languageprofile.DetectVerifyCommand.
 func detectVerifyCommand(repoRoot string) (command, source string) {
 	return languageprofile.DetectVerifyCommand(repoRoot)
-}
-
-// writeNewFiles writes each of contents' files under root, refusing if any
-// of them already exists before writing any of them: silently clobbering an
-// existing, possibly human-edited file would be exactly the kind of
-// destructive default this project's own discipline exists to avoid.
-// Checking every path before writing any means a conflict on the last one
-// never leaves the others overwritten.
-//
-// Lstat, not Stat: Stat follows symlinks, so a *dangling* symlink at path
-// reports IsNotExist -- read as "safe to create" -- even though path itself
-// already exists as a symlink; os.WriteFile below would then follow it and
-// create its target, possibly outside root.
-func writeNewFiles(root string, contents map[string]string) error {
-	var paths []string
-	for path := range contents {
-		paths = append(paths, path)
-	}
-	sort.Strings(paths)
-
-	var conflicts []string
-	for _, path := range paths {
-		if _, err := os.Lstat(path); err == nil {
-			conflicts = append(conflicts, path)
-		} else if !os.IsNotExist(err) {
-			return fmt.Errorf("lstat %s: %w", path, err)
-		}
-		if err := rejectSymlinkedAncestor(root, path); err != nil {
-			return err
-		}
-	}
-	if len(conflicts) > 0 {
-		return fmt.Errorf("refusing to overwrite existing file(s), wrote nothing: %s", strings.Join(conflicts, ", "))
-	}
-
-	for _, path := range paths {
-		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-			return fmt.Errorf("create %s: %w", filepath.Dir(path), err)
-		}
-		if err := os.WriteFile(path, []byte(contents[path]), 0o600); err != nil {
-			return fmt.Errorf("write %s: %w", path, err)
-		}
-		fmt.Printf("created: %s\n", path)
-	}
-	return nil
 }
 
 // rejectSymlinkedAncestor refuses a root that is itself a symlink, and any

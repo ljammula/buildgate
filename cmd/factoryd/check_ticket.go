@@ -222,8 +222,7 @@ func ticketTemplateMain(args []string) error {
 		return err
 	}
 
-	// Same defensive check writeNewFiles (factoryyml.go) uses before
-	// creating a file: Lstat, not Stat, so a dangling symlink at
+	// Defensive check before creating a file: Lstat, not Stat, so a dangling symlink at
 	// -o is refused rather than silently followed and overwritten.
 	if _, err := os.Lstat(*out); err == nil {
 		return fmt.Errorf("refusing to overwrite existing file %s", *out)

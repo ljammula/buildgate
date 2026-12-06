@@ -92,14 +92,6 @@ type ChallengerJobResult struct {
 	RemovedPaths   []string            `json:"removed_paths,omitempty"`
 }
 
-// challengeHeaderOf is the criterion label of content's header: exactly one
-// matching line in its first challengeHeaderLines lines, whose number is at
-// most criteria. "" when there is none or it is not valid.
-func challengeHeaderOf(content []byte, criteria int) string {
-	label, _, _ := challengeHeaderParts(content, criteria)
-	return label
-}
-
 // maxChallengeSubjects is the most subject paths a header names.
 const maxChallengeSubjects = 3
 

@@ -290,14 +290,6 @@ const GroupFailedNote = "ran together with the other held tests no runner covers
 // maxChallengeFailureLines bounds the failing tests listed per challenge file.
 const maxChallengeFailureLines = 20
 
-// Challenge is the record a challenge round's build is given about r, an
-// accepted run whose challenge was red: each failing held file's path, the
-// criterion it cites and each failing test with its assertion, one cleaned
-// line each. Built from the run record alone; never saved as a handoff.
-func Challenge(r *run.Run) Document {
-	return challengeDocument(r, ChallengeView{})
-}
-
 // challengeDocument is Challenge with view applied.
 func challengeDocument(r *run.Run, view ChallengeView) Document {
 	doc := Document{

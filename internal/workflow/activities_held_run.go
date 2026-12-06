@@ -34,7 +34,7 @@ import (
 // this path):
 //
 //   - the hold copies each accepted file into the run's own directory
-//     (run.ReviewReproductionDir), mode 0444, created exclusively, and
+//     (run.ReviewReproductionDirName), mode 0444, created exclusively, and
 //     records its SHA-256; the content never reaches the workflow, its
 //     history or the run record;
 //   - a run checks out the commit it judges in a scratch worktree under the
@@ -79,8 +79,8 @@ func unheld(format string, args ...any) error {
 }
 
 // holdOne writes one accepted reproduction's content to
-// dir/<finding>/<path>, exclusively and read-only; holdsLiteral is
-// reproduction.NewLiteral's answer for it. A copy an earlier attempt
+// dir/<finding>/<path>, exclusively and read-only; holdsLiteral says
+// whether it holds such a literal. A copy an earlier attempt
 // of the same review already wrote with the same bytes is kept; any other
 // file there is a failure to hold.
 func holdOne(dir string, finding int, acc reproduction.Accepted, content []byte, holdsLiteral bool) (run.HeldReproduction, error) {
