@@ -833,14 +833,6 @@ const (
 	ReproductionPassRecheck   = "recheck"
 )
 
-// ReviewReproductionDir is the directory, in the run directory runDir, that
-// holds the host copies of the run's review reproductions (SC-022): one
-// subdirectory per finding, named by the finding's index, holding the
-// reproduction at its repository path.
-func ReviewReproductionDir(runDir string) string {
-	return filepath.Join(runDir, ReviewReproductionDirName)
-}
-
 // HeldReproduction is the factory's record of one finding's reproduction as
 // the review step held it (SC-022): the finding's index among the review's
 // parsed findings, the repository path, and either the shape rule that
@@ -885,7 +877,7 @@ type RecheckManifest struct {
 
 // RecheckEntry is one reproduction a recheck runs: the run whose review held
 // it (RunID) and the held copy, whose HostPath must be under that run's
-// ReviewReproductionDir.
+// review-repro directory (ReviewReproductionDirName).
 type RecheckEntry struct {
 	RunID string `json:"run_id"`
 	HeldReproduction

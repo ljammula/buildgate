@@ -34,7 +34,7 @@ import (
 // this path):
 //
 //   - the hold copies each accepted file into the run's own directory
-//     (run.ReviewReproductionDir), mode 0444, created exclusively, and
+//     (run.ReviewReproductionDirName), mode 0444, created exclusively, and
 //     records its SHA-256; the content never reaches the workflow, its
 //     history or the run record;
 //   - a run checks out the commit it judges in a scratch worktree under the

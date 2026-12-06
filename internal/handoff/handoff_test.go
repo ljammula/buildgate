@@ -47,7 +47,7 @@ func TestEveryCheckTheFactoryRecordsHasABin(t *testing.T) {
 			found++
 		}
 	}
-	if found < 8 {
+	if found < 7 {
 		t.Fatalf("found only %d check literals in the sources: the scan no longer sees them", found)
 	}
 	for name, where := range names {

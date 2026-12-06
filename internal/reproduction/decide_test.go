@@ -1,6 +1,10 @@
 package reproduction
 
-import "testing"
+import (
+	"bytes"
+	"regexp"
+	"testing"
+)
 
 func res(o Outcome, kinds map[string]Kind) *RunResult { return &RunResult{Outcome: o, Tests: kinds} }
 
@@ -136,4 +140,25 @@ func TestRecheckAnythingButAPassIsStillFailing(t *testing.T) {
 	if d := Recheck(pass, nil, false); d.Verdict != VerdictStillFailing {
 		t.Errorf("no IDs: %+v", d)
 	}
+}
+
+var backticked = regexp.MustCompile("`([^`]+)`")
+
+// NewLiteral reports whether a backticked literal of the cited line appears
+// byte-for-byte in the content and in no tracked file of the base commit:
+// a value the spec states, not an identifier the base already has (an API
+// name the reproduction calls appears in the base, so it never counts).
+// inBase reports whether the literal appears, case-sensitive and
+// byte-exact, in any tracked file of the base; nil (the base is unknown)
+// counts no literal.
+func NewLiteral(line string, content []byte, inBase func(literal string) bool) bool {
+	if inBase == nil {
+		return false
+	}
+	for _, m := range backticked.FindAllStringSubmatch(line, -1) {
+		if bytes.Contains(content, []byte(m[1])) && !inBase(m[1]) {
+			return true
+		}
+	}
+	return false
 }

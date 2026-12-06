@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"buildgate/internal/requestsubmit"
 	"buildgate/internal/testfixture"
 )
 
@@ -343,4 +344,10 @@ func TestApplyProjectConfigDefaultsRejectsSandboxImageKey(t *testing.T) {
 	if err := applyProjectConfigDefaults(explicitFlagNames(fs), dir, verifyCommand, fastCheckCommand, gateCommands, releaseProtectedPaths, testPatterns, meterTokenCeiling, meterCostCeilingMicroUSD, *meterTokenBudget, *meterCostBudget); err == nil {
 		t.Fatal("expected error: sandbox_image is not a recognized key")
 	}
+}
+
+// applyProjectConfigDefaults is requestsubmit.ApplyProjectConfigDefaults
+// over the flag set newProjectConfigTestFlags builds.
+func applyProjectConfigDefaults(explicit map[string]bool, workspace string, verifyCommand, fastCheckCommand *string, gateCommands map[string]*string, releaseProtectedPaths *string, testPatterns *[]string, meterTokenCeiling *int, meterCostCeilingMicroUSD *int64, meterTokenBudget int, meterCostBudget int64) error {
+	return requestsubmit.ApplyProjectConfigDefaults(explicit, workspace, verifyCommand, fastCheckCommand, gateCommands, releaseProtectedPaths, testPatterns, meterTokenCeiling, meterCostCeilingMicroUSD, meterTokenBudget, meterCostBudget)
 }

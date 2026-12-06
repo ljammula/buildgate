@@ -46,12 +46,6 @@ func Transitions() []Transition {
 	}
 }
 
-// States is every state run.json records, in the order Transitions first
-// names them. StateVerifying is not one: it is the workflow's progress stage.
-func States() []State {
-	return []State{StateReady, StateSliceRunning, StateAccepted, StateHalted, StateQuarantined}
-}
-
 // CanTransition reports whether Transitions holds the edge from -> to.
 func CanTransition(from, to State) bool {
 	for _, t := range Transitions() {

@@ -328,12 +328,7 @@ func retryPendingWakes(ctx context.Context, c requestWorkflowStarter, ticker *ti
 	retryOnTicksWhenAwake(ctx, c, ticker.C, awake, dataDir, queueID, jobsQueue, lightQueue)
 }
 
-// retryOnTicks is the loop of retryPendingWakes over a tick channel.
-func retryOnTicks(ctx context.Context, c requestWorkflowStarter, ticks <-chan time.Time, dataDir, queueID, jobsQueue, lightQueue string) {
-	retryOnTicksWhenAwake(ctx, c, ticks, func(context.Context) bool { return true }, dataDir, queueID, jobsQueue, lightQueue)
-}
-
-// retryOnTicksWhenAwake is retryOnTicks that first asks awake (the idle-VM
+// retryOnTicksWhenAwake is the loop of retryPendingWakes over a tick channel; it first asks awake (the idle-VM
 // check, which also stops or wakes the VM) and skips the sweep when it says
 // the VM is stopped or being stopped.
 func retryOnTicksWhenAwake(ctx context.Context, c requestWorkflowStarter, ticks <-chan time.Time, awake func(context.Context) bool, dataDir, queueID, jobsQueue, lightQueue string) {

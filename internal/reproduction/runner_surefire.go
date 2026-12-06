@@ -127,7 +127,7 @@ func surefireSelector(class string, ids []string) string {
 // (`mvn test-compile`, its output kept in a temporary file and then copied
 // to the log); when that fails the script exits before any test runs:
 // surefireCompileExit when the output names the reproduction's path (the
-// factory-checked relative path, IsCleanRelative, after a "/", searched as a
+// factory-checked relative path, after a "/", searched as a
 // fixed string; javac names a file by its absolute path), surefireBuildExit
 // otherwise. It then runs the one class in
 // its module and copies its report out; the class's binary name is read

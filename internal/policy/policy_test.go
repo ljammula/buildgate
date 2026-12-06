@@ -1154,3 +1154,12 @@ func TestEvaluateRunTestsRedOnBaseNamesEachSkippedFile(t *testing.T) {
 		t.Errorf("Notes = %q, want %q", result.Notes, want)
 	}
 }
+
+// DiffScope is the diff_scope gate over changed and allowed paths.
+func DiffScope(changed, allowed []string) (run.GateResult, []string) {
+	violations := diffScopeViolations(changed, allowed)
+	return run.GateResult{
+		Check:  "diff_scope",
+		Passed: len(violations) == 0,
+	}, violations
+}

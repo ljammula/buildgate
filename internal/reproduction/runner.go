@@ -81,9 +81,6 @@ type Command struct {
 // runners is the static registry, in the order For tries them.
 var runners = []Runner{goTest{}, pytestJUnit{}, vitestJSON{}, surefireXML{}, minitestJSON{}}
 
-// Runners returns the registry.
-func Runners() []Runner { return append([]Runner(nil), runners...) }
-
 // For returns the one runner that applies to the path and the project
 // directory it runs in: the path's nearest enclosing directory (the
 // repository root included) whose marker files some runner accepts for it.

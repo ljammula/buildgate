@@ -734,3 +734,6 @@ func TestRequirementsTxtMarksAPythonProjectOnlyAtTheRoot(t *testing.T) {
 		}
 	}
 }
+
+// Runners returns the registry.
+func Runners() []Runner { return append([]Runner(nil), runners...) }

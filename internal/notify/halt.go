@@ -178,22 +178,7 @@ func DispatchSlack(urls []string, n Notification) {
 	}
 }
 
-// DispatchDesktop best-effort shows a local desktop notification for n.
-// Mirrors DispatchDiscord's shape for symmetry, though there is only
-// ever one "webhook" here: the local machine itself. DesktopNotifier.Notify
-// already never errors, so there is nothing here to discard but the
-// (always-nil) return value.
-//
-// A request's notification (one with an Ask) is not shown while a console
-// tab on this machine raises dataDir's request notifications itself
-// (consolelink.TabNotifierPresent): the operator gets one notification, the
-// tab's, whose click brings that tab to the front. A run's own notification
-// is always shown: no tab raises it.
-func DispatchDesktop(dataDir string, n Notification) {
-	dispatchDesktop(DesktopNotifier{}, dataDir, n)
-}
-
-// dispatchDesktop is DispatchDesktop through desktop.
+// dispatchDesktop shows n through desktop.
 func dispatchDesktop(desktop DesktopNotifier, dataDir string, n Notification) {
 	if n.Ask != "" && consolelink.TabNotifierPresent(dataDir) {
 		return

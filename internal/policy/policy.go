@@ -54,16 +54,6 @@ func CanonicalVerify(cmd []string, buildExitCode, verifyExitCode int, durationMs
 	}
 }
 
-// DiffScope evaluates whether every changed file is in the allowed list and
-// returns the out-of-scope files for reporting.
-func DiffScope(changed, allowed []string) (run.GateResult, []string) {
-	violations := diffScopeViolations(changed, allowed)
-	return run.GateResult{
-		Check:  "diff_scope",
-		Passed: len(violations) == 0,
-	}, violations
-}
-
 // Scope is a run's changed-file boundary, the one input of the diff_scope
 // check. AllowedFiles is the ticket's Allowed-Files (nil: the ticket declared
 // none). Unapproved says that list is the model's guess, not a person's: no

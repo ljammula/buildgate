@@ -1,6 +1,8 @@
 package request
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -887,4 +889,9 @@ func TestOnlyASpecTheSubmissionApprovedBuildsWithNoReviewGate(t *testing.T) {
 			t.Error("true, want false")
 		}
 	})
+}
+
+func sha256Hex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }

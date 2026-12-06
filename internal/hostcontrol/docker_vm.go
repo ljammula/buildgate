@@ -300,13 +300,6 @@ func DockerAnswers(dp Deps, ctx context.Context) bool {
 	return exec.CommandContext(ctx, dp.DockerBinary(), "info").Run() == nil
 }
 
-// IsColimaContext reports whether a docker context name is colima's
-// (colima, or colima-<profile>).
-func IsColimaContext(name string) bool {
-	_, ok := colimaContextProfile(name)
-	return ok
-}
-
 // colimaContextProfile is the Colima profile of a docker context name.
 func colimaContextProfile(name string) (string, bool) {
 	switch {

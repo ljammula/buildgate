@@ -42,3 +42,8 @@ func TestApplyOverrideFollowsTheGraph(t *testing.T) {
 		}
 	}
 }
+
+// States is every state run.json records.
+func States() []State {
+	return []State{StateReady, StateSliceRunning, StateAccepted, StateHalted, StateQuarantined}
+}

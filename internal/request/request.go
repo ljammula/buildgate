@@ -1048,31 +1048,6 @@ type SpecEvidence struct {
 	Spend *JobSpend `json:"spend,omitempty"`
 }
 
-// AddUsage returns the token usage of two jobs together: a field both carry
-// as a number is summed, a field only one carries as a number keeps that
-// number, and any other field keeps a's value (b's when a lacks it). Nil
-// when both are nil.
-func AddUsage(a, b map[string]any) map[string]any {
-	if a == nil && b == nil {
-		return nil
-	}
-	sum := make(map[string]any, len(a)+len(b))
-	for k, v := range b {
-		sum[k] = v
-	}
-	for k, v := range a {
-		x, aNum := v.(float64)
-		y, bNum := sum[k].(float64)
-		switch {
-		case aNum && bNum:
-			sum[k] = x + y
-		case !bNum:
-			sum[k] = v
-		}
-	}
-	return sum
-}
-
 // PlanEvidence records how the plan-drafting job's single pi invocation
 // went -- the same shape plan_tickets.py's own --evidence JSON writes,
 // mirroring SpecEvidence for the identical one-shot-pass reason.

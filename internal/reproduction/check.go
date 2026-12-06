@@ -28,11 +28,6 @@ type Accepted struct {
 	SpecText string // the cited line, trimmed
 }
 
-// IsCleanRelative reports whether p is a reproduction path's shape: relative,
-// clean, no "." or ".." component, no control or backslash character, and no
-// leading '-' or ':'.
-func IsCleanRelative(p string) bool { return cleanRelative(p) }
-
 // Each refusal is a fixed sentence naming the rule, never a file's text.
 var (
 	errPathShape   = errors.New("the path is not a clean relative path")

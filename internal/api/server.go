@@ -3686,7 +3686,7 @@ func (s *Server) streamRequestEvents(w http.ResponseWriter, r *http.Request) {
 	// A console tab that raises the requests' notifications itself says so
 	// with ?notifier=1. While such a stream from this machine is open, the
 	// host's own banner for a request stands down
-	// (notify.DispatchDesktop), so the operator gets one notification.
+	// (the desktop notifier), so the operator gets one notification.
 	// Only a request that would pass the loopback write's local and
 	// same-origin checks counts: a page of another origin, or a caller
 	// through a proxy, cannot silence the host's banner.
